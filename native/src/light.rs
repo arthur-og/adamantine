@@ -20,49 +20,55 @@ fn transpose_8x8_f32(src: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
 }
 
 /// True in-register AVX2 8x8 f32 matrix transpose (24 vector shuffle/unpack/permute ops).
+/// Used both on compile-time AVX2 builds and via runtime `is_x86_feature_detected!("avx2")`
+/// dispatch on portable `x86-64` builds.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn transpose_8x8_f32_avx2(src: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
+    use core::arch::x86_64::*;
+    let r0 = _mm256_loadu_ps(src[0].as_ptr());
+    let r1 = _mm256_loadu_ps(src[1].as_ptr());
+    let r2 = _mm256_loadu_ps(src[2].as_ptr());
+    let r3 = _mm256_loadu_ps(src[3].as_ptr());
+    let r4 = _mm256_loadu_ps(src[4].as_ptr());
+    let r5 = _mm256_loadu_ps(src[5].as_ptr());
+    let r6 = _mm256_loadu_ps(src[6].as_ptr());
+    let r7 = _mm256_loadu_ps(src[7].as_ptr());
+
+    let t0 = _mm256_unpacklo_ps(r0, r1);
+    let t1 = _mm256_unpackhi_ps(r0, r1);
+    let t2 = _mm256_unpacklo_ps(r2, r3);
+    let t3 = _mm256_unpackhi_ps(r2, r3);
+    let t4 = _mm256_unpacklo_ps(r4, r5);
+    let t5 = _mm256_unpackhi_ps(r4, r5);
+    let t6 = _mm256_unpacklo_ps(r6, r7);
+    let t7 = _mm256_unpackhi_ps(r6, r7);
+
+    let tt0 = _mm256_shuffle_ps::<0x44>(t0, t2);
+    let tt1 = _mm256_shuffle_ps::<0xEE>(t0, t2);
+    let tt2 = _mm256_shuffle_ps::<0x44>(t1, t3);
+    let tt3 = _mm256_shuffle_ps::<0xEE>(t1, t3);
+    let tt4 = _mm256_shuffle_ps::<0x44>(t4, t6);
+    let tt5 = _mm256_shuffle_ps::<0xEE>(t4, t6);
+    let tt6 = _mm256_shuffle_ps::<0x44>(t5, t7);
+    let tt7 = _mm256_shuffle_ps::<0xEE>(t5, t7);
+
+    let mut dst = [[0.0f32; 8]; 8];
+    _mm256_storeu_ps(dst[0].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt0, tt4));
+    _mm256_storeu_ps(dst[1].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt1, tt5));
+    _mm256_storeu_ps(dst[2].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt2, tt6));
+    _mm256_storeu_ps(dst[3].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt3, tt7));
+    _mm256_storeu_ps(dst[4].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt0, tt4));
+    _mm256_storeu_ps(dst[5].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt1, tt5));
+    _mm256_storeu_ps(dst[6].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt2, tt6));
+    _mm256_storeu_ps(dst[7].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt3, tt7));
+    dst
+}
+
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[inline(always)]
 fn transpose_8x8_f32(src: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
-    use core::arch::x86_64::*;
-    unsafe {
-        let r0 = _mm256_loadu_ps(src[0].as_ptr());
-        let r1 = _mm256_loadu_ps(src[1].as_ptr());
-        let r2 = _mm256_loadu_ps(src[2].as_ptr());
-        let r3 = _mm256_loadu_ps(src[3].as_ptr());
-        let r4 = _mm256_loadu_ps(src[4].as_ptr());
-        let r5 = _mm256_loadu_ps(src[5].as_ptr());
-        let r6 = _mm256_loadu_ps(src[6].as_ptr());
-        let r7 = _mm256_loadu_ps(src[7].as_ptr());
-
-        let t0 = _mm256_unpacklo_ps(r0, r1);
-        let t1 = _mm256_unpackhi_ps(r0, r1);
-        let t2 = _mm256_unpacklo_ps(r2, r3);
-        let t3 = _mm256_unpackhi_ps(r2, r3);
-        let t4 = _mm256_unpacklo_ps(r4, r5);
-        let t5 = _mm256_unpackhi_ps(r4, r5);
-        let t6 = _mm256_unpacklo_ps(r6, r7);
-        let t7 = _mm256_unpackhi_ps(r6, r7);
-
-        let tt0 = _mm256_shuffle_ps::<0x44>(t0, t2);
-        let tt1 = _mm256_shuffle_ps::<0xEE>(t0, t2);
-        let tt2 = _mm256_shuffle_ps::<0x44>(t1, t3);
-        let tt3 = _mm256_shuffle_ps::<0xEE>(t1, t3);
-        let tt4 = _mm256_shuffle_ps::<0x44>(t4, t6);
-        let tt5 = _mm256_shuffle_ps::<0xEE>(t4, t6);
-        let tt6 = _mm256_shuffle_ps::<0x44>(t5, t7);
-        let tt7 = _mm256_shuffle_ps::<0xEE>(t5, t7);
-
-        let mut dst = [[0.0f32; 8]; 8];
-        _mm256_storeu_ps(dst[0].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt0, tt4));
-        _mm256_storeu_ps(dst[1].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt1, tt5));
-        _mm256_storeu_ps(dst[2].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt2, tt6));
-        _mm256_storeu_ps(dst[3].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt3, tt7));
-        _mm256_storeu_ps(dst[4].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt0, tt4));
-        _mm256_storeu_ps(dst[5].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt1, tt5));
-        _mm256_storeu_ps(dst[6].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt2, tt6));
-        _mm256_storeu_ps(dst[7].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt3, tt7));
-        dst
-    }
+    unsafe { transpose_8x8_f32_avx2(src) }
 }
 
 /// Portable fallback 8x8 byte transpose (used for packed LightMaskMode indices).
@@ -124,13 +130,14 @@ fn transpose_8x8_u8(src: &[[u8; 8]; 8]) -> [[u8; 8]; 8] {
 /// Copies an 8-row strip from vertical AoSoA (`v`) into horizontal AoSoA (`dst_strip`)
 /// using contiguous 8x8 block reads and writes (L1-friendly, no strided writes).
 #[inline(always)]
-fn transpose_v_to_h_strip_f32(
+fn transpose_v_to_h_strip_f32_with<F: Fn(&[[f32; 8]; 8]) -> [[f32; 8]; 8]>(
     v: &[f32],
     dst_strip: &mut [f32],
     w: usize,
     h: usize,
     v_strip: usize,
     sy: usize,
+    transpose: F,
 ) {
     let y_base = sy * 8;
     let y_lanes = (h - y_base).min(8);
@@ -145,7 +152,7 @@ fn transpose_v_to_h_strip_f32(
                 let off = v_block_base + r * 8;
                 block[r].copy_from_slice(&v[off..off + 8]);
             }
-            let t = transpose_8x8_f32(&block);
+            let t = transpose(&block);
             let x_base = sx * 8;
             for c in 0..8 {
                 let h_off = (x_base + c) * 8;
@@ -160,7 +167,7 @@ fn transpose_v_to_h_strip_f32(
                 let off = v_block_base + r * 8;
                 block[r].copy_from_slice(&v[off..off + 8]);
             }
-            let t = transpose_8x8_f32(&block);
+            let t = transpose(&block);
             let x_base = sx * 8;
             let x_lanes = w - x_base;
             for c in 0..x_lanes {
@@ -176,7 +183,7 @@ fn transpose_v_to_h_strip_f32(
                 let off = v_block_base + r * 8;
                 block[r].copy_from_slice(&v[off..off + 8]);
             }
-            let t = transpose_8x8_f32(&block);
+            let t = transpose(&block);
             let x_base = sx * 8;
             let x_lanes = (w - x_base).min(8);
             for c in 0..x_lanes {
@@ -187,15 +194,52 @@ fn transpose_v_to_h_strip_f32(
     }
 }
 
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[target_feature(enable = "avx2")]
+unsafe fn transpose_v_to_h_strip_f32_avx2(
+    v: &[f32],
+    dst_strip: &mut [f32],
+    w: usize,
+    h: usize,
+    v_strip: usize,
+    sy: usize,
+) {
+    transpose_v_to_h_strip_f32_with(v, dst_strip, w, h, v_strip, sy, |b| {
+        transpose_8x8_f32_avx2(b)
+    });
+}
+
+#[inline(always)]
+fn transpose_v_to_h_strip_f32(
+    v: &[f32],
+    dst_strip: &mut [f32],
+    w: usize,
+    h: usize,
+    v_strip: usize,
+    sy: usize,
+    use_avx2: bool,
+) {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        if use_avx2 {
+            unsafe { transpose_v_to_h_strip_f32_avx2(v, dst_strip, w, h, v_strip, sy) };
+            return;
+        }
+    }
+    let _ = use_avx2;
+    transpose_v_to_h_strip_f32_with(v, dst_strip, w, h, v_strip, sy, transpose_8x8_f32);
+}
+
 /// Copies an 8-column strip from horizontal AoSoA (`h_buf`) into vertical AoSoA (`dst_strip`).
 #[inline(always)]
-fn transpose_h_to_v_strip_f32(
+fn transpose_h_to_v_strip_f32_with<F: Fn(&[[f32; 8]; 8]) -> [[f32; 8]; 8]>(
     h_buf: &[f32],
     dst_strip: &mut [f32],
     w: usize,
     h: usize,
     h_strip: usize,
     sx: usize,
+    transpose: F,
 ) {
     let x_base = sx * 8;
     let x_lanes = (w - x_base).min(8);
@@ -210,7 +254,7 @@ fn transpose_h_to_v_strip_f32(
                 let off = h_block_base + r * 8;
                 block[r].copy_from_slice(&h_buf[off..off + 8]);
             }
-            let t = transpose_8x8_f32(&block);
+            let t = transpose(&block);
             let y_base = sy * 8;
             for c in 0..8 {
                 let v_off = (y_base + c) * 8;
@@ -225,7 +269,7 @@ fn transpose_h_to_v_strip_f32(
                 let off = h_block_base + r * 8;
                 block[r].copy_from_slice(&h_buf[off..off + 8]);
             }
-            let t = transpose_8x8_f32(&block);
+            let t = transpose(&block);
             let y_base = sy * 8;
             let y_lanes = h - y_base;
             for c in 0..y_lanes {
@@ -241,7 +285,7 @@ fn transpose_h_to_v_strip_f32(
                 let off = h_block_base + r * 8;
                 block[r].copy_from_slice(&h_buf[off..off + 8]);
             }
-            let t = transpose_8x8_f32(&block);
+            let t = transpose(&block);
             let y_base = sy * 8;
             let y_lanes = (h - y_base).min(8);
             for c in 0..y_lanes {
@@ -250,6 +294,42 @@ fn transpose_h_to_v_strip_f32(
             }
         }
     }
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[target_feature(enable = "avx2")]
+unsafe fn transpose_h_to_v_strip_f32_avx2(
+    h_buf: &[f32],
+    dst_strip: &mut [f32],
+    w: usize,
+    h: usize,
+    h_strip: usize,
+    sx: usize,
+) {
+    transpose_h_to_v_strip_f32_with(h_buf, dst_strip, w, h, h_strip, sx, |b| {
+        transpose_8x8_f32_avx2(b)
+    });
+}
+
+#[inline(always)]
+fn transpose_h_to_v_strip_f32(
+    h_buf: &[f32],
+    dst_strip: &mut [f32],
+    w: usize,
+    h: usize,
+    h_strip: usize,
+    sx: usize,
+    use_avx2: bool,
+) {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        if use_avx2 {
+            unsafe { transpose_h_to_v_strip_f32_avx2(h_buf, dst_strip, w, h, h_strip, sx) };
+            return;
+        }
+    }
+    let _ = use_avx2;
+    transpose_h_to_v_strip_f32_with(h_buf, dst_strip, w, h, h_strip, sx, transpose_8x8_f32);
 }
 
 /// Copies an 8-row strip of packed `u8` mask indices from vertical to horizontal AoSoA.
@@ -331,9 +411,9 @@ impl DecayLut {
 /// Fused RGB forward + backward propagation on a single 8-lane AoSoA strip.
 /// Running R, G, and B inside the same loop gives 3x independent recurrence chains
 /// (3x ILP) and looks up decay values in-register via AVX2 `vpermps` from a 1-byte mask.
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-#[inline(always)]
-fn blur_strip_rgb_in_place<const USE_CUTOFF: bool>(
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn blur_strip_rgb_avx2<const USE_CUTOFF: bool>(
     sr: &mut [f32],
     sg: &mut [f32],
     sb: &mut [f32],
@@ -346,87 +426,99 @@ fn blur_strip_rgb_in_place<const USE_CUTOFF: bool>(
     let n = steps * 8;
     debug_assert!(sr.len() >= n && sg.len() >= n && sb.len() >= n && sm.len() >= n);
 
-    unsafe {
-        let lut_r = _mm256_loadu_ps(lut.r.as_ptr());
-        let lut_g = _mm256_loadu_ps(lut.g.as_ptr());
-        let lut_b = _mm256_loadu_ps(lut.b.as_ptr());
-        let cutoff_v = _mm256_set1_ps(cutoff);
+    let lut_r = _mm256_loadu_ps(lut.r.as_ptr());
+    let lut_g = _mm256_loadu_ps(lut.g.as_ptr());
+    let lut_b = _mm256_loadu_ps(lut.b.as_ptr());
+    let cutoff_v = _mm256_set1_ps(cutoff);
 
-        let pr = sr.as_mut_ptr();
-        let pg = sg.as_mut_ptr();
-        let pb = sb.as_mut_ptr();
-        let pm = sm.as_ptr();
+    let pr = sr.as_mut_ptr();
+    let pg = sg.as_mut_ptr();
+    let pb = sb.as_mut_ptr();
+    let pm = sm.as_ptr();
 
-        // Forward sweep: 0 .. steps
-        let mut cr = _mm256_setzero_ps();
-        let mut cg = _mm256_setzero_ps();
-        let mut cb = _mm256_setzero_ps();
-        let mut off = 0usize;
-        while off < n {
-            let idx = _mm256_cvtepu8_epi32(_mm_loadl_epi64(pm.add(off) as *const __m128i));
-            let dr = _mm256_permutevar8x32_ps(lut_r, idx);
-            let dg = _mm256_permutevar8x32_ps(lut_g, idx);
-            let db = _mm256_permutevar8x32_ps(lut_b, idx);
+    // Forward sweep: 0 .. steps
+    let mut cr = _mm256_setzero_ps();
+    let mut cg = _mm256_setzero_ps();
+    let mut cb = _mm256_setzero_ps();
+    let mut off = 0usize;
+    while off < n {
+        let idx = _mm256_cvtepu8_epi32(_mm_loadl_epi64(pm.add(off) as *const __m128i));
+        let dr = _mm256_permutevar8x32_ps(lut_r, idx);
+        let dg = _mm256_permutevar8x32_ps(lut_g, idx);
+        let db = _mm256_permutevar8x32_ps(lut_b, idx);
 
-            let mut br = _mm256_max_ps(_mm256_loadu_ps(pr.add(off)), cr);
-            let mut bg = _mm256_max_ps(_mm256_loadu_ps(pg.add(off)), cg);
-            let mut bb = _mm256_max_ps(_mm256_loadu_ps(pb.add(off)), cb);
+        let mut br = _mm256_max_ps(_mm256_loadu_ps(pr.add(off)), cr);
+        let mut bg = _mm256_max_ps(_mm256_loadu_ps(pg.add(off)), cg);
+        let mut bb = _mm256_max_ps(_mm256_loadu_ps(pb.add(off)), cb);
 
-            if USE_CUTOFF {
-                // Bit-exact equivalent of `if b < cutoff { b = 0.0; }` (NaN stays NaN, -0.0 -> +0.0)
-                let mr = _mm256_cmp_ps::<_CMP_LT_OQ>(br, cutoff_v);
-                let mg = _mm256_cmp_ps::<_CMP_LT_OQ>(bg, cutoff_v);
-                let mb = _mm256_cmp_ps::<_CMP_LT_OQ>(bb, cutoff_v);
-                br = _mm256_andnot_ps(mr, br);
-                bg = _mm256_andnot_ps(mg, bg);
-                bb = _mm256_andnot_ps(mb, bb);
-            }
-
-            _mm256_storeu_ps(pr.add(off), br);
-            _mm256_storeu_ps(pg.add(off), bg);
-            _mm256_storeu_ps(pb.add(off), bb);
-
-            cr = _mm256_mul_ps(br, dr);
-            cg = _mm256_mul_ps(bg, dg);
-            cb = _mm256_mul_ps(bb, db);
-            off += 8;
+        if USE_CUTOFF {
+            // Bit-exact equivalent of `if b < cutoff { b = 0.0; }` (NaN stays NaN, -0.0 -> +0.0)
+            let mr = _mm256_cmp_ps::<_CMP_LT_OQ>(br, cutoff_v);
+            let mg = _mm256_cmp_ps::<_CMP_LT_OQ>(bg, cutoff_v);
+            let mb = _mm256_cmp_ps::<_CMP_LT_OQ>(bb, cutoff_v);
+            br = _mm256_andnot_ps(mr, br);
+            bg = _mm256_andnot_ps(mg, bg);
+            bb = _mm256_andnot_ps(mb, bb);
         }
 
-        // Backward sweep: steps - 1 ..= 0
-        cr = _mm256_setzero_ps();
-        cg = _mm256_setzero_ps();
-        cb = _mm256_setzero_ps();
-        let mut s = steps;
-        while s > 0 {
-            s -= 1;
-            let off = s * 8;
-            let idx = _mm256_cvtepu8_epi32(_mm_loadl_epi64(pm.add(off) as *const __m128i));
-            let dr = _mm256_permutevar8x32_ps(lut_r, idx);
-            let dg = _mm256_permutevar8x32_ps(lut_g, idx);
-            let db = _mm256_permutevar8x32_ps(lut_b, idx);
+        _mm256_storeu_ps(pr.add(off), br);
+        _mm256_storeu_ps(pg.add(off), bg);
+        _mm256_storeu_ps(pb.add(off), bb);
 
-            let mut br = _mm256_max_ps(_mm256_loadu_ps(pr.add(off)), cr);
-            let mut bg = _mm256_max_ps(_mm256_loadu_ps(pg.add(off)), cg);
-            let mut bb = _mm256_max_ps(_mm256_loadu_ps(pb.add(off)), cb);
-
-            if USE_CUTOFF {
-                let mr = _mm256_cmp_ps::<_CMP_LT_OQ>(br, cutoff_v);
-                let mg = _mm256_cmp_ps::<_CMP_LT_OQ>(bg, cutoff_v);
-                let mb = _mm256_cmp_ps::<_CMP_LT_OQ>(bb, cutoff_v);
-                br = _mm256_andnot_ps(mr, br);
-                bg = _mm256_andnot_ps(mg, bg);
-                bb = _mm256_andnot_ps(mb, bb);
-            }
-
-            _mm256_storeu_ps(pr.add(off), br);
-            _mm256_storeu_ps(pg.add(off), bg);
-            _mm256_storeu_ps(pb.add(off), bb);
-
-            cr = _mm256_mul_ps(br, dr);
-            cg = _mm256_mul_ps(bg, dg);
-            cb = _mm256_mul_ps(bb, db);
-        }
+        cr = _mm256_mul_ps(br, dr);
+        cg = _mm256_mul_ps(bg, dg);
+        cb = _mm256_mul_ps(bb, db);
+        off += 8;
     }
+
+    // Backward sweep: steps - 1 ..= 0
+    cr = _mm256_setzero_ps();
+    cg = _mm256_setzero_ps();
+    cb = _mm256_setzero_ps();
+    let mut s = steps;
+    while s > 0 {
+        s -= 1;
+        let off = s * 8;
+        let idx = _mm256_cvtepu8_epi32(_mm_loadl_epi64(pm.add(off) as *const __m128i));
+        let dr = _mm256_permutevar8x32_ps(lut_r, idx);
+        let dg = _mm256_permutevar8x32_ps(lut_g, idx);
+        let db = _mm256_permutevar8x32_ps(lut_b, idx);
+
+        let mut br = _mm256_max_ps(_mm256_loadu_ps(pr.add(off)), cr);
+        let mut bg = _mm256_max_ps(_mm256_loadu_ps(pg.add(off)), cg);
+        let mut bb = _mm256_max_ps(_mm256_loadu_ps(pb.add(off)), cb);
+
+        if USE_CUTOFF {
+            let mr = _mm256_cmp_ps::<_CMP_LT_OQ>(br, cutoff_v);
+            let mg = _mm256_cmp_ps::<_CMP_LT_OQ>(bg, cutoff_v);
+            let mb = _mm256_cmp_ps::<_CMP_LT_OQ>(bb, cutoff_v);
+            br = _mm256_andnot_ps(mr, br);
+            bg = _mm256_andnot_ps(mg, bg);
+            bb = _mm256_andnot_ps(mb, bb);
+        }
+
+        _mm256_storeu_ps(pr.add(off), br);
+        _mm256_storeu_ps(pg.add(off), bg);
+        _mm256_storeu_ps(pb.add(off), bb);
+
+        cr = _mm256_mul_ps(br, dr);
+        cg = _mm256_mul_ps(bg, dg);
+        cb = _mm256_mul_ps(bb, db);
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline(always)]
+fn blur_strip_rgb_in_place<const USE_CUTOFF: bool>(
+    sr: &mut [f32],
+    sg: &mut [f32],
+    sb: &mut [f32],
+    sm: &[u8],
+    steps: usize,
+    lut: DecayLut,
+    cutoff: f32,
+) {
+    unsafe { blur_strip_rgb_avx2::<USE_CUTOFF>(sr, sg, sb, sm, steps, lut, cutoff) }
 }
 
 /// Portable SIMD fallback for non-AVX2 targets.
@@ -522,7 +614,22 @@ fn dispatch_blur_strip(
     lut: DecayLut,
     use_cutoff: bool,
     cutoff: f32,
+    use_avx2: bool,
 ) {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        if use_avx2 {
+            unsafe {
+                if use_cutoff {
+                    blur_strip_rgb_avx2::<true>(sr, sg, sb, sm, steps, lut, cutoff);
+                } else {
+                    blur_strip_rgb_avx2::<false>(sr, sg, sb, sm, steps, lut, cutoff);
+                }
+            }
+            return;
+        }
+    }
+    let _ = use_avx2;
     if use_cutoff {
         blur_strip_rgb_in_place::<true>(sr, sg, sb, sm, steps, lut, cutoff);
     } else {
@@ -544,6 +651,7 @@ fn pack_and_blur_v_strip(
     lut: DecayLut,
     use_cutoff: bool,
     cutoff: f32,
+    use_avx2: bool,
 ) {
     let x_base = sx * 8;
     let lanes = (w - x_base).min(8);
@@ -578,7 +686,7 @@ fn pack_and_blur_v_strip(
             }
         }
     }
-    dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, cutoff);
+    dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, cutoff, use_avx2);
 }
 
 #[inline(always)]
@@ -684,6 +792,13 @@ pub fn blur_aosoa_simd(
 
     let use_cutoff = zero_cutoff > 0.0;
     let lut = DecayLut::from_decays(decays);
+    // Checked once per frame on portable x86-64 builds; folded away on compile-time AVX2 builds.
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    let use_avx2 = true;
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    let use_avx2 = std::is_x86_feature_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    let use_avx2 = false;
     // Grids up to ~40k tiles (e.g. 160x100, 240x140) fit in L2/L3 cache and are
     // consistently faster on a single P-core without Rayon fork-join barriers.
     const PARALLEL_TILE_THRESHOLD: usize = 40_000;
@@ -729,6 +844,7 @@ pub fn blur_aosoa_simd(
                 lut,
                 use_cutoff,
                 zero_cutoff,
+                use_avx2,
             );
         }
 
@@ -738,11 +854,11 @@ pub fn blur_aosoa_simd(
             let sg = &mut h_g[off..off + h_strip];
             let sb = &mut h_b[off..off + h_strip];
             let sm = &mut h_m[off..off + h_strip];
-            transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy);
-            transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy);
-            transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy);
+            transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy, use_avx2);
+            transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy, use_avx2);
+            transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy, use_avx2);
             transpose_v_to_h_strip_u8(v_m, sm, w, h, v_strip, sy);
-            dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff);
+            dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff, use_avx2);
         }
 
         for _ in 1..passes {
@@ -752,10 +868,10 @@ pub fn blur_aosoa_simd(
                 let sg = &mut v_g[off..off + v_strip];
                 let sb = &mut v_b[off..off + v_strip];
                 let sm = &v_m[off..off + v_strip];
-                transpose_h_to_v_strip_f32(h_r, sr, w, h, h_strip, sx);
-                transpose_h_to_v_strip_f32(h_g, sg, w, h, h_strip, sx);
-                transpose_h_to_v_strip_f32(h_b, sb, w, h, h_strip, sx);
-                dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, zero_cutoff);
+                transpose_h_to_v_strip_f32(h_r, sr, w, h, h_strip, sx, use_avx2);
+                transpose_h_to_v_strip_f32(h_g, sg, w, h, h_strip, sx, use_avx2);
+                transpose_h_to_v_strip_f32(h_b, sb, w, h, h_strip, sx, use_avx2);
+                dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, zero_cutoff, use_avx2);
             }
 
             for sy in 0..strips_y {
@@ -764,10 +880,10 @@ pub fn blur_aosoa_simd(
                 let sg = &mut h_g[off..off + h_strip];
                 let sb = &mut h_b[off..off + h_strip];
                 let sm = &h_m[off..off + h_strip];
-                transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy);
-                transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy);
-                transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy);
-                dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff);
+                transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy, use_avx2);
+                transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy, use_avx2);
+                transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy, use_avx2);
+                dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff, use_avx2);
             }
         }
 
@@ -799,6 +915,7 @@ pub fn blur_aosoa_simd(
                     lut,
                     use_cutoff,
                     zero_cutoff,
+                    use_avx2,
                 );
             });
 
@@ -809,11 +926,11 @@ pub fn blur_aosoa_simd(
             .zip(h_m.par_chunks_mut(h_strip))
             .enumerate()
             .for_each(|(sy, (((sr, sg), sb), sm))| {
-                transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy);
-                transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy);
-                transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy);
+                transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy, use_avx2);
+                transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy, use_avx2);
+                transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy, use_avx2);
                 transpose_v_to_h_strip_u8(v_m, sm, w, h, v_strip, sy);
-                dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff);
+                dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff, use_avx2);
             });
 
         // Subsequent passes: mask stays resident in v_m / h_m (zero mask re-transpose)
@@ -824,10 +941,10 @@ pub fn blur_aosoa_simd(
                 .zip(v_m.par_chunks(v_strip))
                 .enumerate()
                 .for_each(|(sx, (((sr, sg), sb), sm))| {
-                    transpose_h_to_v_strip_f32(h_r, sr, w, h, h_strip, sx);
-                    transpose_h_to_v_strip_f32(h_g, sg, w, h, h_strip, sx);
-                    transpose_h_to_v_strip_f32(h_b, sb, w, h, h_strip, sx);
-                    dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, zero_cutoff);
+                    transpose_h_to_v_strip_f32(h_r, sr, w, h, h_strip, sx, use_avx2);
+                    transpose_h_to_v_strip_f32(h_g, sg, w, h, h_strip, sx, use_avx2);
+                    transpose_h_to_v_strip_f32(h_b, sb, w, h, h_strip, sx, use_avx2);
+                    dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, zero_cutoff, use_avx2);
                 });
 
             h_r.par_chunks_mut(h_strip)
@@ -836,10 +953,10 @@ pub fn blur_aosoa_simd(
                 .zip(h_m.par_chunks(h_strip))
                 .enumerate()
                 .for_each(|(sy, (((sr, sg), sb), sm))| {
-                    transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy);
-                    transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy);
-                    transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy);
-                    dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff);
+                    transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy, use_avx2);
+                    transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy, use_avx2);
+                    transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy, use_avx2);
+                    dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff, use_avx2);
                 });
         }
 

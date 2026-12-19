@@ -126,3 +126,17 @@ Other live verified biomes under OpenGL + `mesa_glthread` (`PID 311210`):
 - **Corruption chasm (`49 FPS / 69%`)**: `Total Lighting: 3.50 ms` (`Phase #3 = 1.27 ms`), `Render #0 peak 36.29 ms`.
 
 **Verdict:** Default restored to `./scripts/configure-graphics.sh opengl`. Optional future checks: run `/adamantine bench 300` in-world under OpenGL to add the exact CSV row alongside Vulkan, and compare `/adamantine scan-st on` vs `off`. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for Noctalia screencopy, Steam dual-AppID, and GC spike notes.
+
+## `power-saver` OpenGL Benchmarks (`Lights=False`, `1920×1200`, `adamantine-bench.csv`)
+
+Recorded with `powerprofilesctl = power-saver` (`P[0-3] ~1.1–1.3 GHz`, `E[4-11] ~0.8–1.4 GHz`, `TCPU 55–57 °C`):
+
+| Timestamp | Build / Scene | Avg (`FPS`) | P50 / P95 / P99 / max | Spikes `>25ms` | `RSS` / `Swap` | Key `F7` notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `15:37:38` | `98f8c3a` (`E[4-13]`) · Cave | `19.930 ms` (`50.18 FPS`) | `21.30 / 26.01 / 29.36 / 30.21` | `23` | `2,197 / 89 MB` | Pre-`FastBlackSolidCull` & LP-E fix |
+| `15:57:59` | `f8e397d` (`E[4-11]`) · Corruption | `20.247 ms` (`49.39 FPS`) | `20.65 / 25.86 / 27.55 / 52.58` | `36` | `2,279 / 0 MB` | Clean `Swap=0 MB` |
+| `16:07:19` | `f8e397d` (`E[4-11]`) · Ice (run 1) | **`19.071 ms` (`52.44 FPS`)** | **`19.23 / 22.47 / 27.23 / 44.50`** | **`4`** | `2,041 / 353 MB` | `Solid=4.97`, `Bg=5.23`, `P2=5.33`, `P3=5.43` |
+| `16:08:00` | `f8e397d` (`E[4-11]`) · Ice (run 2) | `21.978 ms` (`45.50 FPS`) | `21.99 / 25.00 / 39.68 / 65.87` | `14` | `2,039 / 343 MB` | Overlapped background `verify.sh` |
+| `16:16:53` | `f8e397d` (`E[4-11]`) · **Glowing Mushroom** | `23.425 ms` (`42.69 FPS`) | `21.96 / 32.17 / 38.57 / 56.13` | `82` | `2,067 / 307 MB` | `Solid=13.19 ms` (`66%` of Render `19.89`), `Bg=4.22`, `Water=1.24`, `P1=0.01`, `P2=0.01`, `P3=5.25` (`89%` of Lighting `5.90`), `P4=0.64`, `Render #0/#1/#2/#3 = 21.40/6.43/14.02/14.00 ms`; note: still pre-`d75be39` (`FastBackgroundCull` / `LightMapAccess` cache inactive) and overlapped background `cargo test` |
+
+**Mushroom biome finding:** On lit open caverns (`RGB != 0` on almost all visible tiles + `MushroomGrass` light-emitting), `Solid Tiles` rose from `4.97 ms` (dark Ice) to **`13.19 ms`** (`2.65×`). `FastBlackSolidCullSystem` now checks `Lighting.GetColor(x, y)` **before** reading the 4 cardinal neighbors so lit Mud/Stone blocks skip 4 extra `Tilemap` lookups per tile. Re-test after restarting tModLoader into the latest build (`>= d75be39` + portable AVX2).

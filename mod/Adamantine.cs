@@ -34,7 +34,7 @@ public sealed class Adamantine : Mod
         Logger.Info(
             $"[Adamantine] Native engine ready (ABI v{NativeBridge.LoadedAbiVersion}, workers={requestedThreads}).");
 
-        bool useLowLatencyGc = AdamantineConfig.Instance?.EnableLowLatencyGc ?? true;
+        bool useLowLatencyGc = AdamantineConfig.Instance?.EnableLowLatencyGc ?? false;
         if (useLowLatencyGc && GCSettings.IsServerGC == false)
         {
             try

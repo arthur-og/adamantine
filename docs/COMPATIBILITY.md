@@ -21,6 +21,13 @@ Adamantine declares `side = Client` in `mod/build.txt`:
 - `FastLightSystem` and `FastDustSystem` are 100% client-side visual/CPU accelerations and never alter network packets or gameplay state.
 - `SpatialGridSystem` is kept `EnableSpatialGrid = false` by default because Calamity/modded laser and whip projectiles override `ModProjectile.Colliding` with custom ray hitboxes larger than `proj.Hitbox`; never filter `Projectile.Damage` blindly by `proj.Hitbox`.
 
+## Sharing `Adamantine.tmod` with Friends
+
+You can copy `Adamantine.tmod` into a friend's `Terraria/tModLoader/Mods/` folder — behavior depends on OS and CPU:
+- **Linux (`x86_64`)**: All C# and Rust kernels run. Build with `./scripts/build-native.sh --portable` (`-C target-cpu=x86-64`) before sharing: `native/src/light.rs` uses runtime `is_x86_feature_detected!("avx2")` dispatch so modern CPUs still get full AVX2 speed while older CPUs safely fall back to `wide` SSE2 (no `SIGILL`).
+- **Windows (`adamantine.dll`) / macOS (`libadamantine.dylib`)**: Currently only Linux `libadamantine.so` is bundled inside `mod/Native/`. On Windows/macOS, `NativeBridge.TryInit` cleanly falls back to vanilla C# for `LightMap.Blur` without crashing, while **all pure-C# kernels** (`FastColorSlice`, `FastCornerColors`, `FastPlotTile`, `FastRenderBlack`, `FastRenderWalls`, `FastLightScan`, `FastBlackSolidCull`, `FastBackgroundCull`, `FastDustSystem`, `SteamPresenceSystem`) still work normally.
+- **Note**: `PCoreAffinitySystem` is Linux-only and cleanly skips on Windows/macOS (`Non-Linux (skipped)`).
+
 ## Graphics API Guidance (Linux / Intel Meteor Lake)
 
 Adamantine is **100% CPU-side** and works identically under OpenGL, Vulkan, and DirectX.

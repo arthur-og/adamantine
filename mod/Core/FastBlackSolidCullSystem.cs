@@ -167,17 +167,18 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             tile.LiquidAmount != 0)
             return false;
 
-        // Require all 4 cardinal neighbors to be opaque full blocks so no edge silhouette
-        // against sky or lit walls can ever turn transparent.
-        if (!IsOpaqueFullBlock(Main.tile[x - 1, y], opaque) ||
-            !IsOpaqueFullBlock(Main.tile[x + 1, y], opaque) ||
-            !IsOpaqueFullBlock(Main.tile[x, y - 1], opaque) ||
-            !IsOpaqueFullBlock(Main.tile[x, y + 1], opaque))
+        // Check tile light before reading 4 cardinal neighbors: in lit biomes (e.g. Glowing Mushroom),
+        // most Mud/Stone blocks are non-black and exit immediately without 4 extra Tilemap lookups.
+        Color c = Lighting.GetColor(x, y);
+        if ((c.PackedValue & 0x00FFFFFFu) != 0u)
             return false;
 
-        // Finally verify the tile light itself is strictly pitch-black (RGB == 0, A == 255).
-        Color c = Lighting.GetColor(x, y);
-        return (c.PackedValue & 0x00FFFFFFu) == 0u;
+        // Require all 4 cardinal neighbors to be opaque full blocks so no edge silhouette
+        // against sky or lit walls can ever turn transparent.
+        return IsOpaqueFullBlock(Main.tile[x - 1, y], opaque) &&
+               IsOpaqueFullBlock(Main.tile[x + 1, y], opaque) &&
+               IsOpaqueFullBlock(Main.tile[x, y - 1], opaque) &&
+               IsOpaqueFullBlock(Main.tile[x, y + 1], opaque);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
