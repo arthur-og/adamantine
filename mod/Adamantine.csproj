@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <tMLSteamPath Condition="'$(tMLSteamPath)' == '' and '$(OS)' != 'Windows_NT'">$(HOME)/.local/share/Steam/steamapps/common/tModLoader/</tMLSteamPath>
+    <tMLSteamPath Condition="'$(tMLSteamPath)' == '' and '$(OS)' == 'Windows_NT'">C:\Program Files (x86)\Steam\steamapps\common\tModLoader\</tMLSteamPath>
+  </PropertyGroup>
+
+  <Import Project="$(tMLSteamPath)tMLMod.targets" Condition="Exists('$(tMLSteamPath)tMLMod.targets')" />
+
+  <PropertyGroup>
+    <AssemblyName>Adamantine</AssemblyName>
+    <TargetFramework>net8.0</TargetFramework>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <LangVersion>12.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

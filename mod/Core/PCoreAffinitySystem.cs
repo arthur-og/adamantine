@@ -1,0 +1,391 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using Adamantine.Config;
+using Terraria;
+using Terraria.ModLoader;
+
+namespace Adamantine.Core;
+
+/// <summary>
+/// On Linux hybrid CPUs (e.g. Intel Core Ultra P-cores + E-cores + LP-E cores):
+/// - Pins ONLY the Terraria Main Thread to the highest-frequency P-cores (e.g. 0-3 @ 4.3 GHz).
+/// - Moves sibling/worker threads (.NET TP Worker, GL, Rayon) onto fast E-cores (e.g. 4-11 @ 3.6 GHz),
+///   excluding BOTH P-cores (prevents Main Thread preemption on cpu0) and slow LP-E cores
+///   (e.g. 12-13 @ 2.1 GHz, prevents FastParallel.For CountdownEvent straggler stalls).
+/// Works cleanly in balanced power mode with zero extra heat.
+/// </summary>
+public sealed class PCoreAffinitySystem : ModSystem
+{
+    private const int CpuSetBytes = 128; // 1024 CPUs (standard glibc cpu_set_t)
+    private const int ReclaimIntervalTicks = 300; // ~5s at 60 TPS
+
+    private static bool _attempted;
+    private static bool _pinned;
+    private static int _mainTid;
+    private static int _reclaimCountdown;
+    private static byte[]? _originalMask;
+    private static byte[]? _pCoreMask;
+    private static byte[]? _workerMask;
+    private static byte[]? _probeMask;
+    private static string _status = "Not checked";
+
+    internal static string Status => _status;
+    internal static bool IsPinned => _pinned;
+    internal static long ReleasedWorkers { get; private set; }
+
+    /// <summary>
+    /// Temporarily applies the fast worker affinity mask (or original mask on 2-tier/homogeneous CPUs)
+    /// while running <paramref name="action"/> (e.g. spawning Rayon workers from the pinned Main Thread
+    /// so workers never inherit the P-core-only mask).
+    /// </summary>
+    internal static void RunWithOriginalAffinity(Action action)
+    {
+        byte[]? target = _workerMask ?? _originalMask;
+        if (!_pinned || target is null || !OperatingSystem.IsLinux())
+        {
+            action();
+            return;
+        }
+
+        byte[] currentMask = new byte[CpuSetBytes];
+        bool saved = sched_getaffinity(0, CpuSetBytes, currentMask) == 0;
+        if (saved)
+        {
+            _ = sched_setaffinity(0, CpuSetBytes, target);
+        }
+
+        try
+        {
+            action();
+        }
+        finally
+        {
+            if (saved)
+            {
+                _ = sched_setaffinity(0, CpuSetBytes, currentMask);
+            }
+        }
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int sched_getaffinity(int pid, nuint cpusetsize, byte[] mask);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int sched_setaffinity(int pid, nuint cpusetsize, byte[] mask);
+
+    [DllImport("libc")]
+    private static extern int gettid();
+
+    public override void Load()
+    {
+        _attempted = false;
+        _pinned = false;
+        _mainTid = 0;
+        _reclaimCountdown = 0;
+        _originalMask = null;
+        _pCoreMask = null;
+        _workerMask = null;
+        _probeMask = new byte[CpuSetBytes];
+        ReleasedWorkers = 0;
+        _status = OperatingSystem.IsLinux() ? "Pending main-thread tick" : "Non-Linux (skipped)";
+    }
+
+    public override void Unload()
+    {
+        if (_pinned && _originalMask is not null && OperatingSystem.IsLinux())
+        {
+            try
+            {
+                _ = sched_setaffinity(0, CpuSetBytes, _originalMask);
+                RestoreSiblingThreads();
+            }
+            catch
+            {
+                // Ignore teardown errors
+            }
+        }
+        _attempted = false;
+        _pinned = false;
+        _mainTid = 0;
+        _originalMask = null;
+        _pCoreMask = null;
+        _workerMask = null;
+        _probeMask = null;
+    }
+
+    public override void PreUpdateEntities()
+    {
+        if (Main.dedServ || !OperatingSystem.IsLinux())
+            return;
+
+        if (!_attempted)
+        {
+            _attempted = true;
+            var cfg = AdamantineConfig.Instance;
+            if (cfg is not null && !cfg.EnableMainThreadPCorePin)
+            {
+                _status = "Disabled in config";
+                return;
+            }
+
+            TryPinCurrentThreadToPCores();
+            if (_pinned)
+            {
+                ReclaimInheritedWorkerAffinities();
+                _reclaimCountdown = ReclaimIntervalTicks;
+            }
+            return;
+        }
+
+        if (_pinned && --_reclaimCountdown <= 0)
+        {
+            _reclaimCountdown = ReclaimIntervalTicks;
+            ReclaimInheritedWorkerAffinities();
+        }
+    }
+
+    /// <summary>
+    /// Moves sibling threads (.NET TP workers, GL, shader, audio, background threads) off the
+    /// P-cores AND off slow LP-E cores onto the fast E-core worker mask.
+    /// Checking both _pCoreMask and _originalMask catches both newly cloned threads and
+    /// threads created before PreUpdateEntities (which otherwise land on cpu0 or LP-E cores).
+    /// </summary>
+    private static void ReclaimInheritedWorkerAffinities()
+    {
+        byte[]? workerTarget = _workerMask ?? _originalMask;
+        byte[]? orig = _originalMask;
+        byte[]? pMask = _pCoreMask;
+        byte[]? probe = _probeMask;
+        if (workerTarget is null || orig is null || pMask is null || probe is null || _mainTid == 0)
+            return;
+
+        bool isolateWorkers = _workerMask is not null && !workerTarget.AsSpan().SequenceEqual(orig);
+
+        try
+        {
+            foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
+            {
+                string name = Path.GetFileName(entry);
+                if (!int.TryParse(name, out int tid) || tid == _mainTid)
+                    continue;
+
+                if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
+                    continue;
+
+                bool onPCoresOnly = probe.AsSpan().SequenceEqual(pMask);
+                bool onUnrestrictedOrig = isolateWorkers && probe.AsSpan().SequenceEqual(orig);
+                if (onPCoresOnly || onUnrestrictedOrig)
+                {
+                    if (sched_setaffinity(tid, CpuSetBytes, workerTarget) == 0)
+                        ReleasedWorkers++;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient thread exit races
+        }
+    }
+
+    private static void RestoreSiblingThreads()
+    {
+        byte[]? orig = _originalMask;
+        byte[]? probe = _probeMask;
+        byte[]? wMask = _workerMask;
+        byte[]? pMask = _pCoreMask;
+        if (orig is null || probe is null || _mainTid == 0)
+            return;
+
+        foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
+        {
+            string name = Path.GetFileName(entry);
+            if (!int.TryParse(name, out int tid) || tid == _mainTid)
+                continue;
+
+            if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
+                continue;
+
+            if ((wMask is not null && probe.AsSpan().SequenceEqual(wMask)) ||
+                (pMask is not null && probe.AsSpan().SequenceEqual(pMask)))
+            {
+                _ = sched_setaffinity(tid, CpuSetBytes, orig);
+            }
+        }
+    }
+
+    private void TryPinCurrentThreadToPCores()
+    {
+        try
+        {
+            var (pCores, workerCores) = DetectTopology();
+            if (pCores.Count == 0)
+            {
+                _status = "Homogeneous CPU (no pin needed)";
+                return;
+            }
+
+            byte[] prevMask = new byte[CpuSetBytes];
+            if (sched_getaffinity(0, CpuSetBytes, prevMask) != 0)
+            {
+                _status = "sched_getaffinity failed";
+                return;
+            }
+
+            byte[] newPMask = BuildMask(pCores, out int pSetCount);
+            if (pSetCount == 0)
+            {
+                _status = "No valid P-core IDs";
+                return;
+            }
+
+            // Restrict worker mask to CPUs originally allowed by OS/cgroup.
+            byte[]? newWorkerMask = null;
+            var effectiveWorkers = new List<int>();
+            if (workerCores.Count > 0)
+            {
+                byte[] candidate = new byte[CpuSetBytes];
+                foreach (int cpu in workerCores)
+                {
+                    if (cpu >= 0 && cpu < CpuSetBytes * 8 && (prevMask[cpu >> 3] & (1 << (cpu & 7))) != 0)
+                    {
+                        candidate[cpu >> 3] |= (byte)(1 << (cpu & 7));
+                        effectiveWorkers.Add(cpu);
+                    }
+                }
+                if (effectiveWorkers.Count > 0)
+                {
+                    newWorkerMask = candidate;
+                }
+            }
+
+            if (sched_setaffinity(0, CpuSetBytes, newPMask) == 0)
+            {
+                _mainTid = gettid();
+                _originalMask = prevMask;
+                _pCoreMask = newPMask;
+                _workerMask = newWorkerMask;
+                _pinned = true;
+
+                string pLabel = FormatRange(pCores);
+                string wLabel = effectiveWorkers.Count > 0 ? FormatRange(effectiveWorkers) : "all";
+                _status = $"Main=P[{pLabel}] Workers=E[{wLabel}]";
+                Mod.Logger.Info($"[Adamantine] {_status}");
+            }
+            else
+            {
+                _status = $"sched_setaffinity errno={Marshal.GetLastWin32Error()}";
+            }
+        }
+        catch (Exception ex)
+        {
+            _status = $"Error: {ex.Message}";
+        }
+    }
+
+    private static byte[] BuildMask(List<int> cpus, out int count)
+    {
+        byte[] mask = new byte[CpuSetBytes];
+        count = 0;
+        foreach (int cpu in cpus)
+        {
+            if (cpu >= 0 && cpu < CpuSetBytes * 8)
+            {
+                mask[cpu >> 3] |= (byte)(1 << (cpu & 7));
+                count++;
+            }
+        }
+        return mask;
+    }
+
+    private static string FormatRange(List<int> cpus)
+    {
+        if (cpus.Count == 0)
+            return string.Empty;
+
+        cpus.Sort();
+        var parts = new List<string>();
+        int start = cpus[0];
+        int end = cpus[0];
+        for (int i = 1; i < cpus.Count; i++)
+        {
+            if (cpus[i] == end + 1)
+            {
+                end = cpus[i];
+            }
+            else
+            {
+                parts.Add(start == end ? start.ToString() : $"{start}-{end}");
+                start = end = cpus[i];
+            }
+        }
+        parts.Add(start == end ? start.ToString() : $"{start}-{end}");
+        return string.Join(",", parts);
+    }
+
+    /// <summary>
+    /// Detects up to 3 frequency tiers:
+    /// - P-cores: within 100 MHz of global max (e.g. 4.3 GHz)
+    /// - Fast E-cores (workers): distinct below P-cores, excluding LP-E straggler tier
+    ///   when a 3rd lower-clock tier exists (e.g. 3.6 GHz E vs 2.1 GHz LP-E).
+    /// </summary>
+    private static (List<int> PCores, List<int> WorkerCores) DetectTopology()
+    {
+        var freqs = new List<(int Cpu, long MaxKhz)>();
+        long globalMax = 0;
+        long globalMin = long.MaxValue;
+
+        for (int cpu = 0; cpu < 256; cpu++)
+        {
+            string path = $"/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq";
+            if (!File.Exists(path))
+            {
+                if (cpu > 0 && freqs.Count > 0)
+                    break;
+                continue;
+            }
+
+            if (long.TryParse(File.ReadAllText(path).Trim(), out long khz) && khz > 0)
+            {
+                freqs.Add((cpu, khz));
+                if (khz > globalMax) globalMax = khz;
+                if (khz < globalMin) globalMin = khz;
+            }
+        }
+
+        // Only pin if CPU is genuinely hybrid (distinct frequency tiers, e.g. 4.3GHz P vs 3.6GHz E)
+        if (freqs.Count < 4 || globalMax == 0 || globalMax - globalMin < 200_000)
+            return (new List<int>(), new List<int>());
+
+        long pThreshold = globalMax - 100_000;
+        var pCores = new List<int>();
+        var nonPCores = new List<(int Cpu, long MaxKhz)>();
+        long nonPMax = 0;
+
+        foreach (var entry in freqs)
+        {
+            if (entry.MaxKhz >= pThreshold)
+                pCores.Add(entry.Cpu);
+            else
+            {
+                nonPCores.Add(entry);
+                if (entry.MaxKhz > nonPMax) nonPMax = entry.MaxKhz;
+            }
+        }
+
+        // On 3-tier CPUs (e.g. Meteor Lake: 4.3 GHz P, 3.6 GHz E, 2.1 GHz LP-E),
+        // exclude the lowest LP-E tier from parallel worker fan-out to avoid straggler stalls.
+        var workerCores = new List<int>();
+        bool hasThirdTier = nonPMax - globalMin >= 500_000;
+        long eThreshold = hasThirdTier ? nonPMax - 200_000 : globalMin;
+        foreach (var entry in nonPCores)
+        {
+            if (entry.MaxKhz >= eThreshold)
+                workerCores.Add(entry.Cpu);
+        }
+
+        return (pCores, workerCores);
+    }
+}

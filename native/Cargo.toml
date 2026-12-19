@@ -1,0 +1,27 @@
+[package]
+name = "adamantine"
+version = "0.1.0"
+edition = "2021"
+description = "Surgical SIMD + Rayon FFI accelerator for tModLoader (.NET 8)"
+
+[lib]
+name = "adamantine"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rayon = "1.10"
+wide = "0.7"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "light_blur"
+harness = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

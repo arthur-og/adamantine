@@ -1,0 +1,88 @@
+#nullable enable
+using System.ComponentModel;
+using Adamantine.Core;
+using Terraria.ModLoader.Config;
+
+namespace Adamantine.Config;
+
+public sealed class AdamantineConfig : ModConfig
+{
+    public override ConfigScope Mode => ConfigScope.ClientSide;
+
+    public static AdamantineConfig? Instance { get; private set; }
+
+    [Header("Kernels")]
+
+    [DefaultValue(true)]
+    public bool EnableFastLight { get; set; } = true;
+
+    [DefaultValue(false)]
+    public bool EnableSpatialGrid { get; set; } = false;
+
+    [DefaultValue(true)]
+    public bool EnableFastDustCulling { get; set; } = true;
+
+    [DefaultValue(false)]
+    public bool EnableLowLatencyGc { get; set; } = false;
+
+    [DefaultValue(true)]
+    public bool EnableMainThreadPCorePin { get; set; } = true;
+
+    [DefaultValue(false)]
+    public bool SingleThreadLightScan { get; set; } = false;
+
+    [Range(1, 6)]
+    [DefaultValue(2)]
+    public int SceneMetricsInterval { get; set; } = 2;
+
+    [Range(1, 6)]
+    [DefaultValue(2)]
+    public int MiniMapUpdateInterval { get; set; } = 2;
+
+    [DefaultValue(true)]
+    public bool EnableSteamPresenceFix { get; set; } = true;
+
+    [Range(200, 1200)]
+    [Increment(40)]
+    [DefaultValue(240)]
+    public int DustCullPaddingPx { get; set; } = 240;
+
+    [Header("Validation")]
+
+    [DefaultValue(false)]
+    public bool ParityDebugMode { get; set; } = false;
+
+    [Range(1, 3)]
+    [DefaultValue(2)]
+    public int LightBlurPasses { get; set; } = 2;
+
+    [Range(0f, 0.05f)]
+    [Increment(0.0005f)]
+    [DefaultValue(0.0185f)]
+    public float LightZeroCutoff { get; set; } = 0.0185f;
+
+    [Header("Threading")]
+
+    [Range(1, 8)]
+    [DefaultValue(1)]
+    public int WorkerThreads { get; set; } = 1;
+
+    public override void OnLoaded()
+    {
+        Instance = this;
+        if (NativeBridge.IsReady)
+        {
+            EngineHost.ReconfigureWorkers((uint)WorkerThreads);
+        }
+    }
+
+    public override void OnChanged()
+    {
+        Instance = this;
+        FastScanSystem.InvalidateCaches();
+        if (NativeBridge.IsReady)
+        {
+            EngineHost.ReconfigureWorkers((uint)WorkerThreads);
+        }
+    }
+}

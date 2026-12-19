@@ -1,0 +1,45 @@
+# Roadmap & Acceptance Gates
+
+## Completed
+
+### Phase 0 — Profiling & Root-Cause Attribution ✅
+- Mapped exact `Terraria.Graphics.Light.LightingEngine.ProcessArea` phases via `Mono.Cecil` on `tModLoader v2026.10.3.1`:
+  - `Phase #1`: `ExportToMiniMap()` (`1.19 ms`, uses `FastParallel.For`)
+  - `Phase #2`: `SceneMetrics.ScanAndExportToMain()` (`1.59 ms`)
+  - `Phase #3`: `TileLightScanner.ExportTo()` via `FastParallel.For` (`3.25 ms`, calls `CalamityMod::GetTileLight` per tile)
+  - `Phase #4`: `ProcessBlur()` (`LightMap.Blur` + `Present`) (`0.18–0.26 ms` with Adamantine)
+- Live `/proc/<pid>` audit caught zram swapping (`1.0 GB`), all 11 `.NET TP Worker` threads colliding on `psr=0`, 2.1 GHz LP-E cores (`cpu12–13`), aggressive `DOTNET_GCConserveMemory=3` Gen2 jitter, and Hyprland `direct_scanout = 1` causing Noctalia `screencopy frame timed out`.
+
+### Phase 1 — Bootstrap `.NET 8 ↔ Rust` & Reload Safety ✅
+- Unmanaged `delegate* unmanaged[Cdecl]` bridge (`ABI v1`), SHA-256 cached extraction, strict teardown order (`EngineHost.Shutdown` before `NativeLibrary.Free`).
+- `mod/build.txt` set to `side = Client` so Adamantine stays active on multiplayer servers without requiring friends to install it.
+- 10× consecutive `create/destroy` lifecycle check passing in `HeadlessTestSuite`.
+
+### Phase 2 — Kernel 1 (`LightMap.Blur` v4) & Numerical Parity ✅
+- 1-byte `u8` mask strips + AVX2 `vpermps` decay LUT (12× smaller than 3× `f32` decay buffers).
+- Explicit AVX2 8×8 float transpose + SSE2 8×8 byte transpose + fused R+G+B ILP + branchless `vandnps` cutoff + portable `wide` fallback.
+- Auto single-thread dispatch for `w * h <= 40,000` + `Option<ThreadPool>` (`WorkerThreads = 1` default = zero idle background threads).
+- **Verified**: `0.000E+000` bit-exact parity (`160×100` & `240×140`), **`96.3 µs`** Criterion, **`0.121 ms` (`14.72×`)** / **`0.192 ms` (`13.83×`)** real `tModLoader.dll`, live `avg=198 µs`.
+
+### Phase 3 — Dust, 3-Tier Hybrid CPU Isolation, Phase #1/#2 Throttling, Steam Presence & Low-Jitter GC ✅
+- `FastDustSystem`: zero-copy single-pass inline C# loop (`DustCullPaddingPx = 240`, preserves `customData != null`).
+- `PCoreAffinitySystem` (3-tier): Main Thread pinned to P-cores `[0-3]` (`4.3 GHz`), sibling/worker threads (`.NET TP Worker`, GL, Rayon) isolated onto fast E-cores `[4-11]` (`3.6 GHz`), excluding both P-cores and LP-E cores `[12-13]` (`2.1 GHz`).
+- `FastScanSystem`: hooks & measures **Phase #1 (`ExportToMiniMap`)**, **Phase #2 (`SceneMetrics`)**, and **Phase #3 (`TileLightScanner.ExportTo`)**; adds zero-visual-loss interval throttling for Phase #1 (`MiniMapUpdateInterval = 2`, instant refresh on >=3 tile move or fullscreen map) and Phase #2 (`SceneMetricsInterval = 2`, instant refresh on >=2 tile move, world/player change, or ore finder toggle); scopes `FastParallel.ForceTasksOnCallingThread` for Phase #1 & #3 when `SingleThreadLightScan = true`.
+- `SteamPresenceSystem`: refreshes Steamworks `"connect"` (`+connect_lobby <id>`) and `"status"` RichPresence keys every ~15s while in a Steam lobby, helping Linux/Family Sharing friends see *Join Game* without opening Terraria first.
+- Launcher tuning (`./scripts/configure-graphics.sh opengl`): `mesa_glthread=true`, `DOTNET_GCConserveMemory=1` (reduced from `3` to stop Gen2 compaction spikes while keeping automatic LOH compaction), `DOTNET_GCRetainVM=0`, `EnableLowLatencyGc=false`.
+- Noctalia screenshot timeout fixed live via `hyprctl eval 'hl.config({ render = { direct_scanout = 0 } })'` and patched persistently in `/home/arthur/nixos-config/home/dotfiles/hyprland.lua` (also added `dotnet` to the Steam games `window_rule`).
+- Underground `F7` check (still on pre-restart `13:26` build, with live worker isolation `E[4-11]` + `direct_scanout = 0`): Noctalia screenshot clean, `Render #0/#1/#3` peaks dropped **`37.7→13.5` / `61.4→10.7` / `49.0→8.3 ms`**, `Update` peak **`25.4→8.6 ms`**, `VmSwap = 278 MB`, FPS `44→51`, and caught `Fargowiltas::ExportTileCountsToMain()` driving `Phase #2 = 2.83 ms` (targeted by `SceneMetricsInterval = 2` on next restart).
+
+## Next High-Value Levers (Zero/Low Risk)
+
+1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:
+   - Restart tModLoader (picks up launcher `GC=1` + new `Adamantine.tmod`) and record `/adamantine status` + `F7` + `F10`:
+     - Verify `Affinity: Main=P[0-3] Workers=E[4-11]` and `P1/P2` skip counts + reduced `Render #1/#3` peaks.
+     - Test `/adamantine scan-st on` vs `off` to compare `P3 Scan` avg/peak (single P-core vs 8 fast E-cores).
+2. **Optional persistent Hyprland fix**:
+   - Apply `direct_scanout = 0` and add `dotnet` to the Steam game window rule in `/home/arthur/nixos-config/home/dotfiles/hyprland.lua` (see `docs/TROUBLESHOOTING.md`).
+3. **`SpatialGrid` (`Projectile.Damage` bullet-hell fights)**:
+   - `SpatialGridSystem.CanUseFastBounds(proj)` already flags custom `ModProjectile.Colliding` types (`433` types in the current modpack); headless benchmark is **`12.1 µs` vs `182.1 µs` (`14.99×`)**. Enable only after a boss-fight `dotnet-trace` trace confirms `Projectile.Damage` is a hotspot (Core Principle #1).
+4. **Phase 4 — Comparative Boss-Fight Profile & Reproducible Builds**:
+   - Capture `./scripts/profile-tml.sh` during a heavy Calamity boss fight once in hardmode/post-ML.
+   - Optional: cross-compile `adamantine.dll` for Windows friends (though `side = Client` means friends don't need it).

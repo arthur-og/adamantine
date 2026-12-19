@@ -1,0 +1,26 @@
+# Rust build artifacts
+/native/target/
+native/Cargo.lock
+
+# .NET / tModLoader build artifacts
+/mod/bin/
+/mod/obj/
+*.tmod
+*.user
+*.suo
+
+# Extracted / built native binaries inside mod (rebuilt by scripts/build-native.sh)
+/mod/Native/*.so
+/mod/Native/*.dll
+/mod/Native/*.dylib
+
+# Profiling captures (large traces stay local)
+/profiles/*.nettrace
+/profiles/*.speedscope.json
+/profiles/*.json
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+*.swp

@@ -1,0 +1,51 @@
+Configs: {
+	AdamantineConfig: {
+		DisplayName: Adamantine Config
+
+		Headers: {
+			Kernels: Kernels Header
+			Validation: Validation Header
+			Threading: Threading Header
+		}
+
+		EnableFastLight: {
+			Label: Enable Fast Light
+			Tooltip: ""
+		}
+
+		EnableSpatialGrid: {
+			Label: Enable Spatial Grid
+			Tooltip: ""
+		}
+
+		EnableFastDustCulling: {
+			Label: Enable Fast Dust Culling
+			Tooltip: ""
+		}
+
+		DustCullPaddingPx: {
+			Label: Dust Cull Padding Px
+			Tooltip: ""
+		}
+
+		ParityDebugMode: {
+			Label: Parity Debug Mode
+			Tooltip: ""
+		}
+
+		LightBlurPasses: {
+			Label: Light Blur Passes
+			Tooltip: ""
+		}
+
+		LightZeroCutoff: {
+			Label: Light Zero Cutoff
+			Tooltip: ""
+		}
+
+		WorkerThreads: {
+			Label: Worker Threads
+			Tooltip: ""
+		}
+	}
+}

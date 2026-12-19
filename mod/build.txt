@@ -1,0 +1,5 @@
+displayName = Adamantine (Native Performance Accelerator)
+author = Arthur
+version = 0.1.0
+side = Client
+buildIgnore = bin/*, obj/*, .vs/*, *.csproj, *.user, *.md

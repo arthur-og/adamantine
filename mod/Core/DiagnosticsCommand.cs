@@ -1,0 +1,98 @@
+#nullable enable
+using System;
+using Adamantine.Config;
+using Microsoft.Xna.Framework;
+using Terraria.ModLoader;
+
+namespace Adamantine.Core;
+
+public sealed class DiagnosticsCommand : ModCommand
+{
+    public override string Command => "adamantine";
+    public override CommandType Type => CommandType.Chat;
+    public override string Usage => "/adamantine <status | light on|off | scan-st on|off | metrics-interval 1-6 | minimap-interval 1-6 | parity on|off|reset | reset-errors>";
+    public override string Description => "Inspect and control Adamantine native acceleration kernels.";
+
+    public override void Action(CommandCaller caller, string input, string[] args)
+    {
+        if (args.Length == 0 || args[0].Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            var cfg = AdamantineConfig.Instance;
+            caller.Reply(
+                $"[Adamantine] Bridge: {NativeBridge.LastStatus} | Workers: {EngineHost.WorkerThreads} | " +
+                $"FastLight: {(cfg?.EnableFastLight ?? true)} (disabledByErr={FastLightSystem.SessionDisabledByError})",
+                Color.LightCyan);
+            caller.Reply(
+                $"[Adamantine] Frames: native={FastLightSystem.NativeFrames}, fallback={FastLightSystem.FallbackFrames} | " +
+                $"Blur({FastLightSystem.LastWidth}x{FastLightSystem.LastHeight}): avg={FastLightSystem.AvgBlurUs:F0}us last={FastLightSystem.LastBlurUs:F0}us | " +
+                $"Parity: samples={FastLightSystem.ParitySamples}, worst={FastLightSystem.ParityWorstMaxError:E3}",
+                Color.LightGray);
+            caller.Reply(
+                $"[Adamantine] P1 MiniMap(int={cfg?.MiniMapUpdateInterval ?? 2}): avg={FastScanSystem.AvgMiniMapMs:F2}ms peak={FastScanSystem.PeakMiniMapMs:F2}ms skip={FastScanSystem.MiniMapSkipped} | " +
+                $"P2 Metrics(int={cfg?.SceneMetricsInterval ?? 2}): avg={FastScanSystem.AvgMetricsMs:F2}ms peak={FastScanSystem.PeakMetricsMs:F2}ms skip={FastScanSystem.MetricsSkipped}",
+                Color.LightGray);
+            caller.Reply(
+                $"[Adamantine] P3 Scan(ST={cfg?.SingleThreadLightScan ?? false}): avg={FastScanSystem.AvgScanMs:F2}ms last={FastScanSystem.LastScanMs:F2}ms peak={FastScanSystem.PeakScanMs:F2}ms",
+                Color.LightGray);
+            caller.Reply(
+                $"[Adamantine] SpatialGrid: ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, customColliding={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
+                $"DustCull: ticks={FastDustSystem.BatchTicks}, culled={FastDustSystem.TotalCulledDust}",
+                Color.LightGray);
+            caller.Reply(
+                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | Steam: {SteamPresenceSystem.Status}",
+                Color.LightGray);
+            return;
+        }
+
+        var config = AdamantineConfig.Instance;
+        switch (args[0].ToLowerInvariant())
+        {
+            case "light" when args.Length >= 2 && config is not null:
+                config.EnableFastLight = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                caller.Reply($"[Adamantine] EnableFastLight = {config.EnableFastLight}", Color.LightGreen);
+                break;
+
+            case "scan-st" when args.Length >= 2 && config is not null:
+                config.SingleThreadLightScan = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                FastScanSystem.ResetStats();
+                caller.Reply($"[Adamantine] SingleThreadLightScan = {config.SingleThreadLightScan} (stats reset)", Color.LightGreen);
+                break;
+
+            case "metrics-interval" when args.Length >= 2 && config is not null && int.TryParse(args[1], out int mi):
+                config.SceneMetricsInterval = Math.Clamp(mi, 1, 6);
+                FastScanSystem.InvalidateCaches();
+                FastScanSystem.ResetStats();
+                caller.Reply($"[Adamantine] SceneMetricsInterval = {config.SceneMetricsInterval} (stats reset)", Color.LightGreen);
+                break;
+
+            case "minimap-interval" when args.Length >= 2 && config is not null && int.TryParse(args[1], out int mmi):
+                config.MiniMapUpdateInterval = Math.Clamp(mmi, 1, 6);
+                FastScanSystem.InvalidateCaches();
+                FastScanSystem.ResetStats();
+                caller.Reply($"[Adamantine] MiniMapUpdateInterval = {config.MiniMapUpdateInterval} (stats reset)", Color.LightGreen);
+                break;
+
+            case "parity" when args.Length >= 2 && config is not null:
+                if (args[1].Equals("reset", StringComparison.OrdinalIgnoreCase))
+                {
+                    FastLightSystem.ResetParityStats();
+                    caller.Reply("[Adamantine] Parity stats reset.", Color.LightGreen);
+                }
+                else
+                {
+                    config.ParityDebugMode = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                    caller.Reply($"[Adamantine] ParityDebugMode = {config.ParityDebugMode}", Color.LightGreen);
+                }
+                break;
+
+            case "reset-errors":
+                FastLightSystem.ResetErrors();
+                caller.Reply("[Adamantine] Error counters cleared.", Color.LightGreen);
+                break;
+
+            default:
+                caller.Reply($"Usage: {Usage}", Color.Yellow);
+                break;
+        }
+    }
+}

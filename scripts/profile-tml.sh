@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROFILES_DIR="$ROOT_DIR/profiles"
+LABEL="${1:-capture}"
+DURATION="${2:-45}"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+OUT_BASE="$PROFILES_DIR/${LABEL}-${STAMP}"
+
+if ! command -v dotnet-trace >/dev/null 2>&1; then
+  echo "[adamantine] dotnet-trace not found on PATH." >&2
+  echo "Install once inside 'nix develop': dotnet tool install --global dotnet-trace" >&2
+  echo "Then add \$HOME/.dotnet/tools to PATH." >&2
+  exit 1
+fi
+
+PID="$(pgrep -f 'tModLoader\.dll' | head -n 1 || true)"
+if [[ -z "$PID" ]]; then
+  echo "[adamantine] No running tModLoader process found. Launch tModLoader first." >&2
+  exit 1
+fi
+
+mkdir -p "$PROFILES_DIR"
+echo "[adamantine] Recording ${DURATION}s Speedscope trace from tModLoader PID=$PID -> ${OUT_BASE}.speedscope.json"
+
+dotnet-trace collect \
+  --process-id "$PID" \
+  --format Speedscope \
+  --duration "00:00:$(printf '%02d' "$DURATION")" \
+  --output "${OUT_BASE}.nettrace"
+
+echo "[adamantine] Done. Open ${OUT_BASE}.speedscope.json in https://www.speedscope.app/ (Left Heavy view)."
