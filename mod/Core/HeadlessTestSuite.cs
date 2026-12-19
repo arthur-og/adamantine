@@ -1103,8 +1103,22 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // Surface sky / solid-opaque fast-path invariants (matches ApplySurfaceLight IL)
+        if (FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 0, true, false, false, false, false, false) != 1 || // empty sky
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 1, true, true, false, false, true, false) != 2 ||  // opaque dirt
+            FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 1, true, false, false, false, false, false) != 0 || // has wall (may tint/block)
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, true, false, true, false) != 0 ||   // slope/half/invis
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, false, true, true, false) != 0 ||   // tileLighted
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, false, false, false, false) != 0 || // allows sunlight
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, false, false, true, true) != 0 ||   // AllowLightInWater
+            FastScanSystem.ClassifySurfaceSkipTest(false, 200, 400, 0, 0, true, false, false, false, false, false) != 0) // disabled
+        {
+            Console.WriteLine("  FAIL: Surface fast-path invariant mismatch");
+            return false;
+        }
+
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }

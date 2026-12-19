@@ -65,8 +65,12 @@ public sealed class FastScanSystem : ModSystem
     private static int _ctxSurfaceY;
     private static int _ctxUnderworldY;
     private static bool[]? _ctxTileLighted;
+    private static bool[]? _ctxTileNoSunLight;
+    private static bool[]? _ctxAllowLightInWater;
     private static bool[]? _ctxNonEmissiveWall;
+    private static Vector3 _ctxSkyLight;
     private static bool _ctxAllowZeroSkip;
+    private static bool _ctxAllowSurfaceSkip;
     private static long _scanZeroSkippedFrame;
 
     // Phase #3 telemetry (TileLightScanner.ExportTo)
@@ -158,6 +162,8 @@ public sealed class FastScanSystem : ModSystem
         _ctxColors = null;
         _ctxMask = null;
         _ctxTileLighted = null;
+        _ctxTileNoSunLight = null;
+        _ctxAllowLightInWater = null;
         _ctxNonEmissiveWall = null;
         _nonEmissiveWall = null;
         _hasGlobalWallModifyLight = false;
@@ -429,8 +435,19 @@ public sealed class FastScanSystem : ModSystem
                     _ctxSurfaceY = (int)Main.worldSurface;
                     _ctxUnderworldY = Main.UnderworldLayer;
                     _ctxTileLighted = Main.tileLighted;
+                    _ctxTileNoSunLight = Main.tileNoSunLight;
+                    _ctxAllowLightInWater = TileID.Sets.AllowLightInWater;
                     _ctxNonEmissiveWall = _nonEmissiveWall;
                     _ctxAllowZeroSkip = !_hasGlobalWallModifyLight && _nonEmissiveWall is not null;
+                    _ctxAllowSurfaceSkip = _ctxAllowZeroSkip &&
+                                           Main.wallLight is not null &&
+                                           Main.wallLight.Length > 0 &&
+                                           Main.wallLight[0];
+                    float sMul = 1f - Main.shimmerDarken;
+                    _ctxSkyLight = new Vector3(
+                        MathF.Max(0f, (Main.tileColor.R / 255f) * sMul),
+                        MathF.Max(0f, (Main.tileColor.G / 255f) * sMul),
+                        MathF.Max(0f, (Main.tileColor.B / 255f) * sMul));
                     _scanZeroSkippedFrame = 0;
 
                     if (singleThread || prev)
@@ -444,6 +461,8 @@ public sealed class FastScanSystem : ModSystem
                     _ctxColors = null;
                     _ctxMask = null;
                     _ctxTileLighted = null;
+                    _ctxTileNoSunLight = null;
+                    _ctxAllowLightInWater = null;
                     _ctxNonEmissiveWall = null;
                 }
                 ScanFastFrames++;
@@ -487,9 +506,15 @@ public sealed class FastScanSystem : ModSystem
         int surfaceY = _ctxSurfaceY;
         int underworldY = _ctxUnderworldY;
         bool[]? tileLighted = _ctxTileLighted;
+        bool[]? tileNoSunLight = _ctxTileNoSunLight;
+        bool[]? allowLightInWater = _ctxAllowLightInWater;
         bool[]? nonEmissiveWall = _ctxNonEmissiveWall;
+        Vector3 skyLight = _ctxSkyLight;
         bool allowZeroSkip = _ctxAllowZeroSkip && tileLighted is not null && nonEmissiveWall is not null;
+        bool allowSurfaceSkip = _ctxAllowSurfaceSkip && allowZeroSkip && tileNoSunLight is not null && allowLightInWater is not null;
         int tileLightedLen = tileLighted?.Length ?? 0;
+        int tileNoSunLen = tileNoSunLight?.Length ?? 0;
+        int allowWaterLen = allowLightInWater?.Length ?? 0;
         int nonEmissiveWallLen = nonEmissiveWall?.Length ?? 0;
         long localSkipped = 0;
         Func<TileLightScanner, Tile, LightMaskMode> getMask = _getTileMask!;
@@ -514,29 +539,56 @@ public sealed class FastScanSystem : ModSystem
                 Tile tile = Main.tile[x, y];
                 Unsafe.Add(ref mBase, idx) = getMask(scanner, tile);
 
-                // Proven bit-exact via IL (tModLoader.dll + CalamityMod.ModifyEmit):
-                // Between worldSurface and UnderworldLayer, GetTileLight returns Vector3.Zero whenever
-                // LiquidAmount == 0, wall is non-emissive vanilla (no GlobalWall.ModifyLight), and
-                // tile is inactive or !Main.tileLighted[type]. Skips 13.6 KB ApplyTileLight + Calamity detour.
-                if (allowZeroSkip &&
-                    y > surfaceY && y <= underworldY &&
-                    tile.LiquidAmount == 0)
+                // Proven bit-exact via IL (tModLoader.dll ApplySurfaceLight/ApplyWallLight/ApplyTileLight + CalamityMod.ModifyEmit):
+                if (allowZeroSkip && tile.LiquidAmount == 0)
                 {
                     int wt = tile.WallType;
                     if ((uint)wt < (uint)nonEmissiveWallLen && nonEmissiveWall![wt])
                     {
-                        if (!tile.HasTile)
+                        if (y > surfaceY)
                         {
-                            Unsafe.Add(ref cBase, idx) = Vector3.Zero;
-                            localSkipped++;
-                            continue;
+                            if (y <= underworldY)
+                            {
+                                if (!tile.HasTile)
+                                {
+                                    Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                                    localSkipped++;
+                                    continue;
+                                }
+                                int tt = tile.TileType;
+                                if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt])
+                                {
+                                    Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                                    localSkipped++;
+                                    continue;
+                                }
+                            }
                         }
-                        int tt = tile.TileType;
-                        if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt])
+                        else if (allowSurfaceSkip)
                         {
-                            Unsafe.Add(ref cBase, idx) = Vector3.Zero;
-                            localSkipped++;
-                            continue;
+                            if (!tile.HasTile)
+                            {
+                                // Empty surface sky (no wall, no liquid, not half-brick) -> exact skyLight.
+                                if (wt == 0 && !tile.IsHalfBlock && !tile.IsWallInvisible)
+                                {
+                                    Unsafe.Add(ref cBase, idx) = skyLight;
+                                    localSkipped++;
+                                    continue;
+                                }
+                            }
+                            else if (tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && !tile.IsTileInvisible)
+                            {
+                                int tt = tile.TileType;
+                                if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt] &&
+                                    (uint)tt < (uint)tileNoSunLen && tileNoSunLight![tt] &&
+                                    (uint)tt < (uint)allowWaterLen && !allowLightInWater![tt])
+                                {
+                                    // Opaque full non-lighted solid tile above worldSurface -> exact Vector3.Zero.
+                                    Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                                    localSkipped++;
+                                    continue;
+                                }
+                            }
                         }
                     }
                 }
@@ -548,6 +600,29 @@ public sealed class FastScanSystem : ModSystem
 
         if (localSkipped != 0)
             System.Threading.Interlocked.Add(ref _scanZeroSkippedFrame, localSkipped);
+    }
+
+    internal static int ClassifySurfaceSkipTest(
+        bool allowSurfaceSkip,
+        int y,
+        int surfaceY,
+        byte liquidAmount,
+        ushort wallType,
+        bool isNonEmissiveVanillaWall,
+        bool hasTile,
+        bool isHalfOrSlopeOrInvis,
+        bool isTileLighted,
+        bool isTileNoSunLight,
+        bool allowLightInWater)
+    {
+        // Returns: 0 = call orig, 1 = skyLight, 2 = Vector3.Zero
+        if (!allowSurfaceSkip || y > surfaceY || liquidAmount != 0 || !isNonEmissiveVanillaWall)
+            return 0;
+        if (!hasTile)
+            return wallType == 0 && !isHalfOrSlopeOrInvis ? 1 : 0;
+        if (isHalfOrSlopeOrInvis || isTileLighted || !isTileNoSunLight || allowLightInWater)
+            return 0;
+        return 2;
     }
 
     internal static bool CanSkipGetTileLightTest(
