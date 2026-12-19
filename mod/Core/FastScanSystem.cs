@@ -58,6 +58,7 @@ public sealed class FastScanSystem : ModSystem
     // Phase #2 telemetry (SceneMetrics.ScanAndExportToMain)
     internal static long MetricsFrames { get; private set; }
     internal static long MetricsSkipped { get; private set; }
+    internal static double LastMetricsMs { get; private set; }
     internal static double AvgMetricsMs { get; private set; }
     internal static double PeakMetricsMs { get; private set; }
 
@@ -176,6 +177,7 @@ public sealed class FastScanSystem : ModSystem
 
         MetricsFrames = 0;
         MetricsSkipped = 0;
+        LastMetricsMs = 0.0;
         AvgMetricsMs = 0.0;
         PeakMetricsMs = 0.0;
 
@@ -375,8 +377,11 @@ public sealed class FastScanSystem : ModSystem
     {
         var cfg = AdamantineConfig.Instance;
         int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 4, 1, 6);
+        // Adaptive boost when SceneMetrics (+ Fargowiltas ExportTileCountsToMain) spikes >4 ms
+        // (e.g. power-saver 1.3 GHz or heavy boss arena); still refreshes instantly on >=6 tile move.
+        int effectiveInterval = LastMetricsMs > 4.0 ? Math.Min(interval * 2, 8) : interval;
 
-        if (interval > 1 && !Main.gameMenu)
+        if (effectiveInterval > 1 && !Main.gameMenu)
         {
             Player? player = Main.LocalPlayer;
             if (player is null)
@@ -397,7 +402,7 @@ public sealed class FastScanSystem : ModSystem
                                 myPlayer != _metricsLastPlayer ||
                                 oreFinder != _metricsLastOreFinder;
 
-            if (!_metricsDirty && !moved && !stateChanged && ++_metricsTick < interval)
+            if (!_metricsDirty && !moved && !stateChanged && ++_metricsTick < effectiveInterval)
             {
                 MetricsSkipped++;
                 return;
@@ -420,6 +425,7 @@ public sealed class FastScanSystem : ModSystem
         long t0 = Stopwatch.GetTimestamp();
         orig(self, settings);
         double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        LastMetricsMs = ms;
         AvgMetricsMs = MetricsFrames == 0 ? ms : AvgMetricsMs * 0.95 + ms * 0.05;
         if (ms > PeakMetricsMs)
             PeakMetricsMs = ms;

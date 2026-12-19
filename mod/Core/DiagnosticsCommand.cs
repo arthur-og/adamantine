@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | bench [frames] | light on|off | slices on|off | plot on|off | black on|off | cull on|off | scan-st on|off | metrics-interval 1-6 | minimap-interval 1-6 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | bench [frames] | light on|off | slices on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | scan-st on|off | metrics-interval 1-6 | minimap-interval 1-6 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -37,7 +37,8 @@ public sealed class DiagnosticsCommand : ModCommand
             caller.Reply(
                 $"[Adamantine] Slices(4/9/c/fb): {FastColorSliceSystem.Slice4Calls}/{FastColorSliceSystem.Slice9Calls}/{FastColorSliceSystem.CornerCalls}/{FastColorSliceSystem.SliceFallbacks} | " +
                 $"PlotTile: {FastPlotTileSystem.PlotCalls} ({FastPlotTileSystem.PlotTilesVisited}) | " +
-                $"SolidCull: {FastBlackSolidCullSystem.CulledTiles}/{FastBlackSolidCullSystem.CulledTiles + FastBlackSolidCullSystem.DrawnTiles}",
+                $"SolidCull: {FastBlackSolidCullSystem.CulledTiles}/{FastBlackSolidCullSystem.CulledTiles + FastBlackSolidCullSystem.DrawnTiles} | " +
+                $"BgCull: {FastBackgroundCullSystem.BgCulled}/{FastBackgroundCullSystem.BgChecked}",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms par={FastRenderBlackSystem.DrawBlackParallelFrames}/{FastRenderBlackSystem.DrawBlackFrames} | " +
@@ -45,7 +46,7 @@ public sealed class DiagnosticsCommand : ModCommand
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] SpatialGrid: ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, customColliding={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
-                $"DustCull: ticks={FastDustSystem.BatchTicks}, culled={FastDustSystem.TotalCulledDust}",
+                $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore}",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | Steam: {SteamPresenceSystem.Status}",
@@ -93,6 +94,18 @@ public sealed class DiagnosticsCommand : ModCommand
                 config.EnableFastBlackSolidCull = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
                 FastBlackSolidCullSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastBlackSolidCull = {config.EnableFastBlackSolidCull} (stats reset)", Color.LightGreen);
+                break;
+
+            case "bg" when args.Length >= 2 && config is not null:
+                config.EnableFastBackgroundCull = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                FastBackgroundCullSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastBackgroundCull = {config.EnableFastBackgroundCull} (stats reset)", Color.LightGreen);
+                break;
+
+            case "gore" when args.Length >= 2 && config is not null:
+                config.EnableFastGoreCulling = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                FastDustSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastGoreCulling = {config.EnableFastGoreCulling} (stats reset)", Color.LightGreen);
                 break;
 
             case "scan-st" when args.Length >= 2 && config is not null:

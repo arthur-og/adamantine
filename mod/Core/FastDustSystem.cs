@@ -7,17 +7,22 @@ using Terraria.ModLoader;
 namespace Adamantine.Core;
 
 /// <summary>
-/// Zero-copy, single-pass off-screen cosmetic dust culling.
-/// Runs inline in C# (zero struct copies, zero FFI/lock overhead per tick).
-/// Never culls dust with customData (often used by Calamity/modded boss telegraphs)
-/// or dust types marked in the protected bitset.
+/// Zero-copy, single-pass particle pressure guard for both normal play and extreme scenarios
+/// (e.g. 50x Blood Moon spawn rates, bullet-hell boss fights, 6000 active dust / 600 gore).
+/// - Culls off-screen cosmetic dust beyond DustCullPaddingPx.
+/// - Applies a soft on-screen cosmetic dust cap (MaxOnScreenCosmeticDust) when saturated.
+/// - Culls far off-screen Gore sprites (which otherwise fill all 600 slots and collide with tiles).
+/// Never culls dust with customData (boss telegraphs) or dust types in the protected bitset.
 /// </summary>
 public sealed class FastDustSystem : ModSystem
 {
     private const int ProtectedWords = 32; // Covers 2048 dust type IDs
+    private const float GoreExtraPaddingPx = 160f;
     private static ulong[]? _protectedBitset;
 
     internal static long TotalCulledDust { get; private set; }
+    internal static long TotalThinnedDust { get; private set; }
+    internal static long TotalCulledGore { get; private set; }
     internal static long BatchTicks { get; private set; }
 
     public override void Load()
@@ -26,13 +31,20 @@ public sealed class FastDustSystem : ModSystem
             return;
 
         _protectedBitset = new ulong[ProtectedWords];
-        TotalCulledDust = 0;
-        BatchTicks = 0;
+        ResetStats();
     }
 
     public override void Unload()
     {
         _protectedBitset = null;
+    }
+
+    internal static void ResetStats()
+    {
+        TotalCulledDust = 0;
+        TotalThinnedDust = 0;
+        TotalCulledGore = 0;
+        BatchTicks = 0;
     }
 
     public override void PostUpdateDusts()
@@ -41,33 +53,55 @@ public sealed class FastDustSystem : ModSystem
             return;
 
         var cfg = AdamantineConfig.Instance;
-        if (cfg is not null && !cfg.EnableFastDustCulling)
+        bool cullDust = cfg is null || cfg.EnableFastDustCulling;
+        bool cullGore = cfg is null || cfg.EnableFastGoreCulling;
+        if (!cullDust && !cullGore)
             return;
 
-        ulong[]? protectedBits = _protectedBitset;
-        if (protectedBits is null)
-            return;
-
-        float pad = cfg?.DustCullPaddingPx ?? 480f;
+        float pad = cfg?.DustCullPaddingPx ?? 240f;
         float minX = Main.screenPosition.X - pad;
         float minY = Main.screenPosition.Y - pad;
         float maxX = Main.screenPosition.X + Main.screenWidth + pad;
         float maxY = Main.screenPosition.Y + Main.screenHeight + pad;
 
+        if (cullDust && _protectedBitset is not null)
+        {
+            CullAndCapDust(
+                minX, minY, maxX, maxY,
+                cfg?.MaxOnScreenCosmeticDust ?? 2400,
+                _protectedBitset);
+        }
+
+        if (cullGore)
+        {
+            CullOffScreenGore(
+                minX - GoreExtraPaddingPx,
+                minY - GoreExtraPaddingPx,
+                maxX + GoreExtraPaddingPx,
+                maxY + GoreExtraPaddingPx);
+        }
+
+        BatchTicks++;
+    }
+
+    private static void CullAndCapDust(
+        float minX,
+        float minY,
+        float maxX,
+        float maxY,
+        int maxOnScreenCosmetic,
+        ulong[] protectedBits)
+    {
         Dust[] dusts = Main.dust;
         int limit = dusts.Length;
         int protectedLen = protectedBits.Length;
-        int culledThisTick = 0;
+        int culledOffscreen = 0;
+        int onScreenCosmetic = 0;
 
         for (int i = 0; i < limit; i++)
         {
             Dust d = dusts[i];
             if (d is null || !d.active || d.customData is not null)
-                continue;
-
-            float x = d.position.X;
-            float y = d.position.Y;
-            if (x >= minX && x <= maxX && y >= minY && y <= maxY)
                 continue;
 
             int dtype = d.type;
@@ -78,11 +112,119 @@ public sealed class FastDustSystem : ModSystem
                     continue;
             }
 
-            d.active = false;
-            culledThisTick++;
+            float x = d.position.X;
+            float y = d.position.Y;
+            if (x < minX || x > maxX || y < minY || y > maxY)
+            {
+                d.active = false;
+                culledOffscreen++;
+                continue;
+            }
+
+            onScreenCosmetic++;
         }
 
-        TotalCulledDust += culledThisTick;
-        BatchTicks++;
+        TotalCulledDust += culledOffscreen;
+
+        // Soft on-screen cap: only triggers under extreme saturation (e.g. 50x Blood Moon / dense spam).
+        // Thins excess cosmetic dust evenly from the front while leaving boss/customData dust untouched.
+        if (maxOnScreenCosmetic > 0 && onScreenCosmetic > maxOnScreenCosmetic)
+        {
+            int excess = onScreenCosmetic - maxOnScreenCosmetic;
+            int thinned = 0;
+            int stride = Math.Max(2, onScreenCosmetic / excess);
+            int seen = 0;
+
+            for (int i = 0; i < limit && thinned < excess; i++)
+            {
+                Dust d = dusts[i];
+                if (d is null || !d.active || d.customData is not null)
+                    continue;
+
+                int dtype = d.type;
+                if (dtype >= 0)
+                {
+                    int word = dtype >> 6;
+                    if (word < protectedLen && (protectedBits[word] & (1UL << (dtype & 63))) != 0)
+                        continue;
+                }
+
+                if ((seen++ % stride) == 0)
+                {
+                    d.active = false;
+                    thinned++;
+                }
+            }
+
+            TotalThinnedDust += thinned;
+        }
+    }
+
+    private static void CullOffScreenGore(float minX, float minY, float maxX, float maxY)
+    {
+        Gore[] gores = Main.gore;
+        int limit = Math.Min(gores.Length, Main.maxGore);
+        int culled = 0;
+
+        for (int i = 0; i < limit; i++)
+        {
+            Gore g = gores[i];
+            if (g is null || !g.active)
+                continue;
+
+            float x = g.position.X;
+            float y = g.position.Y;
+            if (x < minX || x > maxX || y < minY || y > maxY)
+            {
+                g.active = false;
+                culled++;
+            }
+        }
+
+        TotalCulledGore += culled;
+    }
+
+    internal static (int CulledOffscreen, int Thinned) EvaluateDustPolicyTest(
+        bool[] active,
+        bool[] hasCustomData,
+        bool[] isInView,
+        int maxOnScreenCosmetic)
+    {
+        int culled = 0;
+        int onScreen = 0;
+        for (int i = 0; i < active.Length; i++)
+        {
+            if (!active[i] || hasCustomData[i])
+                continue;
+            if (!isInView[i])
+            {
+                active[i] = false;
+                culled++;
+            }
+            else
+            {
+                onScreen++;
+            }
+        }
+
+        int thinned = 0;
+        if (maxOnScreenCosmetic > 0 && onScreen > maxOnScreenCosmetic)
+        {
+            int excess = onScreen - maxOnScreenCosmetic;
+            int stride = Math.Max(2, onScreen / excess);
+            int seen = 0;
+            for (int i = 0; i < active.Length && thinned < excess; i++)
+            {
+                if (!active[i] || hasCustomData[i])
+                    continue;
+                if ((seen++ % stride) == 0)
+                {
+                    active[i] = false;
+                    thinned++;
+                }
+            }
+        }
+
+        return (culled, thinned);
     }
 }

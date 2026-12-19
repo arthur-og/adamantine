@@ -58,6 +58,15 @@
   - Skips `DrawSingleTile` only when `solidLayer == true`, `shimmerAlpha == 0`, `Lighting.Mode` is `Color`/`White`, player has no highlight buffs (`dangerSense`, `findTreasure`, `biomeSight`, `detectCreature`, `nightVision`), tile is not fullbright/actuated/invisible/half-block/sloped/liquid, **all 4 cardinal neighbors are opaque full blocks** (zero risk of transparent edge silhouettes), and `Lighting.GetColor(x, y)` has `RGB == 0`.
   - Verified (`9/9` headless suites PASS, `0` errors / `0` warnings; `1/1` cull + `9/9` safety guards exact).
 
+### Phase 3.8 — `FastBackgroundCull`, Adaptive `SceneMetrics`, & Extreme 50× Blood Moon Guards ✅
+- Live *Eater of Worlds* fight (`PID 394258`, `f8e397d`, `power-saver @ 1.3 GHz`, `TCPU = 55 °C`, `Workers=E[4-11]` fixed) exposed:
+  - `Phase #2 = 6.45–9.28 ms` (`SceneMetrics` + `Fargowiltas`), `Background Tiles = 4.70–6.35 ms` (`Main.DrawBackground()`), `Phase #3 = 5.32–5.47 ms`, `Solid Tiles = 7.45–8.97 ms`, spikes down from `120–166 ms → 17.8–33.5 ms`.
+- Implemented and verified (`10/10` headless suites PASS, `0` errors / `0` warnings):
+  - `LightMapAccess` per-pass grid cache (`e54b81c`): `GetCornerColors` jumped **`4.86× → 8.44×`**, `GetColor9Slice` **`10.66×`**, `GetColor4Slice` **`2.82×`**.
+  - `FastBackgroundCullSystem` (`EnableFastBackgroundCull`, `/adamantine bg on|off`): hooks `On_Main.ShouldDrawBackgroundTileAt` (zero conflicting hooks), eliminates 3 redundant `Tile == null` checks, and skips underground background tiles hidden behind full opaque solid blocks (and horizontal neighbors when `caveParallax != 0`).
+  - `FastScanSystem`: raised movement invalidation `2 → 6` tiles (`e54b81c`) and added adaptive interval doubling (`<= 8`) when `LastMetricsMs > 4.0 ms`.
+  - `FastDustSystem` (extreme 50× Blood Moon guard): adds soft on-screen cosmetic dust cap (`MaxOnScreenCosmeticDust = 2400`, keeps 100% of `customData` & protected types; trims `6000 → 2900` in **`38.4 µs`**) plus off-screen `Gore` culling (`EnableFastGoreCulling`, `/adamantine gore on|off`) so 50× spawns don't saturate all `600` gore slots with hidden tile collisions.
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:

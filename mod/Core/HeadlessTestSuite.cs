@@ -36,10 +36,11 @@ internal static unsafe class HeadlessTestSuite
         if (!TestRenderBlackAndLightAccess()) failures++;
         if (!TestCornerColorsParityAndGetColorBench()) failures++;
         if (!TestBlackSolidCullInvariants()) failures++;
+        if (!TestBackgroundCullAndExtremeBloodMoon()) failures++;
 
         Console.WriteLine("============================================================");
         Console.WriteLine(failures == 0
-            ? "  RESULT: ALL 9 HEADLESS SUITES PASSED"
+            ? "  RESULT: ALL 10 HEADLESS SUITES PASSED"
             : $"  RESULT: {failures} SUITE(S) FAILED");
         Console.WriteLine("============================================================");
         return failures == 0 ? 0 : 1;
@@ -47,7 +48,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestAbiAndReloadLifecycle()
     {
-        Console.WriteLine("[1/9] ABI Handshake & 10x Reload Lifecycle");
+        Console.WriteLine("[1/10] ABI Handshake & 10x Reload Lifecycle");
         if (!NativeBridge.IsReady)
         {
             Console.WriteLine($"  FAIL: NativeBridge not ready ({NativeBridge.LastStatus})");
@@ -75,7 +76,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRealLightMapParityAndBenchmark()
     {
-        Console.WriteLine("[2/9] Real Terraria.Graphics.Light.LightMap.Blur Parity & Benchmark");
+        Console.WriteLine("[2/10] Real Terraria.Graphics.Light.LightMap.Blur Parity & Benchmark");
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         FieldInfo? colorsField = typeof(LightMap).GetField("_colors", flags);
         FieldInfo? maskField = typeof(LightMap).GetField("_mask", flags);
@@ -286,7 +287,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestSpatialGridParity()
     {
-        Console.WriteLine("[3/9] Spatial Hash Bitset Parity & Benchmark (200 NPCs x 500 Projectiles)");
+        Console.WriteLine("[3/10] Spatial Hash Bitset Parity & Benchmark (200 NPCs x 500 Projectiles)");
         const uint gw = 32, gh = 20;
         const float cellSize = 128f;
         var npcs = new AdmNpcBounds[200];
@@ -456,7 +457,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestDustCullParity()
     {
-        Console.WriteLine("[4/9] Dust Batch Culling Parity & Benchmark (6000 Particles)");
+        Console.WriteLine("[4/10] Dust Batch Culling Parity & Benchmark (6000 Particles)");
         const int count = 6000;
         var rng = new Random(1337);
         var samples = new AdmDustSample[count];
@@ -525,7 +526,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestColorSliceParityAndBenchmark()
     {
-        Console.WriteLine("[5/9] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
+        Console.WriteLine("[5/10] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
         LightMapAccess.EnsureInitialized();
         if (!LightMapAccess.IsReady)
         {
@@ -710,7 +711,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestPlotTileAreaParityAndBenchmark()
     {
-        Console.WriteLine("[6/9] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
+        Console.WriteLine("[6/10] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
         int prevMaxX = Main.maxTilesX;
         int prevMaxY = Main.maxTilesY;
         try
@@ -816,7 +817,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRenderBlackAndLightAccess()
     {
-        Console.WriteLine("[7/9] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
+        Console.WriteLine("[7/10] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
         if (Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferEnable != true ||
             Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferWriteEnable != true)
         {
@@ -843,7 +844,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestCornerColorsParityAndGetColorBench()
     {
-        Console.WriteLine("[8/9] FastCornerColors Parity & Benchmark (+ GetColor(x,y) probe)");
+        Console.WriteLine("[8/10] FastCornerColors Parity & Benchmark (+ GetColor(x,y) probe)");
         LightMapAccess.EnsureInitialized();
         if (!LightMapAccess.IsReady)
         {
@@ -983,7 +984,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestBlackSolidCullInvariants()
     {
-        Console.WriteLine("[9/9] FastBlackSolidCull Safety Invariants");
+        Console.WriteLine("[9/10] FastBlackSolidCull Safety Invariants");
         // Strictly occluded vanilla pitch-black full opaque block -> MUST cull
         if (!FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, false, true, true, true, true, Color.Black))
         {
@@ -1012,6 +1013,61 @@ internal static unsafe class HeadlessTestSuite
             }
         }
         Console.WriteLine($"  PASS: 1/1 cull + {mustKeep.Length}/{mustKeep.Length} safety guard cases exact.");
+        return true;
+    }
+
+    private static bool TestBackgroundCullAndExtremeBloodMoon()
+    {
+        Console.WriteLine("[10/10] FastBackgroundCull + Extreme 50x Blood Moon (6000 Dust Cap) Stress");
+        // Background cull invariants
+        if (FastBackgroundCullSystem.ShouldDrawTest(true, true, true, true, true, true, true) ||
+            FastBackgroundCullSystem.ShouldDrawTest(true, false, false, false, true, false, false) ||
+            !FastBackgroundCullSystem.ShouldDrawTest(true, false, true, true, false, true, false) ||
+            !FastBackgroundCullSystem.ShouldDrawTest(false, false, false, false, true, false, false) ||
+            FastBackgroundCullSystem.ShouldDrawTest(false, true, true, true, false, false, false))
+        {
+            Console.WriteLine("  FAIL: Background cull truth table mismatch");
+            return false;
+        }
+
+        // Extreme 50x Blood Moon: 6000 active dust (1000 offscreen cosmetic, 4500 onscreen cosmetic, 500 boss customData)
+        const int total = 6000;
+        const int cap = 2400;
+        var active = new bool[total];
+        var custom = new bool[total];
+        var inView = new bool[total];
+        for (int i = 0; i < total; i++)
+        {
+            active[i] = true;
+            if (i < 500) { custom[i] = true; inView[i] = false; } // Boss telegraph dust (must NEVER cull!)
+            else if (i < 1500) { inView[i] = false; }            // Off-screen cosmetic
+            else { inView[i] = true; }                           // On-screen cosmetic (4500)
+        }
+
+        var sw = Stopwatch.StartNew();
+        var (culledOff, thinned) = FastDustSystem.EvaluateDustPolicyTest(active, custom, inView, cap);
+        sw.Stop();
+
+        int remainingCustom = 0;
+        int remainingOnScreenCosmetic = 0;
+        for (int i = 0; i < total; i++)
+        {
+            if (!active[i]) continue;
+            if (custom[i]) remainingCustom++;
+            else if (inView[i]) remainingOnScreenCosmetic++;
+        }
+
+        if (culledOff != 1000 || thinned != 2100 || remainingCustom != 500 || remainingOnScreenCosmetic != cap)
+        {
+            Console.WriteLine(
+                $"  FAIL: Dust policy mismatch off={culledOff} thin={thinned} " +
+                $"custom={remainingCustom} onScreen={remainingOnScreenCosmetic}");
+            return false;
+        }
+
+        Console.WriteLine(
+            $"  PASS: BgCull 5/5 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }
 }

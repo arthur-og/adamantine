@@ -36,6 +36,17 @@ public sealed class AdamantineConfig : ModConfig
     [DefaultValue(true)]
     public bool EnableFastBlackSolidCull { get; set; } = true;
 
+    [DefaultValue(true)]
+    public bool EnableFastBackgroundCull { get; set; } = true;
+
+    [DefaultValue(true)]
+    public bool EnableFastGoreCulling { get; set; } = true;
+
+    [Range(0, 6000)]
+    [Increment(200)]
+    [DefaultValue(2400)]
+    public int MaxOnScreenCosmeticDust { get; set; } = 2400;
+
     [DefaultValue(false)]
     public bool EnableSpatialGrid { get; set; } = false;
 

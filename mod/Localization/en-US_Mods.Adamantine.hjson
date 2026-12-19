@@ -43,6 +43,21 @@ Configs: {
 			Tooltip: Skips DrawSingleTile for strictly vanilla, pitch-black, fullbright-free solid tiles surrounded on all 4 sides by opaque solid blocks.
 		}
 
+		EnableFastBackgroundCull: {
+			Label: Fast Underground Background Cull
+			Tooltip: Removes redundant Tile null checks in ShouldDrawBackgroundTileAt and skips underground background tiles hidden behind full opaque solid blocks.
+		}
+
+		EnableFastGoreCulling: {
+			Label: Fast Gore Culling (Off-Screen)
+			Tooltip: Deactivates gore chunks far outside the viewport so 50x Blood Moon fights do not fill all 600 gore slots with hidden tile collisions.
+		}
+
+		MaxOnScreenCosmeticDust: {
+			Label: Max On-Screen Cosmetic Dust
+			Tooltip: Soft cap for purely cosmetic on-screen dust during extreme spawns (0 = disabled, default = 2400). Never touches customData boss telegraphs.
+		}
+
 		EnableSpatialGrid: {
 			Label: Spatial Grid Rebuild (Experimental)
 			Tooltip: Rebuilds the 256-bit NPC spatial bitset each tick. Keep Off until a Projectile.Damage hook is enabled after boss profiling.
