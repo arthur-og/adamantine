@@ -16,6 +16,15 @@ public sealed class AdamantineConfig : ModConfig
     [DefaultValue(true)]
     public bool EnableFastLight { get; set; } = true;
 
+    [DefaultValue(true)]
+    public bool EnableFastColorSlice { get; set; } = true;
+
+    [DefaultValue(true)]
+    public bool EnableFastPlotTile { get; set; } = true;
+
+    [DefaultValue(true)]
+    public bool EnableFastRenderBlack { get; set; } = true;
+
     [DefaultValue(false)]
     public bool EnableSpatialGrid { get; set; } = false;
 

@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | bench [frames] | light on|off | scan-st on|off | metrics-interval 1-6 | minimap-interval 1-6 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | bench [frames] | light on|off | slices on|off | plot on|off | black on|off | scan-st on|off | metrics-interval 1-6 | minimap-interval 1-6 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -33,6 +33,11 @@ public sealed class DiagnosticsCommand : ModCommand
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] P3 Scan(ST={cfg?.SingleThreadLightScan ?? false}): avg={FastScanSystem.AvgScanMs:F2}ms last={FastScanSystem.LastScanMs:F2}ms peak={FastScanSystem.PeakScanMs:F2}ms",
+                Color.LightGray);
+            caller.Reply(
+                $"[Adamantine] Slices(4/9/fb): {FastColorSliceSystem.Slice4Calls}/{FastColorSliceSystem.Slice9Calls}/{FastColorSliceSystem.SliceFallbacks} | " +
+                $"PlotTile: calls={FastPlotTileSystem.PlotCalls} tiles={FastPlotTileSystem.PlotTilesVisited} | " +
+                $"DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms par={FastRenderBlackSystem.DrawBlackParallelFrames}/{FastRenderBlackSystem.DrawBlackFrames}",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] SpatialGrid: ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, customColliding={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
@@ -60,6 +65,24 @@ public sealed class DiagnosticsCommand : ModCommand
             case "light" when args.Length >= 2 && config is not null:
                 config.EnableFastLight = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
                 caller.Reply($"[Adamantine] EnableFastLight = {config.EnableFastLight}", Color.LightGreen);
+                break;
+
+            case "slices" when args.Length >= 2 && config is not null:
+                config.EnableFastColorSlice = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                FastColorSliceSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastColorSlice = {config.EnableFastColorSlice} (stats reset)", Color.LightGreen);
+                break;
+
+            case "plot" when args.Length >= 2 && config is not null:
+                config.EnableFastPlotTile = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                FastPlotTileSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastPlotTile = {config.EnableFastPlotTile} (stats reset)", Color.LightGreen);
+                break;
+
+            case "black" when args.Length >= 2 && config is not null:
+                config.EnableFastRenderBlack = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                FastRenderBlackSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastRenderBlack = {config.EnableFastRenderBlack} (stats reset)", Color.LightGreen);
                 break;
 
             case "scan-st" when args.Length >= 2 && config is not null:

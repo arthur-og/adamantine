@@ -13,6 +13,21 @@ Configs: {
 			Tooltip: Accelerates LightMap.Blur using Adamantine's bit-exact AoSoA SIMD kernel (zero visual change).
 		}
 
+		EnableFastColorSlice: {
+			Label: Fast Color Slice (4/9-Slice)
+			Tooltip: Direct LightMap reads and hoisted GlobalBrightness for Lighting.GetColor4Slice/9Slice (bit-exact parity).
+		}
+
+		EnableFastPlotTile: {
+			Label: Fast PlotTileArea (O(V) BFS)
+			Tooltip: Zero-allocation queue + stamped visited set for Utils.PlotTileArea (Fairy Glowsticks, Dirt Bombs).
+		}
+
+		EnableFastRenderBlack: {
+			Label: Fast RenderBlack (Parallel + Zero-Alloc)
+			Tooltip: Reuses DepthStencilState.Default in RenderBlack, drops per-frame Stopwatch, and computes DrawBlack spans across E-cores.
+		}
+
 		EnableSpatialGrid: {
 			Label: Spatial Grid Rebuild (Experimental)
 			Tooltip: Rebuilds the 256-bit NPC spatial bitset each tick. Keep Off until a Projectile.Damage hook is enabled after boss profiling.

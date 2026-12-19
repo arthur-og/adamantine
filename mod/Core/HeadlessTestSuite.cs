@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
+using Microsoft.Xna.Framework;
+using Terraria;
 using Terraria.Graphics.Light;
 using Vector3 = Microsoft.Xna.Framework.Vector3;
 
@@ -28,10 +30,13 @@ internal static unsafe class HeadlessTestSuite
         if (!TestRealLightMapParityAndBenchmark()) failures++;
         if (!TestSpatialGridParity()) failures++;
         if (!TestDustCullParity()) failures++;
+        if (!TestColorSliceParityAndBenchmark()) failures++;
+        if (!TestPlotTileAreaParityAndBenchmark()) failures++;
+        if (!TestRenderBlackAndLightAccess()) failures++;
 
         Console.WriteLine("============================================================");
         Console.WriteLine(failures == 0
-            ? "  RESULT: ALL 4 HEADLESS SUITES PASSED"
+            ? "  RESULT: ALL 7 HEADLESS SUITES PASSED"
             : $"  RESULT: {failures} SUITE(S) FAILED");
         Console.WriteLine("============================================================");
         return failures == 0 ? 0 : 1;
@@ -512,6 +517,322 @@ internal static unsafe class HeadlessTestSuite
         sw.Stop();
         double us = sw.Elapsed.TotalMilliseconds * 1000.0 / iters;
         Console.WriteLine($"  PASS: 6000/6000 exact ({culled} off-screen culled). Bench = {us:F1} us/tick.");
+        return true;
+    }
+
+    private static bool TestColorSliceParityAndBenchmark()
+    {
+        Console.WriteLine("[5/7] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
+        LightMapAccess.EnsureInitialized();
+        if (!LightMapAccess.IsReady)
+        {
+            Console.WriteLine("  FAIL: LightMapAccess failed to bind LightingEngine internals");
+            return false;
+        }
+
+        const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.NonPublic;
+        const BindingFlags statFlags = BindingFlags.Static | BindingFlags.NonPublic;
+        FieldInfo? activeEngineField = typeof(Lighting).GetField("_activeEngine", statFlags);
+        FieldInfo? activeMapField = typeof(LightingEngine).GetField("_activeLightMap", instFlags);
+        FieldInfo? activeAreaField = typeof(LightingEngine).GetField("_activeProcessedArea", instFlags);
+        FieldInfo? colorsField = typeof(LightMap).GetField("_colors", instFlags);
+        if (activeEngineField is null || activeMapField is null || activeAreaField is null || colorsField is null)
+        {
+            Console.WriteLine("  FAIL: Missing expected Lighting/LightingEngine/LightMap fields");
+            return false;
+        }
+
+        const int w = 160;
+        const int h = 100;
+        var map = new LightMap();
+        map.SetSize(w, h);
+        var colors = (Vector3[])colorsField.GetValue(map)!;
+        var rng = new Random(2026);
+        for (int i = 0; i < colors.Length; i++)
+        {
+            colors[i] = new Vector3(
+                (float)(rng.NextDouble() * 1.35 - 0.05),
+                (float)(rng.NextDouble() * 1.35 - 0.05),
+                (float)(rng.NextDouble() * 1.35 - 0.05));
+        }
+
+        var engine = new LightingEngine();
+        var area = new Rectangle(100, 200, w, h);
+        activeMapField.SetValue(engine, map);
+        activeAreaField.SetValue(engine, area);
+
+        object? prevEngine = activeEngineField.GetValue(null);
+        float prevGb = Lighting.GlobalBrightness;
+        try
+        {
+            activeEngineField.SetValue(null, engine);
+            if (!LightMapAccess.TryGetActiveGrid(out Rectangle gotArea, out Vector3[] gotColors, out int gotH) ||
+                gotArea != area || gotH != h || !ReferenceEquals(gotColors, colors))
+            {
+                Console.WriteLine("  FAIL: LightMapAccess.TryGetActiveGrid returned unexpected metadata");
+                return false;
+            }
+
+            var van4C = new Color[4];
+            var fast4C = new Color[4];
+            var van4V = new Vector3[4];
+            var fast4V = new Vector3[4];
+            var van9C = new Color[9];
+            var fast9C = new Color[9];
+            var van9V = new Vector3[9];
+            var fast9V = new Vector3[9];
+
+            float[] brightnessCases = { 0f, 0.5f, 1.0f, 1.2f };
+            var coords = new List<(int X, int Y)>
+            {
+                (99, 199), (100, 200), (101, 201),
+                (100 + w - 1, 200 + h - 1), (100 + w, 200 + h),
+                (180, 250), (100, 250), (180, 200),
+            };
+            for (int i = 0; i < 400; i++)
+                coords.Add((98 + rng.Next(w + 4), 198 + rng.Next(h + 4)));
+
+            int checkedCases = 0;
+            foreach (float gb in brightnessCases)
+            {
+                Lighting.GlobalBrightness = gb;
+                foreach (var (cx, cy) in coords)
+                {
+                    Lighting.GetColor4Slice(cx, cy, ref van4C);
+                    FastColorSliceSystem.FillColor4Slice(cx, cy, fast4C, gotArea, gotColors, gotH, gb);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (van4C[k].PackedValue != fast4C[k].PackedValue)
+                        {
+                            Console.WriteLine($"  FAIL: 4Slice Color mismatch @({cx},{cy}) gb={gb} k={k}: van={van4C[k]} fast={fast4C[k]}");
+                            return false;
+                        }
+                    }
+
+                    Lighting.GetColor4Slice(cx, cy, ref van4V);
+                    FastColorSliceSystem.FillColor4Slice(cx, cy, fast4V, gotArea, gotColors, gotH, gb);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (van4V[k] != fast4V[k])
+                        {
+                            Console.WriteLine($"  FAIL: 4Slice Vec3 mismatch @({cx},{cy}) gb={gb} k={k}: van={van4V[k]} fast={fast4V[k]}");
+                            return false;
+                        }
+                    }
+
+                    Lighting.GetColor9Slice(cx, cy, ref van9C);
+                    FastColorSliceSystem.FillColor9Slice(cx, cy, fast9C, gotArea, gotColors, gotH, gb);
+                    for (int k = 0; k < 9; k++)
+                    {
+                        if (van9C[k].PackedValue != fast9C[k].PackedValue)
+                        {
+                            Console.WriteLine($"  FAIL: 9Slice Color mismatch @({cx},{cy}) gb={gb} k={k}: van={van9C[k]} fast={fast9C[k]}");
+                            return false;
+                        }
+                    }
+
+                    Lighting.GetColor9Slice(cx, cy, ref van9V);
+                    FastColorSliceSystem.FillColor9Slice(cx, cy, fast9V, gotArea, gotColors, gotH, gb);
+                    for (int k = 0; k < 9; k++)
+                    {
+                        if (van9V[k] != fast9V[k])
+                        {
+                            Console.WriteLine($"  FAIL: 9Slice Vec3 mismatch @({cx},{cy}) gb={gb} k={k}: van={van9V[k]} fast={fast9V[k]}");
+                            return false;
+                        }
+                    }
+
+                    checkedCases++;
+                }
+            }
+
+            // Benchmark interior hot path (4Slice Color + 9Slice Color)
+            Lighting.GlobalBrightness = 1.2f;
+            const int iters = 200_000;
+            uint sink = 0;
+
+            var swVan4 = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+            {
+                Lighting.GetColor4Slice(140 + (i & 31), 230 + (i & 15), ref van4C);
+                sink += van4C[0].PackedValue;
+            }
+            swVan4.Stop();
+
+            var swFast4 = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+            {
+                LightMapAccess.TryGetActiveGrid(out Rectangle a, out Vector3[] c, out int mh);
+                FastColorSliceSystem.FillColor4Slice(140 + (i & 31), 230 + (i & 15), fast4C, a, c, mh, Lighting.GlobalBrightness);
+                sink += fast4C[0].PackedValue;
+            }
+            swFast4.Stop();
+
+            var swVan9 = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+            {
+                Lighting.GetColor9Slice(140 + (i & 31), 230 + (i & 15), ref van9C);
+                sink += van9C[4].PackedValue;
+            }
+            swVan9.Stop();
+
+            var swFast9 = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+            {
+                LightMapAccess.TryGetActiveGrid(out Rectangle a, out Vector3[] c, out int mh);
+                FastColorSliceSystem.FillColor9Slice(140 + (i & 31), 230 + (i & 15), fast9C, a, c, mh, Lighting.GlobalBrightness);
+                sink += fast9C[4].PackedValue;
+            }
+            swFast9.Stop();
+
+            double s4 = swVan4.Elapsed.TotalMilliseconds / swFast4.Elapsed.TotalMilliseconds;
+            double s9 = swVan9.Elapsed.TotalMilliseconds / swFast9.Elapsed.TotalMilliseconds;
+            Console.WriteLine($"  PASS: {checkedCases}x4 slice cases bit-exact (sink={sink}).");
+            Console.WriteLine(
+                $"  Bench [4Slice Color x{iters}]: Vanilla={swVan4.Elapsed.TotalMilliseconds:F2}ms | " +
+                $"Fast={swFast4.Elapsed.TotalMilliseconds:F2}ms | Speedup={s4:F2}x");
+            Console.WriteLine(
+                $"  Bench [9Slice Color x{iters}]: Vanilla={swVan9.Elapsed.TotalMilliseconds:F2}ms | " +
+                $"Fast={swFast9.Elapsed.TotalMilliseconds:F2}ms | Speedup={s9:F2}x");
+            return true;
+        }
+        finally
+        {
+            activeEngineField.SetValue(null, prevEngine);
+            Lighting.GlobalBrightness = prevGb;
+        }
+    }
+
+    private static bool TestPlotTileAreaParityAndBenchmark()
+    {
+        Console.WriteLine("[6/7] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
+        int prevMaxX = Main.maxTilesX;
+        int prevMaxY = Main.maxTilesY;
+        try
+        {
+            const int maxX = 200;
+            const int maxY = 200;
+            Main.maxTilesX = maxX;
+            Main.maxTilesY = maxY;
+
+            // Test 1: out of bounds + border coordinates
+            int hits = 0;
+            Utils.TileActionAttempt countAll = (_, _) => { hits++; return false; };
+            if (Utils.PlotTileArea(-1, 5, countAll) != FastPlotTileSystem.PlotTileAreaCore(-1, 5, countAll, maxX, maxY))
+            {
+                Console.WriteLine("  FAIL: out-of-bounds return value mismatch");
+                return false;
+            }
+            int borderVan = 0, borderFast = 0;
+            bool rVan = Utils.PlotTileArea(0, 5, (_, _) => { borderVan++; return true; });
+            bool rFast = FastPlotTileSystem.PlotTileAreaCore(0, 5, (_, _) => { borderFast++; return true; }, maxX, maxY);
+            if (rVan != rFast || borderVan != borderFast)
+            {
+                Console.WriteLine($"  FAIL: border mismatch van=({rVan},{borderVan}) fast=({rFast},{borderFast})");
+                return false;
+            }
+
+            // Test 2: open disk BFS with radius 6 (Fairy Glowstick / Dirt Bomb scale; vanilla explodes exponentially on large radii due to missing nextOpen dedup)
+            const int cx = 100, cy = 100, radius = 6;
+            var vanSet = new HashSet<(int, int)>();
+            var fastSet = new HashSet<(int, int)>();
+            int fastInvocations = 0;
+            int vanInvocations = 0;
+
+            Utils.PlotTileArea(cx, cy, (tx, ty) =>
+            {
+                vanInvocations++;
+                vanSet.Add((tx, ty));
+                int dx = tx - cx, dy = ty - cy;
+                return dx * dx + dy * dy <= radius * radius;
+            });
+
+            FastPlotTileSystem.PlotTileAreaCore(cx, cy, (tx, ty) =>
+            {
+                fastInvocations++;
+                fastSet.Add((tx, ty));
+                int dx = tx - cx, dy = ty - cy;
+                return dx * dx + dy * dy <= radius * radius;
+            }, maxX, maxY);
+
+            if (!vanSet.SetEquals(fastSet))
+            {
+                Console.WriteLine($"  FAIL: visited set mismatch (van={vanSet.Count}, fast={fastSet.Count})");
+                return false;
+            }
+            if (fastInvocations != fastSet.Count)
+            {
+                Console.WriteLine($"  FAIL: FastPlotTile had duplicate invocations ({fastInvocations} vs {fastSet.Count})");
+                return false;
+            }
+
+            // Warmup + zero-allocation check + benchmark (radius 5 disk)
+            Utils.TileActionAttempt diskAction = (tx, ty) =>
+            {
+                int dx = tx - cx, dy = ty - cy;
+                return dx * dx + dy * dy <= 5 * 5;
+            };
+            FastPlotTileSystem.PlotTileAreaCore(cx, cy, diskAction, maxX, maxY);
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            FastPlotTileSystem.PlotTileAreaCore(cx, cy, diskAction, maxX, maxY);
+            long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+            long allocDelta = allocAfter - allocBefore;
+            if (allocDelta != 0)
+            {
+                Console.WriteLine($"  FAIL: FastPlotTile allocated {allocDelta} bytes on warmed call");
+                return false;
+            }
+
+            const int iters = 30;
+            var swVan = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+                Utils.PlotTileArea(cx, cy, diskAction);
+            swVan.Stop();
+
+            var swFast = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+                FastPlotTileSystem.PlotTileAreaCore(cx, cy, diskAction, maxX, maxY);
+            swFast.Stop();
+
+            double vanUs = swVan.Elapsed.TotalMilliseconds * 1000.0 / iters;
+            double fastUs = swFast.Elapsed.TotalMilliseconds * 1000.0 / iters;
+            Console.WriteLine(
+                $"  PASS: {fastSet.Count} unique tiles exact (vanInv={vanInvocations}, fastInv={fastInvocations}, alloc=0B).");
+            Console.WriteLine(
+                $"  Bench [Disk r=5 x{iters}]: Vanilla={vanUs:F1} us/call | Fast={fastUs:F1} us/call | Speedup={vanUs / fastUs:F2}x");
+            return true;
+        }
+        finally
+        {
+            Main.maxTilesX = prevMaxX;
+            Main.maxTilesY = prevMaxY;
+        }
+    }
+
+    private static bool TestRenderBlackAndLightAccess()
+    {
+        Console.WriteLine("[7/7] FasterRenderBlack Span Coalescing & DepthStencilState Check");
+        if (Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferEnable != true ||
+            Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferWriteEnable != true)
+        {
+            Console.WriteLine("  FAIL: DepthStencilState.Default does not match RenderBlack defaults");
+            return false;
+        }
+
+        byte[] row = { 0, 1, 1, 1, 0, 1, 0, 0, 1, 1 };
+        Span<float> unused = stackalloc float[row.Length];
+        Span<FastRenderBlackSystem.BlackSpan> spans = stackalloc FastRenderBlackSystem.BlackSpan[row.Length];
+        int count = FastRenderBlackSystem.ComputeSpansForRowTest(unused, row, startX: 50, row.Length, spans);
+        if (count != 3 ||
+            spans[0].StartX != 51 || spans[0].Length != 3 ||
+            spans[1].StartX != 55 || spans[1].Length != 1 ||
+            spans[2].StartX != 58 || spans[2].Length != 2)
+        {
+            Console.WriteLine($"  FAIL: span coalescing mismatch (count={count})");
+            return false;
+        }
+
+        Console.WriteLine("  PASS: Span coalescing (3/3 exact) and DepthStencilState.Default verified.");
         return true;
     }
 }
