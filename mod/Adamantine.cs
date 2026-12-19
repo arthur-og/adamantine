@@ -67,6 +67,8 @@ public sealed class Adamantine : Mod
         // 3. Free native shared library handle.
         EngineHost.Shutdown();
         NativeBridge.Shutdown();
+        LightMapAccess.Clear();
+        AdamantineConfig.ClearInstance();
         if (_gcModeModified)
         {
             try { GCSettings.LatencyMode = _previousGcMode; } catch { /* ignore */ }

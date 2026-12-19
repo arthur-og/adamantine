@@ -19,9 +19,9 @@ public sealed class FastPlotTileSystem : ModSystem
     private const int InitialQueueCapacity = 256;
     private const int InitialTableCapacity = 512; // Power of 2
 
-    private static long[] _queue = new long[InitialQueueCapacity];
-    private static long[] _keys = new long[InitialTableCapacity];
-    private static int[] _stamps = new int[InitialTableCapacity];
+    private static long[] _queue = Array.Empty<long>();
+    private static long[] _keys = Array.Empty<long>();
+    private static int[] _stamps = Array.Empty<int>();
     private static int _currentStamp;
     private static int _visitedCount;
     private static bool _inUse;
@@ -34,6 +34,7 @@ public sealed class FastPlotTileSystem : ModSystem
         if (Main.dedServ)
             return;
 
+        EnsureAllocated();
         ResetStats();
         _inUse = false;
         On_Utils.PlotTileArea += OnPlotTileArea;
@@ -46,6 +47,23 @@ public sealed class FastPlotTileSystem : ModSystem
 
         On_Utils.PlotTileArea -= OnPlotTileArea;
         _inUse = false;
+        _queue = Array.Empty<long>();
+        _keys = Array.Empty<long>();
+        _stamps = Array.Empty<int>();
+        _currentStamp = 0;
+        _visitedCount = 0;
+    }
+
+    private static void EnsureAllocated()
+    {
+        if (_queue.Length == 0)
+            _queue = new long[InitialQueueCapacity];
+        if (_keys.Length == 0)
+        {
+            _keys = new long[InitialTableCapacity];
+            _stamps = new int[InitialTableCapacity];
+            _currentStamp = 0;
+        }
     }
 
     internal static void ResetStats()
@@ -84,6 +102,7 @@ public sealed class FastPlotTileSystem : ModSystem
         _inUse = true;
         try
         {
+            EnsureAllocated();
             BeginVisitSet();
             int head = 0;
             int tail = 0;

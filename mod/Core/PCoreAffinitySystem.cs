@@ -22,6 +22,7 @@ public sealed class PCoreAffinitySystem : ModSystem
     private const int CpuSetBytes = 128; // 1024 CPUs (standard glibc cpu_set_t)
     private const int ReclaimIntervalTicks = 300; // ~5s at 60 TPS
 
+    private static volatile bool _loaded;
     private static bool _attempted;
     private static bool _pinned;
     private static int _mainTid;
@@ -81,6 +82,7 @@ public sealed class PCoreAffinitySystem : ModSystem
 
     public override void Load()
     {
+        _loaded = true;
         _attempted = false;
         _pinned = false;
         _mainTid = 0;
@@ -91,10 +93,27 @@ public sealed class PCoreAffinitySystem : ModSystem
         _probeMask = new byte[CpuSetBytes];
         ReleasedWorkers = 0;
         _status = OperatingSystem.IsLinux() ? "Pending main-thread tick" : "Non-Linux (skipped)";
+
+        // Apply immediately on the Main Thread next frame (works on title screen & right after Reload Mods)
+        if (!Main.dedServ && OperatingSystem.IsLinux())
+        {
+            Main.QueueMainThreadAction(ApplyOnMainThread);
+        }
+    }
+
+    public override void OnWorldLoad()
+    {
+        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+            return;
+
+        // Re-scan immediately after world load to catch any threads spawned during world generation/loading
+        _reclaimCountdown = 0;
+        Main.QueueMainThreadAction(ApplyOnMainThread);
     }
 
     public override void Unload()
     {
+        _loaded = false;
         if (_pinned && _originalMask is not null && OperatingSystem.IsLinux())
         {
             try
@@ -114,11 +133,12 @@ public sealed class PCoreAffinitySystem : ModSystem
         _pCoreMask = null;
         _workerMask = null;
         _probeMask = null;
+        _status = "Unloaded";
     }
 
-    public override void PreUpdateEntities()
+    private static void ApplyOnMainThread()
     {
-        if (Main.dedServ || !OperatingSystem.IsLinux())
+        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
             return;
 
         if (!_attempted)
@@ -137,6 +157,24 @@ public sealed class PCoreAffinitySystem : ModSystem
                 ReclaimInheritedWorkerAffinities();
                 _reclaimCountdown = ReclaimIntervalTicks;
             }
+            return;
+        }
+
+        if (_pinned)
+        {
+            ReclaimInheritedWorkerAffinities();
+            _reclaimCountdown = ReclaimIntervalTicks;
+        }
+    }
+
+    public override void PreUpdateEntities()
+    {
+        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+            return;
+
+        if (!_attempted)
+        {
+            ApplyOnMainThread();
             return;
         }
 
@@ -216,7 +254,7 @@ public sealed class PCoreAffinitySystem : ModSystem
         }
     }
 
-    private void TryPinCurrentThreadToPCores()
+    private static void TryPinCurrentThreadToPCores()
     {
         try
         {
@@ -272,7 +310,7 @@ public sealed class PCoreAffinitySystem : ModSystem
                 string pLabel = FormatRange(pCores);
                 string wLabel = effectiveWorkers.Count > 0 ? FormatRange(effectiveWorkers) : "all";
                 _status = $"Main=P[{pLabel}] Workers=E[{wLabel}]";
-                Mod.Logger.Info($"[Adamantine] {_status}");
+                Adamantine.Instance?.Logger.Info($"[Adamantine] {_status}");
             }
             else
             {

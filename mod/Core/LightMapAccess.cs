@@ -101,6 +101,16 @@ internal static class LightMapAccess
         return true;
     }
 
+    internal static void Clear()
+    {
+        _getActiveEngine = null;
+        _getActiveLightMap = null;
+        _getActiveProcessedArea = null;
+        _getLightMapColors = null;
+        _initialized = false;
+        _ready = false;
+    }
+
     internal static Func<TObj, TField> CompileFieldGetter<TObj, TField>(FieldInfo field)
     {
         ParameterExpression param = Expression.Parameter(typeof(TObj), "obj");

@@ -11,6 +11,8 @@ public sealed class AdamantineConfig : ModConfig
 
     public static AdamantineConfig? Instance { get; private set; }
 
+    internal static void ClearInstance() => Instance = null;
+
     [Header("Kernels")]
 
     [DefaultValue(true)]
