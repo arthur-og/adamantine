@@ -32,10 +32,10 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"P2 Metrics(int={cfg?.SceneMetricsInterval ?? 4}): avg={FastScanSystem.AvgMetricsMs:F2}ms peak={FastScanSystem.PeakMetricsMs:F2}ms skip={FastScanSystem.MetricsSkipped}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] P3 Scan(ST={cfg?.SingleThreadLightScan ?? false}): avg={FastScanSystem.AvgScanMs:F2}ms last={FastScanSystem.LastScanMs:F2}ms peak={FastScanSystem.PeakScanMs:F2}ms",
+                $"[Adamantine] P3 Scan(ST={cfg?.SingleThreadLightScan ?? false}, fast={FastScanSystem.ScanFastFrames}/{FastScanSystem.ScanFrames}): avg={FastScanSystem.AvgScanMs:F2}ms last={FastScanSystem.LastScanMs:F2}ms peak={FastScanSystem.PeakScanMs:F2}ms",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] Slices(4/9/fb): {FastColorSliceSystem.Slice4Calls}/{FastColorSliceSystem.Slice9Calls}/{FastColorSliceSystem.SliceFallbacks} | " +
+                $"[Adamantine] Slices(4/9/c/fb): {FastColorSliceSystem.Slice4Calls}/{FastColorSliceSystem.Slice9Calls}/{FastColorSliceSystem.CornerCalls}/{FastColorSliceSystem.SliceFallbacks} | " +
                 $"PlotTile: calls={FastPlotTileSystem.PlotCalls} tiles={FastPlotTileSystem.PlotTilesVisited} | " +
                 $"DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms par={FastRenderBlackSystem.DrawBlackParallelFrames}/{FastRenderBlackSystem.DrawBlackFrames}",
                 Color.LightGray);

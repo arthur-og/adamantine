@@ -19,6 +19,7 @@ internal static class LightMapAccess
     private static Func<LightingEngine, LightMap?>? _getActiveLightMap;
     private static Func<LightingEngine, Rectangle>? _getActiveProcessedArea;
     private static Func<LightMap, Vector3[]?>? _getLightMapColors;
+    private static Func<LightMap, LightMaskMode[]?>? _getLightMapMask;
     private static bool _initialized;
     private static bool _ready;
 
@@ -47,11 +48,13 @@ internal static class LightMapAccess
             FieldInfo? activeLightMapField = typeof(LightingEngine).GetField("_activeLightMap", instFlags);
             FieldInfo? activeAreaField = typeof(LightingEngine).GetField("_activeProcessedArea", instFlags);
             FieldInfo? colorsField = typeof(LightMap).GetField("_colors", instFlags);
+            FieldInfo? maskField = typeof(LightMap).GetField("_mask", instFlags);
 
             if (activeEngineField is null ||
                 activeLightMapField is null ||
                 activeAreaField is null ||
-                colorsField is null)
+                colorsField is null ||
+                maskField is null)
             {
                 _ready = false;
                 return;
@@ -61,6 +64,7 @@ internal static class LightMapAccess
             _getActiveLightMap = CompileFieldGetter<LightingEngine, LightMap?>(activeLightMapField);
             _getActiveProcessedArea = CompileFieldGetter<LightingEngine, Rectangle>(activeAreaField);
             _getLightMapColors = CompileFieldGetter<LightMap, Vector3[]?>(colorsField);
+            _getLightMapMask = CompileFieldGetter<LightMap, LightMaskMode[]?>(maskField);
             _ready = true;
         }
         catch
@@ -101,12 +105,41 @@ internal static class LightMapAccess
         return true;
     }
 
+    internal static bool TryGetMapBuffers(
+        LightMap map,
+        out Vector3[] colors,
+        out LightMaskMode[] mask,
+        out int width,
+        out int height)
+    {
+        colors = null!;
+        mask = null!;
+        width = 0;
+        height = 0;
+        if (!IsReady)
+            return false;
+
+        Vector3[]? c = _getLightMapColors!(map);
+        LightMaskMode[]? m = _getLightMapMask!(map);
+        int w = map.Width;
+        int h = map.Height;
+        if (c is null || m is null || w <= 0 || h <= 0 || (long)w * h > c.Length || (long)w * h > m.Length)
+            return false;
+
+        colors = c;
+        mask = m;
+        width = w;
+        height = h;
+        return true;
+    }
+
     internal static void Clear()
     {
         _getActiveEngine = null;
         _getActiveLightMap = null;
         _getActiveProcessedArea = null;
         _getLightMapColors = null;
+        _getLightMapMask = null;
         _initialized = false;
         _ready = false;
     }

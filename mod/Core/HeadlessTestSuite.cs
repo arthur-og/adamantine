@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.Graphics;
 using Terraria.Graphics.Light;
 using Vector3 = Microsoft.Xna.Framework.Vector3;
 
@@ -33,10 +34,11 @@ internal static unsafe class HeadlessTestSuite
         if (!TestColorSliceParityAndBenchmark()) failures++;
         if (!TestPlotTileAreaParityAndBenchmark()) failures++;
         if (!TestRenderBlackAndLightAccess()) failures++;
+        if (!TestCornerColorsParityAndGetColorBench()) failures++;
 
         Console.WriteLine("============================================================");
         Console.WriteLine(failures == 0
-            ? "  RESULT: ALL 7 HEADLESS SUITES PASSED"
+            ? "  RESULT: ALL 8 HEADLESS SUITES PASSED"
             : $"  RESULT: {failures} SUITE(S) FAILED");
         Console.WriteLine("============================================================");
         return failures == 0 ? 0 : 1;
@@ -44,7 +46,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestAbiAndReloadLifecycle()
     {
-        Console.WriteLine("[1/4] ABI Handshake & 10x Reload Lifecycle");
+        Console.WriteLine("[1/8] ABI Handshake & 10x Reload Lifecycle");
         if (!NativeBridge.IsReady)
         {
             Console.WriteLine($"  FAIL: NativeBridge not ready ({NativeBridge.LastStatus})");
@@ -72,7 +74,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRealLightMapParityAndBenchmark()
     {
-        Console.WriteLine("[2/4] Real Terraria.Graphics.Light.LightMap.Blur Parity & Benchmark");
+        Console.WriteLine("[2/8] Real Terraria.Graphics.Light.LightMap.Blur Parity & Benchmark");
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         FieldInfo? colorsField = typeof(LightMap).GetField("_colors", flags);
         FieldInfo? maskField = typeof(LightMap).GetField("_mask", flags);
@@ -283,7 +285,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestSpatialGridParity()
     {
-        Console.WriteLine("[3/4] Spatial Hash Bitset Parity & Benchmark (200 NPCs x 500 Projectiles)");
+        Console.WriteLine("[3/8] Spatial Hash Bitset Parity & Benchmark (200 NPCs x 500 Projectiles)");
         const uint gw = 32, gh = 20;
         const float cellSize = 128f;
         var npcs = new AdmNpcBounds[200];
@@ -453,7 +455,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestDustCullParity()
     {
-        Console.WriteLine("[4/4] Dust Batch Culling Parity & Benchmark (6000 Particles)");
+        Console.WriteLine("[4/8] Dust Batch Culling Parity & Benchmark (6000 Particles)");
         const int count = 6000;
         var rng = new Random(1337);
         var samples = new AdmDustSample[count];
@@ -522,7 +524,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestColorSliceParityAndBenchmark()
     {
-        Console.WriteLine("[5/7] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
+        Console.WriteLine("[5/8] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
         LightMapAccess.EnsureInitialized();
         if (!LightMapAccess.IsReady)
         {
@@ -705,7 +707,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestPlotTileAreaParityAndBenchmark()
     {
-        Console.WriteLine("[6/7] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
+        Console.WriteLine("[6/8] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
         int prevMaxX = Main.maxTilesX;
         int prevMaxY = Main.maxTilesY;
         try
@@ -811,7 +813,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRenderBlackAndLightAccess()
     {
-        Console.WriteLine("[7/7] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
+        Console.WriteLine("[7/8] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
         if (Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferEnable != true ||
             Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferWriteEnable != true)
         {
@@ -834,5 +836,143 @@ internal static unsafe class HeadlessTestSuite
 
         Console.WriteLine("  PASS: Span coalescing (3/3 exact) and DepthStencilState.Default verified.");
         return true;
+    }
+
+    private static bool TestCornerColorsParityAndGetColorBench()
+    {
+        Console.WriteLine("[8/8] FastCornerColors Parity & Benchmark (+ GetColor(x,y) probe)");
+        LightMapAccess.EnsureInitialized();
+        if (!LightMapAccess.IsReady)
+        {
+            Console.WriteLine("  FAIL: LightMapAccess not ready");
+            return false;
+        }
+
+        const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.NonPublic;
+        const BindingFlags statFlags = BindingFlags.Static | BindingFlags.NonPublic;
+        FieldInfo? activeEngineField = typeof(Lighting).GetField("_activeEngine", statFlags);
+        FieldInfo? activeMapField = typeof(LightingEngine).GetField("_activeLightMap", instFlags);
+        FieldInfo? activeAreaField = typeof(LightingEngine).GetField("_activeProcessedArea", instFlags);
+        FieldInfo? colorsField = typeof(LightMap).GetField("_colors", instFlags);
+        if (activeEngineField is null || activeMapField is null || activeAreaField is null || colorsField is null)
+        {
+            Console.WriteLine("  FAIL: Missing LightingEngine/LightMap fields");
+            return false;
+        }
+
+        const int w = 160;
+        const int h = 100;
+        var map = new LightMap();
+        map.SetSize(w, h);
+        var colors = (Vector3[])colorsField.GetValue(map)!;
+        var rng = new Random(9001);
+        for (int i = 0; i < colors.Length; i++)
+        {
+            colors[i] = new Vector3(
+                (float)(rng.NextDouble() * 1.3 - 0.03),
+                (float)(rng.NextDouble() * 1.3 - 0.03),
+                (float)(rng.NextDouble() * 1.3 - 0.03));
+        }
+
+        var engine = new LightingEngine();
+        var area = new Rectangle(50, 80, w, h);
+        activeMapField.SetValue(engine, map);
+        activeAreaField.SetValue(engine, area);
+
+        object? prevEngine = activeEngineField.GetValue(null);
+        float prevGb = Lighting.GlobalBrightness;
+        try
+        {
+            activeEngineField.SetValue(null, engine);
+            float[] scales = { 0f, 0.5f, 1.0f, 1.25f };
+            int checkedCases = 0;
+
+            foreach (float gb in scales)
+            {
+                Lighting.GlobalBrightness = gb;
+                foreach (float sc in scales)
+                {
+                    for (int i = 0; i < 200; i++)
+                    {
+                        int cx = 48 + rng.Next(w + 4);
+                        int cy = 78 + rng.Next(h + 4);
+                        Lighting.GetCornerColors(cx, cy, out VertexColors van, sc);
+                        FastColorSliceSystem.FillCornerColors(cx, cy, out VertexColors fast, sc, area, colors, h, gb);
+                        if (van.TopLeftColor.PackedValue != fast.TopLeftColor.PackedValue ||
+                            van.TopRightColor.PackedValue != fast.TopRightColor.PackedValue ||
+                            van.BottomLeftColor.PackedValue != fast.BottomLeftColor.PackedValue ||
+                            van.BottomRightColor.PackedValue != fast.BottomRightColor.PackedValue)
+                        {
+                            Console.WriteLine(
+                                $"  FAIL: CornerColors mismatch @({cx},{cy}) gb={gb} sc={sc} " +
+                                $"van=({van.TopLeftColor},{van.TopRightColor},{van.BottomLeftColor},{van.BottomRightColor}) " +
+                                $"fast=({fast.TopLeftColor},{fast.TopRightColor},{fast.BottomLeftColor},{fast.BottomRightColor})");
+                            return false;
+                        }
+                        checkedCases++;
+                    }
+                }
+            }
+
+            // Benchmark GetCornerColors
+            Lighting.GlobalBrightness = 1.2f;
+            const int iters = 200_000;
+            uint sink = 0;
+            var swVan = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+            {
+                Lighting.GetCornerColors(90 + (i & 31), 110 + (i & 15), out VertexColors v, 1f);
+                sink += v.TopLeftColor.PackedValue;
+            }
+            swVan.Stop();
+
+            var swFast = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+            {
+                LightMapAccess.TryGetActiveGrid(out Rectangle a, out Vector3[] c, out int mh);
+                FastColorSliceSystem.FillCornerColors(90 + (i & 31), 110 + (i & 15), out VertexColors v, 1f, a, c, mh, Lighting.GlobalBrightness);
+                sink += v.TopLeftColor.PackedValue;
+            }
+            swFast.Stop();
+
+            // Probe Lighting.GetColor(x, y) direct vs vanilla (Phase 3 decision data)
+            var swVanGc = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+            {
+                sink += Lighting.GetColor(90 + (i & 31), 110 + (i & 15)).PackedValue;
+            }
+            swVanGc.Stop();
+
+            var swDirectGc = Stopwatch.StartNew();
+            for (int i = 0; i < iters; i++)
+            {
+                LightMapAccess.TryGetActiveGrid(out Rectangle a, out Vector3[] c, out int mh);
+                int lx = 90 + (i & 31) - a.X;
+                int ly = 110 + (i & 15) - a.Y;
+                Vector3 v3 = c[lx * mh + ly];
+                float gb = Lighting.GlobalBrightness;
+                int r = (int)(255f * v3.X * gb); if (r > 255) r = 255;
+                int g = (int)(255f * v3.Y * gb); if (g > 255) g = 255;
+                int b = (int)(255f * v3.Z * gb); if (b > 255) b = 255;
+                sink += unchecked((uint)(r | (g << 8) | (b << 16) | -16777216));
+            }
+            swDirectGc.Stop();
+
+            double sCorner = swVan.Elapsed.TotalMilliseconds / swFast.Elapsed.TotalMilliseconds;
+            double sGc = swVanGc.Elapsed.TotalMilliseconds / swDirectGc.Elapsed.TotalMilliseconds;
+            Console.WriteLine($"  PASS: {checkedCases} corner cases bit-exact (sink={sink}).");
+            Console.WriteLine(
+                $"  Bench [GetCornerColors x{iters}]: Vanilla={swVan.Elapsed.TotalMilliseconds:F2}ms | " +
+                $"Fast={swFast.Elapsed.TotalMilliseconds:F2}ms | Speedup={sCorner:F2}x");
+            Console.WriteLine(
+                $"  Probe [GetColor(x,y) x{iters}]: Vanilla={swVanGc.Elapsed.TotalMilliseconds:F2}ms | " +
+                $"Direct={swDirectGc.Elapsed.TotalMilliseconds:F2}ms | Ratio={sGc:F2}x");
+            return true;
+        }
+        finally
+        {
+            activeEngineField.SetValue(null, prevEngine);
+            Lighting.GlobalBrightness = prevGb;
+        }
     }
 }

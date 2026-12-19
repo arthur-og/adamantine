@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.Graphics;
 using Terraria.ModLoader;
 
 namespace Adamantine.Core;
@@ -21,6 +22,7 @@ public sealed class FastColorSliceSystem : ModSystem
 {
     internal static long Slice4Calls { get; private set; }
     internal static long Slice9Calls { get; private set; }
+    internal static long CornerCalls { get; private set; }
     internal static long SliceFallbacks { get; private set; }
 
     public override void Load()
@@ -40,6 +42,7 @@ public sealed class FastColorSliceSystem : ModSystem
         On_Lighting.GetColor4Slice_int_int_refVector3Array += OnGetColor4SliceVector;
         On_Lighting.GetColor9Slice_int_int_refColorArray += OnGetColor9SliceColor;
         On_Lighting.GetColor9Slice_int_int_refVector3Array += OnGetColor9SliceVector;
+        On_Lighting.GetCornerColors += OnGetCornerColors;
     }
 
     public override void Unload()
@@ -51,12 +54,14 @@ public sealed class FastColorSliceSystem : ModSystem
         On_Lighting.GetColor4Slice_int_int_refVector3Array -= OnGetColor4SliceVector;
         On_Lighting.GetColor9Slice_int_int_refColorArray -= OnGetColor9SliceColor;
         On_Lighting.GetColor9Slice_int_int_refVector3Array -= OnGetColor9SliceVector;
+        On_Lighting.GetCornerColors -= OnGetCornerColors;
     }
 
     internal static void ResetStats()
     {
         Slice4Calls = 0;
         Slice9Calls = 0;
+        CornerCalls = 0;
         SliceFallbacks = 0;
     }
 
@@ -138,6 +143,95 @@ public sealed class FastColorSliceSystem : ModSystem
 
         FillColor9Slice(x, y, slices, area, colors, height, Lighting.GlobalBrightness);
         Slice9Calls++;
+    }
+
+    private static void OnGetCornerColors(
+        On_Lighting.orig_GetCornerColors orig,
+        int centerX,
+        int centerY,
+        out VertexColors vertices,
+        float scale)
+    {
+        var cfg = AdamantineConfig.Instance;
+        if ((cfg is not null && !cfg.EnableFastColorSlice) ||
+            !LightMapAccess.TryGetActiveGrid(out Rectangle area, out Vector3[] colors, out int height))
+        {
+            SliceFallbacks++;
+            orig(centerX, centerY, out vertices, scale);
+            return;
+        }
+
+        FillCornerColors(centerX, centerY, out vertices, scale, area, colors, height, Lighting.GlobalBrightness);
+        CornerCalls++;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void FillCornerColors(
+        int centerX,
+        int centerY,
+        out VertexColors vertices,
+        float scale,
+        Rectangle area,
+        Vector3[] colors,
+        int mapHeight,
+        float gb)
+    {
+        ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
+        int lx = centerX - area.X;
+        int ly = centerY - area.Y;
+        Vector3 c, up, down, left, right, tl, tr, bl, br;
+
+        if ((uint)(lx - 1) < (uint)(area.Width - 2) && (uint)(ly - 1) < (uint)(area.Height - 2))
+        {
+            int col = lx * mapHeight + ly;
+            int colL = col - mapHeight;
+            int colR = col + mapHeight;
+            tl = Unsafe.Add(ref cBase, colL - 1);
+            left = Unsafe.Add(ref cBase, colL);
+            bl = Unsafe.Add(ref cBase, colL + 1);
+            up = Unsafe.Add(ref cBase, col - 1);
+            c = Unsafe.Add(ref cBase, col);
+            down = Unsafe.Add(ref cBase, col + 1);
+            tr = Unsafe.Add(ref cBase, colR - 1);
+            right = Unsafe.Add(ref cBase, colR);
+            br = Unsafe.Add(ref cBase, colR + 1);
+        }
+        else
+        {
+            int w = area.Width;
+            int h = area.Height;
+            c = ReadBounded(ref cBase, w, h, mapHeight, lx, ly);
+            up = ReadBounded(ref cBase, w, h, mapHeight, lx, ly - 1);
+            down = ReadBounded(ref cBase, w, h, mapHeight, lx, ly + 1);
+            left = ReadBounded(ref cBase, w, h, mapHeight, lx - 1, ly);
+            right = ReadBounded(ref cBase, w, h, mapHeight, lx + 1, ly);
+            tl = ReadBounded(ref cBase, w, h, mapHeight, lx - 1, ly - 1);
+            tr = ReadBounded(ref cBase, w, h, mapHeight, lx + 1, ly - 1);
+            bl = ReadBounded(ref cBase, w, h, mapHeight, lx - 1, ly + 1);
+            br = ReadBounded(ref cBase, w, h, mapHeight, lx + 1, ly + 1);
+        }
+
+        // Exact vanilla Lighting.GetCornerColors IL order: gb * scale * 63.75f, raw packed OR.
+        float s = gb * scale * 63.75f;
+        vertices.TopLeftColor = PackCorner(up, tl, left, c, s);
+        vertices.TopRightColor = PackCorner(up, tr, right, c, s);
+        vertices.BottomLeftColor = PackCorner(down, bl, left, c, s);
+        vertices.BottomRightColor = PackCorner(down, br, right, c, s);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Color PackCorner(Vector3 a, Vector3 b, Vector3 c, Vector3 d, float s)
+    {
+        int r = (int)((a.X + b.X + c.X + d.X) * s);
+        int g = (int)((a.Y + b.Y + c.Y + d.Y) * s);
+        int bl = (int)((a.Z + b.Z + c.Z + d.Z) * s);
+        if (r > 255) r = 255;
+        if (g > 255) g = 255;
+        if (bl > 255) bl = 255;
+        return new Color
+        {
+            PackedValue = unchecked((uint)(r | (g << 8) | (bl << 16) | -16777216)),
+        };
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -73,8 +73,10 @@ Measured on `tModLoader v2026.10.3.1` (`Intel Core Ultra 5 125U`, `target-cpu=na
 | `DustCull` (`6000 particles`, protected bitset) | **6000/6000 exact (100%)** | — | **9.2 µs/tick** | — |
 | `GetColor4Slice` (`Color[4]`, `200k` calls) | **1632/1632 bit-exact** | 67.38 ms | **32.82 ms** | **2.05×** |
 | `GetColor9Slice` (`Color[9]`, `200k` calls) | **1632/1632 bit-exact** | 283.54 ms | **22.55 ms** | **12.58×** |
+| `GetCornerColors` (`VertexColors`, `200k` calls) | **3200/3200 bit-exact** | 75.36 ms | **15.52 ms** | **4.86×** |
+| `Lighting.GetColor(x, y)` probe (`200k` calls) | *Rejected (do not hook)* | **2.48 ms** | 12.68 ms | **0.20×** (JIT devirtualizes vanilla) |
 | `Utils.PlotTileArea` (`Disk r=5`, zero-alloc) | **149/149 unique tiles exact (0B alloc)** | 1,102.5 µs/call (`3,341` inv.) | **3.4 µs/call (`149` inv.)** | **322.06×** |
-| `Main.DrawBlack` / `RenderBlack` | Span coalescing **3/3 exact**, `DepthStencilState.Default` verified | `new DepthStencilState` + `new Stopwatch`/frame | Zero-alloc + 2-phase `FastParallel.For` | Measured live via `/adamantine status` |
+| `Main.DrawBlack` / `RenderBlack` / `RenderWalls` | Span coalescing **3/3 exact**, `DepthStencilState.Default` verified | `new DepthStencilState` ×2 + `new Stopwatch`/frame | Zero-alloc + 2-phase `FastParallel.For` | Measured live via `/adamantine status` |
 
 ## 6. Automated Menu Frametime Benchmark (All 31 Mods Loaded — Menu Only!)
 

@@ -33,6 +33,11 @@ Configs: {
 			Tooltip: Reuses static DepthStencilState.Default in Main.RenderWalls instead of allocating a native GPU resource every frame.
 		}
 
+		EnableFastLightScan: {
+			Label: Fast Light Scan (Zero-Alloc ExportTo)
+			Tooltip: Reuses static parallel delegate and writes LightMap buffers directly while preserving CalamityMod GetTileLight hooks.
+		}
+
 		EnableSpatialGrid: {
 			Label: Spatial Grid Rebuild (Experimental)
 			Tooltip: Rebuilds the 256-bit NPC spatial bitset each tick. Keep Off until a Projectile.Damage hook is enabled after boss profiling.

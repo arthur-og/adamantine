@@ -30,6 +30,9 @@ public sealed class AdamantineConfig : ModConfig
     [DefaultValue(true)]
     public bool EnableFastRenderWalls { get; set; } = true;
 
+    [DefaultValue(true)]
+    public bool EnableFastLightScan { get; set; } = true;
+
     [DefaultValue(false)]
     public bool EnableSpatialGrid { get; set; } = false;
 

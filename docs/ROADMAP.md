@@ -38,6 +38,19 @@
   - `FastRenderBlackSystem` (`EnableFastRenderBlack`, toggleable via `/adamantine black on|off`): reuses static `DepthStencilState.Default` in `Main.RenderBlack` (eliminates per-frame native GPU resource allocation; verified bit-identical to `new DepthStencilState { DepthBufferEnable = true }` in FNA), removes per-frame `new Stopwatch()` in `Main.DrawBlack`, reads `LightMap._colors` directly (exact `gb * (r+g+b) / 3f` order), and runs 2-phase row span computation (parallel via `FastParallel.For` across E-cores `[4-11]` when `rowCount >= 24`, sequential `SpriteBatch.Draw` on Main Thread).
   - Intentionally **skipped** `FasterAssetLoading`: load-time only (zero in-game FPS gain) and higher compatibility risk with modded asset pipelines.
 
+### Phase 3.6 — `power-saver` Topology Fix, `RenderWalls`, `GetCornerColors`, Zero-Alloc `ExportTo` ✅
+- Live `power-saver` (`1.3 / 0.8 / 0.7 GHz`, `TCPU = 57 °C`, `Lights = False`) baseline recorded in `adamantine-bench.csv`:
+  - `OpenGL + Lights=False`: **`19.930 ms` (`50.18 FPS`)**, `P50=21.30 / P95=26.01 / P99=29.36 ms`, `RSS=2,197 MB`, `Swap=89 MB` (already beats warm Vulkan `balanced` `49.77 FPS` / `2,871 MB`).
+  - Heavy cave dips (`29–30 FPS`): `Solid Tiles=7.50–9.18 ms`, `Background Tiles=3.88–4.51 ms`, `Walls Tiles=1.17–3.28 ms`, `Phase #2=7.25–7.95 ms`, `Phase #3=3.83–5.93 ms`, `Render #3 peak=120.03 ms` (caused by `power-saver` lowering `cpuinfo_max_freq` and sneaking LP-E `12-13` back into `Workers=E[4-13]`).
+- Implemented and verified (`8/8` headless suites PASS, `0` errors / `0` warnings):
+  - `PCoreAffinitySystem`: relative 3-tier gap check (`>= 10%`), keeping `Workers=E[4-11]` in `power-saver` too; queues Main Thread pin immediately on `Load()` and re-scans on `OnWorldLoad()`.
+  - `AdamantineConfig`: raised default `SceneMetricsInterval = 4` (keeps instant move/world/ore-finder invalidation); added `EnableFastRenderWalls` and `EnableFastLightScan`.
+  - `FastRenderBlackSystem`: added `On_Main.RenderWalls` reusing `DepthStencilState.Default` (eliminates 2nd per-frame native GPU state allocation; zero conflict with `CalamityMod` `WallDrawing.DrawWalls` ILHook).
+  - `FastColorSliceSystem`: added `On_Lighting.GetCornerColors` (**`3,200/3,200` bit-exact**, **`4.13–4.86×`** faster).
+  - `FastScanSystem`: zero-alloc `TileLightScanner.ExportTo` (reusable static `ParallelForAction` + direct `LightMap._colors`/`_mask` column-major writes + skips `IsTileNullOrTouchingNull` on interior tiles while keeping `scanner.GetTileLight` for `CalamityMod` hooks).
+  - **Rejected** `On_Lighting.GetColor(x, y)`: headless probe proved `.NET 8` JIT devirtualizes vanilla (`2.48 ms` vs `12.68 ms` = `0.20×`).
+  - Reload hygiene: cleared `LightMapAccess`, `AdamantineConfig.Instance`, and `FastPlotTileSystem` buffers in `Unload()`.
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:

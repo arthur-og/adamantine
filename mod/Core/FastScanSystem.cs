@@ -1,7 +1,10 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using MonoMod.RuntimeDetour;
@@ -26,8 +29,28 @@ public sealed class FastScanSystem : ModSystem
 
     private static Hook? _miniMapHook;
 
+    // Zero-alloc TileLightScanner.ExportTo bindings (reflection-once, cleared on Unload)
+    private static Func<TileLightScanner, Tile, LightMaskMode>? _getTileMask;
+    private static Func<TileLightScanner, int, int, bool>? _isTileNullOrTouchingNull;
+    private static Action<TileLightScanner, bool>? _setDrawInvisibleWalls;
+    private static bool _scanFastReady;
+
+    // Reusable immutable context for ParallelForAction during ExportTo (zero closure alloc)
+    private static readonly ParallelForAction ExportColumnsAction = ExportColumns;
+    private static TileLightScanner? _ctxScanner;
+    private static Vector3[]? _ctxColors;
+    private static LightMaskMode[]? _ctxMask;
+    private static int _ctxAreaX;
+    private static int _ctxAreaY;
+    private static int _ctxYStart;
+    private static int _ctxYEndInclusive;
+    private static int _ctxMapHeight;
+    private static int _ctxMaxTilesX;
+    private static int _ctxMaxTilesY;
+
     // Phase #3 telemetry (TileLightScanner.ExportTo)
     internal static long ScanFrames { get; private set; }
+    internal static long ScanFastFrames { get; private set; }
     internal static double LastScanMs { get; private set; }
     internal static double AvgScanMs { get; private set; }
     internal static double PeakScanMs { get; private set; }
@@ -66,6 +89,8 @@ public sealed class FastScanSystem : ModSystem
 
         ResetStats();
         InvalidateCaches();
+        BindTileLightScannerHelpers();
+        LightMapAccess.EnsureInitialized();
 
         On_TileLightScanner.ExportTo += OnExportTo;
         On_SceneMetrics.ScanAndExportToMain += OnScanMetrics;
@@ -93,6 +118,44 @@ public sealed class FastScanSystem : ModSystem
 
         On_TileLightScanner.ExportTo -= OnExportTo;
         On_SceneMetrics.ScanAndExportToMain -= OnScanMetrics;
+
+        _getTileMask = null;
+        _isTileNullOrTouchingNull = null;
+        _setDrawInvisibleWalls = null;
+        _scanFastReady = false;
+        _ctxScanner = null;
+        _ctxColors = null;
+        _ctxMask = null;
+    }
+
+    private static void BindTileLightScannerHelpers()
+    {
+        try
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            MethodInfo? maskMethod = typeof(TileLightScanner).GetMethod("GetTileMask", flags);
+            MethodInfo? nullMethod = typeof(TileLightScanner).GetMethod("IsTileNullOrTouchingNull", flags);
+            FieldInfo? invField = typeof(TileLightScanner).GetField("_drawInvisibleWalls", flags);
+
+            if (maskMethod is null || nullMethod is null || invField is null)
+            {
+                _scanFastReady = false;
+                return;
+            }
+
+            _getTileMask = maskMethod.CreateDelegate<Func<TileLightScanner, Tile, LightMaskMode>>();
+            _isTileNullOrTouchingNull = nullMethod.CreateDelegate<Func<TileLightScanner, int, int, bool>>();
+
+            ParameterExpression target = Expression.Parameter(typeof(TileLightScanner), "scanner");
+            ParameterExpression val = Expression.Parameter(typeof(bool), "v");
+            BinaryExpression assign = Expression.Assign(Expression.Field(target, invField), val);
+            _setDrawInvisibleWalls = Expression.Lambda<Action<TileLightScanner, bool>>(assign, target, val).Compile();
+            _scanFastReady = true;
+        }
+        catch
+        {
+            _scanFastReady = false;
+        }
     }
 
     internal static void InvalidateCaches()
@@ -106,6 +169,7 @@ public sealed class FastScanSystem : ModSystem
     internal static void ResetStats()
     {
         ScanFrames = 0;
+        ScanFastFrames = 0;
         LastScanMs = 0.0;
         AvgScanMs = 0.0;
         PeakScanMs = 0.0;
@@ -189,7 +253,16 @@ public sealed class FastScanSystem : ModSystem
         LightMap outputMap,
         TileLightScannerOptions options)
     {
-        bool singleThread = AdamantineConfig.Instance?.SingleThreadLightScan ?? false;
+        var cfg = AdamantineConfig.Instance;
+        bool singleThread = cfg?.SingleThreadLightScan ?? false;
+        Vector3[] colors = null!;
+        LightMaskMode[] mask = null!;
+        int mapW = 0;
+        int mapH = 0;
+        bool useFastExport = (cfg?.EnableFastLightScan ?? true) &&
+                             _scanFastReady &&
+                             outputMap is not null &&
+                             LightMapAccess.TryGetMapBuffers(outputMap, out colors, out mask, out mapW, out mapH);
         bool prev = FastParallel.ForceTasksOnCallingThread;
         long t0 = Stopwatch.GetTimestamp();
         try
@@ -197,10 +270,49 @@ public sealed class FastScanSystem : ModSystem
             if (singleThread && !prev)
                 FastParallel.ForceTasksOnCallingThread = true;
 
-            orig(self, area, outputMap, options);
+            if (useFastExport)
+            {
+                // Clamp identically to LightMap bounds so direct writes are always in-range
+                int xStart = Math.Max(area.Left, area.X);
+                int xEnd = Math.Min(area.Right, area.X + mapW);
+                int yStart = Math.Max(area.Top, area.Y);
+                int yEndInclusive = Math.Min(area.Bottom, area.Y + mapH - 1);
+
+                _setDrawInvisibleWalls!(self, options.DrawInvisibleWalls);
+                if (xStart < xEnd && yStart <= yEndInclusive)
+                {
+                    _ctxScanner = self;
+                    _ctxColors = colors;
+                    _ctxMask = mask;
+                    _ctxAreaX = area.X;
+                    _ctxAreaY = area.Y;
+                    _ctxYStart = yStart;
+                    _ctxYEndInclusive = yEndInclusive;
+                    _ctxMapHeight = mapH;
+                    _ctxMaxTilesX = Main.maxTilesX;
+                    _ctxMaxTilesY = Main.maxTilesY;
+
+                    if (singleThread || prev)
+                        ExportColumns(xStart, xEnd, null);
+                    else
+                        FastParallel.For(xStart, xEnd, ExportColumnsAction);
+
+                    _ctxScanner = null;
+                    _ctxColors = null;
+                    _ctxMask = null;
+                }
+                ScanFastFrames++;
+            }
+            else
+            {
+                orig(self, area, outputMap!, options);
+            }
         }
         finally
         {
+            _ctxScanner = null;
+            _ctxColors = null;
+            _ctxMask = null;
             if (singleThread && !prev)
                 FastParallel.ForceTasksOnCallingThread = prev;
         }
@@ -211,6 +323,47 @@ public sealed class FastScanSystem : ModSystem
         if (ms > PeakScanMs)
             PeakScanMs = ms;
         ScanFrames++;
+    }
+
+    private static void ExportColumns(int xFromInclusive, int xToExclusive, object? context)
+    {
+        TileLightScanner scanner = _ctxScanner!;
+        Vector3[] colorsArr = _ctxColors!;
+        LightMaskMode[] maskArr = _ctxMask!;
+        ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colorsArr);
+        ref LightMaskMode mBase = ref MemoryMarshal.GetArrayDataReference(maskArr);
+        int ax = _ctxAreaX;
+        int ay = _ctxAreaY;
+        int yStart = _ctxYStart;
+        int yEndInclusive = _ctxYEndInclusive;
+        int mapH = _ctxMapHeight;
+        int maxX2 = _ctxMaxTilesX - 2;
+        int maxY2 = _ctxMaxTilesY - 2;
+        Func<TileLightScanner, Tile, LightMaskMode> getMask = _getTileMask!;
+        Func<TileLightScanner, int, int, bool> isNullOrTouching = _isTileNullOrTouchingNull!;
+
+        for (int x = xFromInclusive; x < xToExclusive; x++)
+        {
+            int colBase = (x - ax) * mapH;
+            bool xInterior = (uint)(x - 1) < (uint)maxX2;
+
+            for (int y = yStart; y <= yEndInclusive; y++)
+            {
+                int idx = colBase + (y - ay);
+                // Interior tiles in tModLoader 1.4.4 Tilemap are flat value-type arrays and never null.
+                if (!(xInterior && (uint)(y - 1) < (uint)maxY2) && isNullOrTouching(scanner, x, y))
+                {
+                    Unsafe.Add(ref mBase, idx) = LightMaskMode.None;
+                    Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                    continue;
+                }
+
+                Tile tile = Main.tile[x, y];
+                Unsafe.Add(ref mBase, idx) = getMask(scanner, tile);
+                scanner.GetTileLight(x, y, out Vector3 light);
+                Unsafe.Add(ref cBase, idx) = light;
+            }
+        }
     }
 
     private static void OnScanMetrics(
