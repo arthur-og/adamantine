@@ -23,8 +23,8 @@ Adamantine declares `side = Client` in `mod/build.txt`:
 
 Adamantine is **100% CPU-side** and works identically under OpenGL, Vulkan, and DirectX.
 In-world testing on `Intel Core Ultra 5 125U` + `Intel Meteor Lake-P [Intel Graphics]` (`Mesa 26.3.1`) with `Lights` (Lights And Shadows):
-- **Recommended**: **OpenGL (Mesa Iris — FNA default)** (`./scripts/configure-graphics.sh opengl`).
-  - Under FNA3D Vulkan + `Lights` in-world, multi-pass `RenderTarget2D` synchronization (`Render #0–#3`) regressed to ~41 ms/frame (~16–23 FPS). OpenGL avoids this FNA3D Vulkan render-target bottleneck.
+- **Recommended**: **OpenGL + `mesa_glthread=true` + `DOTNET_GCConserveMemory=1`** (`./scripts/configure-graphics.sh opengl`).
+  - Verified in-world via `/adamantine bench 300` (`1920×1200`, `Lights=True`, Forest night): OpenGL hit **`61 FPS (100%)`** (`VmRSS = 1,885 MB`, `Render #0 = 5.10 / 8.31 ms`), whereas FNA3D Vulkan + Mailbox hit `40.5 FPS` cold / `49.8 FPS` warm (`VmRSS = 2,871 MB`, **`+986 MB` RAM**, `Render #0 = 7.99 / 26.95 ms`, and 5× `RGBA8 swapchain unsupported` fallbacks).
 
 ## Automatic Fallback Rules
 

@@ -106,9 +106,17 @@ Live process comparison on `Intel Core Ultra 5 125U` (`balanced`, `Lights` enabl
 | `Update` peak | `25.6 ms` | **`4.15 ms`** | **6.2× lower** |
 | Live FPS (`F10`, `Lights` ON + rain) | `38–51 FPS` (`59–67%`) | **`55 FPS` (`81%`)** | **+4–17 FPS** |
 
-Live verified snapshot on `PID 311210` (`Adamantine.tmod` with 3-tier affinity + `FastScanSystem` + `GCConserveMemory=1` + `mesa_glthread=true`, `Lights` ON, `1920×1200`):
-- **Forest surface (`61 FPS / 100%`)**: `Blur(179×134): avg=177 µs, last=175 µs` (`native=3361, fallback=0`) | `P1 MiniMap: avg=0.75 ms, skip=1593` | `P2 Metrics: avg=1.63 ms, skip=754` | `P3 Scan(ST=False): avg=2.18 ms` | `Render #0–#3 peaks: 8.31 / 5.73 / 4.30 / 5.09 ms` | `Update: 2.26 ms (peak 4.45 ms)` | `Affinity: Main=P[0-3] Workers=E[4-11] (moved=73)`
+Live verified in-world OpenGL vs Vulkan comparison on `Intel Core Ultra 5 125U` + `Intel(R) Graphics (MTL)` (`Mesa 26.3.1`, `1920×1200`, `Lights=True`, Forest night, `DOTNET_GCConserveMemory=1`, `DOTNET_GCRetainVM=0`):
+
+| Backend | Run / Cache | Avg Frametime (FPS) | P50 / P95 / P99 / Max | Spikes (`>25ms`) | `Render #0` avg/peak | `Render #3` avg/peak | `VmRSS` | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Vulkan + Mailbox | Run 1 (cold) | `24.694 ms` (`40.50 FPS`) | `23.84 / 35.78 / 40.41 / 41.84 ms` | `121` | `8.65 / 35.98 ms` | `5.26 / 28.43 ms` | `2,921 MB` | `RGBA8 swapchain unsupported` (5×) |
+| Vulkan + Mailbox | Run 2 (warm) | `20.094 ms` (`49.77 FPS`) | `20.13 / 24.41 / 25.59 / 27.41 ms` | `8` | `7.99 / 26.95 ms` | `4.46 / 5.62 ms` | `2,871 MB` | `+986 MB` RAM vs OpenGL |
+| **OpenGL + `mesa_glthread`** | Live `PID 311210` | **`61 FPS (100%)`** | `~16.4 ms` locked | — | **`5.10 / 8.31 ms`** | **`2.60 / 5.09 ms`** | **`1,885 MB`** | **Winner (+11–14 FPS, `-986 MB` RAM)** |
+
+Other live verified biomes under OpenGL + `mesa_glthread` (`PID 311210`):
+- **Forest surface (`61 FPS / 100%`)**: `Blur(179×134): avg=177 µs, last=175 µs` (`native=3361, fallback=0`) | `P1 MiniMap: avg=0.75 ms, skip=1593` | `P2 Metrics: avg=1.63 ms, skip=754` | `P3 Scan(ST=False): avg=2.18 ms` | `Update: 2.26 ms (peak 4.45 ms)` | `Affinity: Main=P[0-3] Workers=E[4-11] (moved=73)`
 - **Sulphurous Sea (`49 FPS / 57%`)**: `Total Lighting: 3.01 ms`, `Water Tiles: 1.10 ms`, iGPU at `1767 / 1850 MHz` (96% max clock).
 - **Corruption chasm (`49 FPS / 69%`)**: `Total Lighting: 3.50 ms` (`Phase #3 = 1.27 ms`), `Render #0 peak 36.29 ms`.
 
-Next real test (zero visual change): run `/adamantine bench 300` in-world under **OpenGL**, switch to `./scripts/configure-graphics.sh vulkan`, restart, run `/adamantine bench 300` in the same biome, and compare `<SavePath>/adamantine-bench.csv` (revert anytime with `./scripts/configure-graphics.sh opengl`). Also compare `/adamantine scan-st on` vs `off`. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for Noctalia screencopy, Steam dual-AppID, and GC spike notes.
+**Verdict:** Default restored to `./scripts/configure-graphics.sh opengl`. Optional future checks: run `/adamantine bench 300` in-world under OpenGL to add the exact CSV row alongside Vulkan, and compare `/adamantine scan-st on` vs `off`. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for Noctalia screencopy, Steam dual-AppID, and GC spike notes.

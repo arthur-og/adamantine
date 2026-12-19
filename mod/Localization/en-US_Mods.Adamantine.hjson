@@ -3,49 +3,79 @@ Configs: {
 		DisplayName: Adamantine Config
 
 		Headers: {
-			Kernels: Kernels Header
-			Validation: Validation Header
-			Threading: Threading Header
+			Kernels: Performance Kernels & Optimizations
+			Validation: Parity Validation & Lighting Quality
+			Threading: Native Thread Pool
 		}
 
 		EnableFastLight: {
-			Label: Enable Fast Light
-			Tooltip: ""
+			Label: Fast Light (Rust AVX2)
+			Tooltip: Accelerates LightMap.Blur using Adamantine's bit-exact AoSoA SIMD kernel (zero visual change).
 		}
 
 		EnableSpatialGrid: {
-			Label: Enable Spatial Grid
-			Tooltip: ""
+			Label: Spatial Grid Rebuild (Experimental)
+			Tooltip: Rebuilds the 256-bit NPC spatial bitset each tick. Keep Off until a Projectile.Damage hook is enabled after boss profiling.
 		}
 
 		EnableFastDustCulling: {
-			Label: Enable Fast Dust Culling
-			Tooltip: ""
+			Label: Fast Dust Culling
+			Tooltip: Single-pass zero-copy culling of far off-screen cosmetic dust while preserving customData boss telegraphs.
+		}
+
+		EnableLowLatencyGc: {
+			Label: Sustained Low-Latency GC
+			Tooltip: Reduces GC pauses at the cost of higher RAM usage. Keep Off on 15-16 GB RAM machines using zram/swap.
+		}
+
+		EnableMainThreadPCorePin: {
+			Label: Hybrid CPU P/E-Core Isolation (Linux)
+			Tooltip: Pins only the Main Thread to P-cores and moves workers/GL threads to fast E-cores (excludes slow LP-E cores).
+		}
+
+		SingleThreadLightScan: {
+			Label: Single-Thread Light Scan
+			Tooltip: Forces TileLightScanner.ExportTo and ExportToMiniMap onto the pinned P-core (toggle with /adamantine scan-st on|off).
+		}
+
+		SceneMetricsInterval: {
+			Label: Scene Metrics Interval
+			Tooltip: Runs SceneMetrics (biomes/campfires/Fargowiltas counts) every N lighting frames. Refreshes immediately on >=2 tile movement.
+		}
+
+		MiniMapUpdateInterval: {
+			Label: MiniMap Update Interval
+			Tooltip: Runs ExportToMiniMap every N lighting frames. Refreshes immediately on >=3 tile movement or fullscreen map.
+		}
+
+		EnableSteamPresenceFix: {
+			Label: Steam Lobby Presence Fix
+			Tooltip: Periodically refreshes Steamworks 'connect' (+connect_lobby) and 'status' RichPresence keys while in a Steam lobby.
 		}
 
 		DustCullPaddingPx: {
-			Label: Dust Cull Padding Px
-			Tooltip: ""
+			Label: Dust Cull Padding (px)
+			Tooltip: Extra margin outside the viewport before cosmetic off-screen dust is culled (240 px = 15 tiles).
 		}
 
 		ParityDebugMode: {
 			Label: Parity Debug Mode
-			Tooltip: ""
+			Tooltip: Runs both vanilla C# and Rust LightMap.Blur on cloned buffers to measure max error. Debug only (halves lighting speed).
 		}
 
 		LightBlurPasses: {
 			Label: Light Blur Passes
-			Tooltip: ""
+			Tooltip: Number of propagation passes per lighting frame (vanilla default = 2).
 		}
 
 		LightZeroCutoff: {
 			Label: Light Zero Cutoff
-			Tooltip: ""
+			Tooltip: Minimum light threshold before clamping to zero (vanilla default = 0.0185).
 		}
 
 		WorkerThreads: {
-			Label: Worker Threads
-			Tooltip: ""
+			Label: Native Worker Threads
+			Tooltip: Thread count for the Rust pool (1 = zero background threads and fastest on grids <= 40,000 tiles).
 		}
 	}
 }
