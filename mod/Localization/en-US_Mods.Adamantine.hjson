@@ -70,12 +70,12 @@ Configs: {
 
 		SceneMetricsInterval: {
 			Label: Scene Metrics Interval
-			Tooltip: Runs SceneMetrics (biomes/campfires/Fargowiltas counts) every N lighting frames. Refreshes immediately on >=2 tile movement.
+			Tooltip: Runs SceneMetrics (biomes/campfires/Fargowiltas counts) every N lighting frames. Refreshes immediately on >=6 tile movement.
 		}
 
 		MiniMapUpdateInterval: {
 			Label: MiniMap Update Interval
-			Tooltip: Runs ExportToMiniMap every N lighting frames. Refreshes immediately on >=3 tile movement or fullscreen map.
+			Tooltip: Runs ExportToMiniMap every N lighting frames. Refreshes immediately on >=6 tile movement or fullscreen map.
 		}
 
 		EnableSteamPresenceFix: {

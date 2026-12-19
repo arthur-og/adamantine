@@ -202,7 +202,9 @@ public sealed class FastScanSystem : ModSystem
             int ty = (int)(player.Center.Y * (1f / 16f));
             int worldId = Main.worldID;
 
-            bool movedFar = Math.Abs(tx - _miniMapLastTileX) >= 3 || Math.Abs(ty - _miniMapLastTileY) >= 3;
+            // Biome/campfire/banner scan radius is ~85x62 tiles; 6-tile threshold avoids
+            // invalidating SceneMetrics every few frames during boss fights / sprinting.
+            bool movedFar = Math.Abs(tx - _miniMapLastTileX) >= 6 || Math.Abs(ty - _miniMapLastTileY) >= 6;
             bool worldChanged = worldId != _miniMapLastWorldId;
 
             if (!_miniMapDirty && !movedFar && !worldChanged && ++_miniMapTick < interval)
@@ -388,7 +390,9 @@ public sealed class FastScanSystem : ModSystem
             int myPlayer = Main.myPlayer;
             bool oreFinder = settings.ScanOreFinderData;
 
-            bool moved = Math.Abs(tx - _metricsLastTileX) >= 2 || Math.Abs(ty - _metricsLastTileY) >= 2;
+            // SceneMetrics scan radius is ~85x62 tiles (and Fargowiltas hooks ExportTileCountsToMain).
+            // A 6-tile movement threshold stops boss fights / running from busting the throttle every 12 frames.
+            bool moved = Math.Abs(tx - _metricsLastTileX) >= 6 || Math.Abs(ty - _metricsLastTileY) >= 6;
             bool stateChanged = worldId != _metricsLastWorldId ||
                                 myPlayer != _metricsLastPlayer ||
                                 oreFinder != _metricsLastOreFinder;

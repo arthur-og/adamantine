@@ -23,6 +23,15 @@ internal static class LightMapAccess
     private static bool _initialized;
     private static bool _ready;
 
+    // Lightweight per-pass cached active grid (invalidated automatically when engine/map changes
+    // or on Clear(), eliminating repeated delegate calls inside GetColor4Slice/9Slice/CornerColors).
+    private static LightingEngine? _cachedEngine;
+    private static LightMap? _cachedMap;
+    private static Rectangle _cachedArea;
+    private static Vector3[]? _cachedColors;
+    private static int _cachedHeight;
+    private static bool _gridCacheValid;
+
     internal static bool IsReady
     {
         get
@@ -73,8 +82,30 @@ internal static class LightMapAccess
         }
     }
 
+    internal static void InvalidateGridCache()
+    {
+        _gridCacheValid = false;
+        _cachedEngine = null;
+        _cachedMap = null;
+        _cachedColors = null;
+        _cachedHeight = 0;
+    }
+
     internal static bool TryGetActiveGrid(out Rectangle area, out Vector3[] colors, out int height)
     {
+        if (_gridCacheValid)
+        {
+            ILightingEngine? cur = _getActiveEngine!();
+            if (ReferenceEquals(cur, _cachedEngine) && _cachedColors is not null)
+            {
+                area = _cachedArea;
+                colors = _cachedColors;
+                height = _cachedHeight;
+                return true;
+            }
+            _gridCacheValid = false;
+        }
+
         area = default;
         colors = null!;
         height = 0;
@@ -98,6 +129,13 @@ internal static class LightMapAccess
 
         if ((long)rect.Width * h > buf.Length || rect.Height > h || rect.Width > w)
             return false;
+
+        _cachedEngine = engine;
+        _cachedMap = map;
+        _cachedArea = rect;
+        _cachedColors = buf;
+        _cachedHeight = h;
+        _gridCacheValid = true;
 
         area = rect;
         colors = buf;
@@ -135,6 +173,7 @@ internal static class LightMapAccess
 
     internal static void Clear()
     {
+        InvalidateGridCache();
         _getActiveEngine = null;
         _getActiveLightMap = null;
         _getActiveProcessedArea = null;

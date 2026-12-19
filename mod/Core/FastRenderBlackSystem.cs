@@ -204,6 +204,7 @@ public sealed class FastRenderBlackSystem : ModSystem
         if (Main.drawToScreen)
             return;
 
+        LightMapAccess.InvalidateGridCache();
         // Identical to vanilla Main.RenderWalls(), except reusing static DepthStencilState.Default
         // instead of allocating a native GraphicsResource every frame.
         GraphicsDevice gd = self.GraphicsDevice;
@@ -259,6 +260,7 @@ public sealed class FastRenderBlackSystem : ModSystem
             return;
         }
 
+        LightMapAccess.InvalidateGridCache();
         long t0 = Stopwatch.GetTimestamp();
 
         bool drawToScreen = Main.drawToScreen;

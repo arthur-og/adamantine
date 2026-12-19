@@ -569,6 +569,7 @@ internal static unsafe class HeadlessTestSuite
         try
         {
             activeEngineField.SetValue(null, engine);
+            LightMapAccess.InvalidateGridCache();
             if (!LightMapAccess.TryGetActiveGrid(out Rectangle gotArea, out Vector3[] gotColors, out int gotH) ||
                 gotArea != area || gotH != h || !ReferenceEquals(gotColors, colors))
             {
@@ -701,6 +702,7 @@ internal static unsafe class HeadlessTestSuite
         }
         finally
         {
+            LightMapAccess.InvalidateGridCache();
             activeEngineField.SetValue(null, prevEngine);
             Lighting.GlobalBrightness = prevGb;
         }
@@ -885,6 +887,7 @@ internal static unsafe class HeadlessTestSuite
         try
         {
             activeEngineField.SetValue(null, engine);
+            LightMapAccess.InvalidateGridCache();
             float[] scales = { 0f, 0.5f, 1.0f, 1.25f };
             int checkedCases = 0;
 
@@ -972,6 +975,7 @@ internal static unsafe class HeadlessTestSuite
         }
         finally
         {
+            LightMapAccess.InvalidateGridCache();
             activeEngineField.SetValue(null, prevEngine);
             Lighting.GlobalBrightness = prevGb;
         }

@@ -116,10 +116,12 @@ public sealed class FastLightSystem : ModSystem
 
         if (!enabled || SessionDisabledByError || !_reflectionReady || !EngineHost.IsInitialized)
         {
+            LightMapAccess.InvalidateGridCache();
             FallbackFrames++;
             orig(self);
             return;
         }
+        LightMapAccess.InvalidateGridCache();
 
         int width = self.Width;
         int height = self.Height;
