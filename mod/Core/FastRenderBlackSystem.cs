@@ -45,6 +45,8 @@ public sealed class FastRenderBlackSystem : ModSystem
     private const int ParallelMinRows = 24;
 
     private static Action<Main, bool>? _callDrawBlack;
+    private static ModBiome? _sunkenSeaBiome;
+    private static bool _sunkenSeaMissing;
     private static BlackSpan[] _spans = Array.Empty<BlackSpan>();
     private static int[] _rowSpanCounts = Array.Empty<int>();
 
@@ -98,6 +100,27 @@ public sealed class FastRenderBlackSystem : ModSystem
         On_Main.DrawBlack += OnDrawBlack;
     }
 
+    public override void PostSetupContent()
+    {
+        if (Main.dedServ)
+            return;
+
+        _sunkenSeaBiome = null;
+        _sunkenSeaMissing = false;
+        if (ModLoader.TryGetMod("CalamityMod", out Mod calamity))
+        {
+            if (calamity.TryFind("SunkenSeaBiome", out ModBiome sunken))
+            {
+                _sunkenSeaBiome = sunken;
+            }
+            else
+            {
+                _sunkenSeaMissing = true;
+                Mod.Logger.Warn("[Adamantine] CalamityMod detected but SunkenSeaBiome not found; DrawBlack fast path disabled for safety.");
+            }
+        }
+    }
+
     public override void Unload()
     {
         if (Main.dedServ)
@@ -106,6 +129,8 @@ public sealed class FastRenderBlackSystem : ModSystem
         On_Main.RenderBlack -= OnRenderBlack;
         On_Main.DrawBlack -= OnDrawBlack;
         _callDrawBlack = null;
+        _sunkenSeaBiome = null;
+        _sunkenSeaMissing = false;
         _spans = Array.Empty<BlackSpan>();
         _rowSpanCounts = Array.Empty<int>();
         _ctxColors = Array.Empty<Vector3>();
@@ -153,6 +178,8 @@ public sealed class FastRenderBlackSystem : ModSystem
     {
         var cfg = AdamantineConfig.Instance;
         if ((cfg is not null && !cfg.EnableFastRenderBlack) ||
+            _sunkenSeaMissing ||
+            (_sunkenSeaBiome is not null && Main.BackgroundEnabled && Main.LocalPlayer?.InModBiome(_sunkenSeaBiome) == true) ||
             Main.spriteBatch is null ||
             !LightMapAccess.TryGetActiveGrid(out Rectangle area, out Vector3[] colors, out int mapHeight))
         {
