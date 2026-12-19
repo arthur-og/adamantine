@@ -67,6 +67,16 @@
   - `FastScanSystem`: raised movement invalidation `2 → 6` tiles (`e54b81c`) and added adaptive interval doubling (`<= 8`) when `LastMetricsMs > 4.0 ms`.
   - `FastDustSystem` (extreme 50× Blood Moon guard): adds soft on-screen cosmetic dust cap (`MaxOnScreenCosmeticDust = 2400`, keeps 100% of `customData` & protected types; trims `6000 → 2900` in **`38.4 µs`**) plus off-screen `Gore` culling (`EnableFastGoreCulling`, `/adamantine gore on|off`) so 50× spawns don't saturate all `600` gore slots with hidden tile collisions.
 
+### Phase 3.9 — Portable AVX2 Dispatch, P1/P2 Stagger, & IL-Verified `GetTileLight` Fast-Paths ✅
+- `native/src/light.rs` + `scripts/build-native.sh` (`7e35f01`): runtime `is_x86_feature_detected!("avx2")` dispatch + `--portable` (`-C target-cpu=x86-64`) so `Adamantine.tmod` runs safely on older Linux CPUs (no `SIGILL`) with full AVX2 speed (`0.63 ms` live, `12.71–15.11×` headless).
+- `FastScanSystem` (`2c9e84c`, `1848049`, `c4c6421`):
+  - Staggers `Phase #1` (`ExportToMiniMap`) away from `Phase #2` (`SceneMetrics`) so `1.18 + 6.65 ms` never stack on one frame (`eff=` shown in `/adamantine status`, plus separate `counts=` timing for `ExportTileCountsToMain` / `Fargowiltas`).
+  - Underground zero-light fast-path (`y > worldSurface && y <= UnderworldLayer`): proven bit-exact against both `tModLoader.dll` (`ApplyWallLight` 20 glowing IDs, `WallLoader.HookModifyLight`) and `CalamityMod.dll 2.2.4` (`ModifyEmit` exits on `HasTile || LiquidAmount <= 0`). **Live verified in `balanced` cave (`1848049`, 1,000 frames):** **`Phase #3` collapsed `5.25 → 0.75 ms` (`7×`)**, **`Total Lighting = 1.23 ms`**, **`59.03 FPS` (`P50 = 16.73 ms`, `1.7%` spikes)**!
+  - Surface sky + opaque-solid fast-path (`y <= worldSurface`, `c4c6421`): proven bit-exact against `ApplySurfaceLight` IL to eliminate the remaining `4.15 ms` forest `Phase #3` cost in `power-saver`.
+- `FastBackgroundCullSystem` (`1848049`): inlines `Main.WallLightAt(3)` (cuts `Tilemap` lookups `6 → 3` and `ShouldShowInvisibleWalls` `3 → 1`).
+- `FastBlackSolidCullSystem` (`7e35f01`, `1848049`): checks `Lighting.GetColor` before 4 cardinal neighbors and hoists `_canCullThisFrame` once per frame in `PreDrawTiles`.
+- `FastLightSystem` + `FastDustSystem` (`e3a69f9`): unified `LightMapAccess.TryGetMapBuffers` and replaced approximate `stride` dust thinning with an exact integer Bresenham accumulator (`6000 → 2400` exact in 1 pass).
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:

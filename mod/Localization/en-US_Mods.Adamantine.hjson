@@ -35,7 +35,7 @@ Configs: {
 
 		EnableFastLightScan: {
 			Label: Fast Light Scan (Zero-Alloc ExportTo)
-			Tooltip: Reuses static parallel delegate and writes LightMap buffers directly while preserving CalamityMod GetTileLight hooks.
+			Tooltip: Zero-alloc ExportTo with IL-verified underground/surface zero-light & sky fast-paths (preserves CalamityMod liquid lighting and auto-disables if any GlobalWall overrides ModifyLight).
 		}
 
 		EnableFastBlackSolidCull: {
