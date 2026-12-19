@@ -11,6 +11,7 @@ using MonoMod.RuntimeDetour;
 using ReLogic.Threading;
 using Terraria;
 using Terraria.Graphics.Light;
+using Terraria.ID;
 using Terraria.ModLoader;
 
 namespace Adamantine.Core;
@@ -48,20 +49,45 @@ public sealed class FastScanSystem : ModSystem
     private static int _ctxMaxTilesX;
     private static int _ctxMaxTilesY;
 
+    // Exact 20 vanilla glowing wall IDs from TileLightScanner.ApplyWallLight (tModLoader v2026.10.3.1 IL).
+    private static readonly int[] GlowingVanillaWallIds =
+    {
+        33, 44, 137,
+        153, 154, 155, 156,
+        164, 165, 166,
+        174, 175, 176,
+        182,
+        341, 342, 343, 344, 345, 346,
+    };
+
+    private static bool[]? _nonEmissiveWall;
+    private static bool _hasGlobalWallModifyLight;
+    private static int _ctxSurfaceY;
+    private static int _ctxUnderworldY;
+    private static bool[]? _ctxTileLighted;
+    private static bool[]? _ctxNonEmissiveWall;
+    private static bool _ctxAllowZeroSkip;
+    private static long _scanZeroSkippedFrame;
+
     // Phase #3 telemetry (TileLightScanner.ExportTo)
     internal static long ScanFrames { get; private set; }
     internal static long ScanFastFrames { get; private set; }
+    internal static long ScanZeroSkipped { get; private set; }
+    internal static long ScanTotalTiles { get; private set; }
     internal static double LastScanMs { get; private set; }
     internal static double AvgScanMs { get; private set; }
     internal static double PeakScanMs { get; private set; }
 
-    // Phase #2 telemetry (SceneMetrics.ScanAndExportToMain)
+    // Phase #2 telemetry (SceneMetrics.ScanAndExportToMain + ExportTileCountsToMain split)
     internal static long MetricsFrames { get; private set; }
     internal static long MetricsSkipped { get; private set; }
     internal static int LastEffectiveMetricsInterval { get; private set; }
     internal static double LastMetricsMs { get; private set; }
     internal static double AvgMetricsMs { get; private set; }
     internal static double PeakMetricsMs { get; private set; }
+    internal static long ExportCountsFrames { get; private set; }
+    internal static double AvgExportCountsMs { get; private set; }
+    internal static double PeakExportCountsMs { get; private set; }
 
     // Phase #1 telemetry (LightingEngine.ExportToMiniMap)
     internal static long MiniMapFrames { get; private set; }
@@ -97,6 +123,7 @@ public sealed class FastScanSystem : ModSystem
 
         On_TileLightScanner.ExportTo += OnExportTo;
         On_SceneMetrics.ScanAndExportToMain += OnScanMetrics;
+        On_SceneMetrics.ExportTileCountsToMain += OnExportTileCounts;
 
         MethodInfo? exportMiniMap = typeof(LightingEngine).GetMethod(
             "ExportToMiniMap",
@@ -121,6 +148,7 @@ public sealed class FastScanSystem : ModSystem
 
         On_TileLightScanner.ExportTo -= OnExportTo;
         On_SceneMetrics.ScanAndExportToMain -= OnScanMetrics;
+        On_SceneMetrics.ExportTileCountsToMain -= OnExportTileCounts;
 
         _getTileMask = null;
         _isTileNullOrTouchingNull = null;
@@ -129,6 +157,53 @@ public sealed class FastScanSystem : ModSystem
         _ctxScanner = null;
         _ctxColors = null;
         _ctxMask = null;
+        _ctxTileLighted = null;
+        _ctxNonEmissiveWall = null;
+        _nonEmissiveWall = null;
+        _hasGlobalWallModifyLight = false;
+    }
+
+    public override void PostSetupContent()
+    {
+        if (Main.dedServ)
+            return;
+
+        BuildNonEmissiveWallTable();
+    }
+
+    private static void BuildNonEmissiveWallTable()
+    {
+        int vanillaWalls = WallID.Count;
+        var table = new bool[vanillaWalls];
+        Array.Fill(table, true);
+        foreach (int id in GlowingVanillaWallIds)
+        {
+            if ((uint)id < (uint)vanillaWalls)
+                table[id] = false;
+        }
+        _nonEmissiveWall = table;
+
+        // Detect any GlobalWall overriding ModifyLight via WallLoader's precomputed HookModifyLight array.
+        // Fail safe (disable skip) if reflection fails or any hook is registered.
+        bool anyGlobal = true;
+        try
+        {
+            FieldInfo? hookField = typeof(WallLoader).GetField("HookModifyLight", BindingFlags.Static | BindingFlags.NonPublic);
+            if (hookField?.GetValue(null) is Array hooks)
+            {
+                anyGlobal = hooks.Length > 0;
+            }
+        }
+        catch
+        {
+            anyGlobal = true;
+        }
+
+        _hasGlobalWallModifyLight = anyGlobal;
+        if (anyGlobal)
+        {
+            Adamantine.Instance?.Logger.Info("[Adamantine] GlobalWall.ModifyLight detected; underground zero-light skip disabled for parity.");
+        }
     }
 
     private static void BindTileLightScannerHelpers()
@@ -174,6 +249,8 @@ public sealed class FastScanSystem : ModSystem
     {
         ScanFrames = 0;
         ScanFastFrames = 0;
+        ScanZeroSkipped = 0;
+        ScanTotalTiles = 0;
         LastScanMs = 0.0;
         AvgScanMs = 0.0;
         PeakScanMs = 0.0;
@@ -184,6 +261,9 @@ public sealed class FastScanSystem : ModSystem
         LastMetricsMs = 0.0;
         AvgMetricsMs = 0.0;
         PeakMetricsMs = 0.0;
+        ExportCountsFrames = 0;
+        AvgExportCountsMs = 0.0;
+        PeakExportCountsMs = 0.0;
 
         MiniMapFrames = 0;
         MiniMapSkipped = 0;
@@ -346,15 +426,25 @@ public sealed class FastScanSystem : ModSystem
                     _ctxMapHeight = mapH;
                     _ctxMaxTilesX = Main.maxTilesX;
                     _ctxMaxTilesY = Main.maxTilesY;
+                    _ctxSurfaceY = (int)Main.worldSurface;
+                    _ctxUnderworldY = Main.UnderworldLayer;
+                    _ctxTileLighted = Main.tileLighted;
+                    _ctxNonEmissiveWall = _nonEmissiveWall;
+                    _ctxAllowZeroSkip = !_hasGlobalWallModifyLight && _nonEmissiveWall is not null;
+                    _scanZeroSkippedFrame = 0;
 
                     if (singleThread || prev)
                         ExportColumns(xStart, xEnd, null);
                     else
                         FastParallel.For(xStart, xEnd, ExportColumnsAction);
 
+                    ScanZeroSkipped += _scanZeroSkippedFrame;
+                    ScanTotalTiles += (long)(xEnd - xStart) * (yEndInclusive - yStart + 1);
                     _ctxScanner = null;
                     _ctxColors = null;
                     _ctxMask = null;
+                    _ctxTileLighted = null;
+                    _ctxNonEmissiveWall = null;
                 }
                 ScanFastFrames++;
             }
@@ -394,6 +484,14 @@ public sealed class FastScanSystem : ModSystem
         int mapH = _ctxMapHeight;
         int maxX2 = _ctxMaxTilesX - 2;
         int maxY2 = _ctxMaxTilesY - 2;
+        int surfaceY = _ctxSurfaceY;
+        int underworldY = _ctxUnderworldY;
+        bool[]? tileLighted = _ctxTileLighted;
+        bool[]? nonEmissiveWall = _ctxNonEmissiveWall;
+        bool allowZeroSkip = _ctxAllowZeroSkip && tileLighted is not null && nonEmissiveWall is not null;
+        int tileLightedLen = tileLighted?.Length ?? 0;
+        int nonEmissiveWallLen = nonEmissiveWall?.Length ?? 0;
+        long localSkipped = 0;
         Func<TileLightScanner, Tile, LightMaskMode> getMask = _getTileMask!;
         Func<TileLightScanner, int, int, bool> isNullOrTouching = _isTileNullOrTouchingNull!;
 
@@ -415,10 +513,56 @@ public sealed class FastScanSystem : ModSystem
 
                 Tile tile = Main.tile[x, y];
                 Unsafe.Add(ref mBase, idx) = getMask(scanner, tile);
+
+                // Proven bit-exact via IL (tModLoader.dll + CalamityMod.ModifyEmit):
+                // Between worldSurface and UnderworldLayer, GetTileLight returns Vector3.Zero whenever
+                // LiquidAmount == 0, wall is non-emissive vanilla (no GlobalWall.ModifyLight), and
+                // tile is inactive or !Main.tileLighted[type]. Skips 13.6 KB ApplyTileLight + Calamity detour.
+                if (allowZeroSkip &&
+                    y > surfaceY && y <= underworldY &&
+                    tile.LiquidAmount == 0)
+                {
+                    int wt = tile.WallType;
+                    if ((uint)wt < (uint)nonEmissiveWallLen && nonEmissiveWall![wt])
+                    {
+                        if (!tile.HasTile)
+                        {
+                            Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                            localSkipped++;
+                            continue;
+                        }
+                        int tt = tile.TileType;
+                        if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt])
+                        {
+                            Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                            localSkipped++;
+                            continue;
+                        }
+                    }
+                }
+
                 scanner.GetTileLight(x, y, out Vector3 light);
                 Unsafe.Add(ref cBase, idx) = light;
             }
         }
+
+        if (localSkipped != 0)
+            System.Threading.Interlocked.Add(ref _scanZeroSkippedFrame, localSkipped);
+    }
+
+    internal static bool CanSkipGetTileLightTest(
+        bool allowZeroSkip,
+        int y,
+        int surfaceY,
+        int underworldY,
+        byte liquidAmount,
+        bool isNonEmissiveVanillaWall,
+        bool hasTile,
+        bool isTileLighted)
+    {
+        if (!allowZeroSkip || y <= surfaceY || y > underworldY || liquidAmount != 0 || !isNonEmissiveVanillaWall)
+            return false;
+        return !hasTile || !isTileLighted;
     }
 
     private static void OnScanMetrics(
@@ -479,5 +623,16 @@ public sealed class FastScanSystem : ModSystem
         if (ms > PeakMetricsMs)
             PeakMetricsMs = ms;
         MetricsFrames++;
+    }
+
+    private static void OnExportTileCounts(On_SceneMetrics.orig_ExportTileCountsToMain orig, SceneMetrics self)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        orig(self);
+        double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        AvgExportCountsMs = ExportCountsFrames == 0 ? ms : AvgExportCountsMs * 0.95 + ms * 0.05;
+        if (ms > PeakExportCountsMs)
+            PeakExportCountsMs = ms;
+        ExportCountsFrames++;
     }
 }

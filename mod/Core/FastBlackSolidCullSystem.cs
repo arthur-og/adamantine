@@ -29,6 +29,8 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     private static bool[]? _cullableType;
     private static bool[]? _opaqueNeighborType;
     private static int _vanillaTileCount;
+    private static bool _frameGuardInitialized;
+    private static bool _canCullThisFrame;
 
     internal static long CulledTiles { get; private set; }
     internal static long DrawnTiles { get; private set; }
@@ -42,6 +44,9 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         _cullableType = null;
         _opaqueNeighborType = null;
         _vanillaTileCount = TileID.Count;
+        _frameGuardInitialized = false;
+        _canCullThisFrame = false;
+        On_TileDrawing.PreDrawTiles += OnPreDrawTiles;
         On_TileDrawing.DrawSingleTile += OnDrawSingleTile;
     }
 
@@ -57,10 +62,43 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     {
         if (!Main.dedServ)
         {
+            On_TileDrawing.PreDrawTiles -= OnPreDrawTiles;
             On_TileDrawing.DrawSingleTile -= OnDrawSingleTile;
         }
         _cullableType = null;
         _opaqueNeighborType = null;
+        _frameGuardInitialized = false;
+        _canCullThisFrame = false;
+    }
+
+    private static void OnPreDrawTiles(
+        On_TileDrawing.orig_PreDrawTiles orig,
+        TileDrawing self,
+        bool solidLayer,
+        bool forRenderTargets,
+        bool intoRenderTargets)
+    {
+        _canCullThisFrame = ComputeCanCullThisFrame();
+        _frameGuardInitialized = true;
+        orig(self, solidLayer, forRenderTargets, intoRenderTargets);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool ComputeCanCullThisFrame()
+    {
+        if (Main.shimmerAlpha > 0f)
+            return false;
+
+        LightMode mode = Lighting.Mode;
+        if (mode != LightMode.Color && mode != LightMode.White)
+            return false;
+
+        Player? player = Main.LocalPlayer;
+        if (player is not null &&
+            (player.dangerSense || player.findTreasure || player.biomeSight || player.detectCreature || player.nightVision))
+            return false;
+
+        return true;
     }
 
     internal static void ResetStats()
@@ -116,11 +154,18 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     {
         var cfg = AdamantineConfig.Instance;
         if (solidLayer &&
+            _canCullThisFrame &&
             (cfg is null || cfg.EnableFastBlackSolidCull) &&
             ShouldCullOccludedBlackTile(tileX, tileY))
         {
             CulledTiles++;
             return;
+        }
+
+        if (!_frameGuardInitialized && solidLayer)
+        {
+            _canCullThisFrame = ComputeCanCullThisFrame();
+            _frameGuardInitialized = true;
         }
 
         DrawnTiles++;
@@ -137,18 +182,6 @@ public sealed class FastBlackSolidCullSystem : ModSystem
 
         if ((uint)(x - 1) >= (uint)(Main.maxTilesX - 2) ||
             (uint)(y - 1) >= (uint)(Main.maxTilesY - 2))
-            return false;
-
-        if (Main.shimmerAlpha > 0f)
-            return false;
-
-        LightMode mode = Lighting.Mode;
-        if (mode != LightMode.Color && mode != LightMode.White)
-            return false;
-
-        Player? player = Main.LocalPlayer;
-        if (player is not null &&
-            (player.dangerSense || player.findTreasure || player.biomeSight || player.detectCreature || player.nightVision))
             return false;
 
         Tile tile = Main.tile[x, y];

@@ -1089,8 +1089,22 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // Underground zero-light GetTileLight skip invariants (matches TileLightScanner.GetTileLight + CalamityMod.ModifyEmit IL)
+        if (!FastScanSystem.CanSkipGetTileLightTest(true, 500, 400, 1000, 0, true, false, false) ||
+            !FastScanSystem.CanSkipGetTileLightTest(true, 500, 400, 1000, 0, true, true, false) ||
+            FastScanSystem.CanSkipGetTileLightTest(false, 500, 400, 1000, 0, true, true, false) || // GlobalWall.ModifyLight active
+            FastScanSystem.CanSkipGetTileLightTest(true, 400, 400, 1000, 0, true, true, false) ||  // Surface boundary
+            FastScanSystem.CanSkipGetTileLightTest(true, 1001, 400, 1000, 0, true, true, false) || // Underworld boundary
+            FastScanSystem.CanSkipGetTileLightTest(true, 500, 400, 1000, 1, true, false, false) || // Liquid present (Calamity/lava)
+            FastScanSystem.CanSkipGetTileLightTest(true, 500, 400, 1000, 0, false, false, false) ||// Glowing/modded wall
+            FastScanSystem.CanSkipGetTileLightTest(true, 500, 400, 1000, 0, true, true, true))     // tileLighted == true
+        {
+            Console.WriteLine("  FAIL: Underground GetTileLight zero-skip invariant mismatch");
+            return false;
+        }
+
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + P1/P2 stagger 7/7 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }

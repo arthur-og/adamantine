@@ -81,22 +81,54 @@ public sealed class FastBackgroundCullSystem : ModSystem
 
         BgChecked++;
         bool checkSides = Main.caveParallax != 0f;
+        Tile center = Main.tile[i, j];
 
-        if (IsOpaqueFullBlock(Main.tile[i, j], opaque) &&
-            (!checkSides || (IsOpaqueFullBlock(Main.tile[i - 1, j], opaque) && IsOpaqueFullBlock(Main.tile[i + 1, j], opaque))))
+        if (checkSides)
         {
-            BgCulled++;
-            return false;
+            Tile left = Main.tile[i - 1, j];
+            Tile right = Main.tile[i + 1, j];
+            if (IsOpaqueFullBlock(center, opaque) &&
+                IsOpaqueFullBlock(left, opaque) &&
+                IsOpaqueFullBlock(right, opaque))
+            {
+                BgCulled++;
+                return false;
+            }
+
+            // Inline Main.WallLightAt(3) once (cuts Tilemap lookups 6->3 and ShouldShowInvisibleWalls 3->1).
+            bool showInvis = Main.ShouldShowInvisibleWalls();
+            bool[] wallLight = Main.wallLight;
+            if (IsWallLight(center, wallLight, showInvis) ||
+                IsWallLight(left, wallLight, showInvis) ||
+                IsWallLight(right, wallLight, showInvis))
+            {
+                return true;
+            }
         }
+        else
+        {
+            if (IsOpaqueFullBlock(center, opaque))
+            {
+                BgCulled++;
+                return false;
+            }
 
-        if (Main.WallLightAt(i, j))
-            return true;
-
-        if (checkSides && (Main.WallLightAt(i - 1, j) || Main.WallLightAt(i + 1, j)))
-            return true;
+            bool showInvis = Main.ShouldShowInvisibleWalls();
+            if (IsWallLight(center, Main.wallLight, showInvis))
+                return true;
+        }
 
         BgCulled++;
         return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsWallLight(Tile t, bool[] wallLight, bool showInvis)
+    {
+        int wt = t.WallType;
+        if ((uint)wt < (uint)wallLight.Length && wallLight[wt])
+            return true;
+        return !showInvis && t.IsWallInvisible;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
