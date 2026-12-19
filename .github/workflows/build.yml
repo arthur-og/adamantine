@@ -1,0 +1,37 @@
+name: Build Adamantine Native Libraries
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  native-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path native/Cargo.toml
+      - run: ./scripts/build-native.sh --portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libadamantine-linux-x86_64
+          path: mod/Native/libadamantine.so
+
+  native-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path native/Cargo.toml
+      - name: Build portable Windows DLL (runtime AVX2 dispatch)
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "-C target-cpu=x86-64"
+          cargo build --release --manifest-path native/Cargo.toml
+          New-Item -ItemType Directory -Force -Path mod/Native | Out-Null
+          Copy-Item -Force native/target/release/adamantine.dll mod/Native/adamantine.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adamantine-windows-x86_64
+          path: mod/Native/adamantine.dll

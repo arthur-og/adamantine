@@ -38,7 +38,7 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"[Adamantine] Slices(4/9/c/fb): {FastColorSliceSystem.Slice4Calls}/{FastColorSliceSystem.Slice9Calls}/{FastColorSliceSystem.CornerCalls}/{FastColorSliceSystem.SliceFallbacks} | " +
                 $"PlotTile: {FastPlotTileSystem.PlotCalls} ({FastPlotTileSystem.PlotTilesVisited}) | " +
                 $"SolidCull: {FastBlackSolidCullSystem.CulledTiles}/{FastBlackSolidCullSystem.CulledTiles + FastBlackSolidCullSystem.DrawnTiles} | " +
-                $"BgCull: {FastBackgroundCullSystem.BgCulled}/{FastBackgroundCullSystem.BgChecked}",
+                $"BgCull: {FastBackgroundCullSystem.BgCulled}/{FastBackgroundCullSystem.BgChecked}(bg0={FastBackgroundCullSystem.DrawBgZeroAllocActive})",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms par={FastRenderBlackSystem.DrawBlackParallelFrames}/{FastRenderBlackSystem.DrawBlackFrames} | " +

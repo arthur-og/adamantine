@@ -563,6 +563,22 @@ public sealed class FastScanSystem : ModSystem
                                     continue;
                                 }
                             }
+                            else if (tile.HasTile &&
+                                     tile.Slope == SlopeType.Solid &&
+                                     !tile.IsHalfBlock &&
+                                     tileNoSunLight is not null)
+                            {
+                                // Proven bit-exact via ApplyHellLight IL (IL_0031..IL_0060, IL_016b..IL_018b):
+                                // Full opaque non-lighted solid blocks in the Underworld return Vector3.Zero.
+                                int tt = tile.TileType;
+                                if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt] &&
+                                    (uint)tt < (uint)tileNoSunLen && tileNoSunLight[tt])
+                                {
+                                    Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                                    localSkipped++;
+                                    continue;
+                                }
+                            }
                         }
                         else if (allowSurfaceSkip)
                         {
@@ -623,6 +639,27 @@ public sealed class FastScanSystem : ModSystem
         if (isHalfOrSlopeOrInvis || isTileLighted || !isTileNoSunLight || allowLightInWater)
             return 0;
         return 2;
+    }
+
+    internal static bool CanSkipHellSolidTest(
+        bool allowZeroSkip,
+        int y,
+        int underworldY,
+        byte liquidAmount,
+        bool isNonEmissiveVanillaWall,
+        bool hasTile,
+        bool isFullSolid,
+        bool isTileLighted,
+        bool isTileNoSunLight)
+    {
+        return allowZeroSkip &&
+               y > underworldY &&
+               liquidAmount == 0 &&
+               isNonEmissiveVanillaWall &&
+               hasTile &&
+               isFullSolid &&
+               !isTileLighted &&
+               isTileNoSunLight;
     }
 
     internal static bool CanSkipGetTileLightTest(

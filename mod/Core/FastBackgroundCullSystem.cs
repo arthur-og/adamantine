@@ -1,7 +1,13 @@
 #nullable enable
 using System;
+using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Adamantine.Config;
+using Microsoft.Xna.Framework;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
+using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
@@ -19,9 +25,13 @@ namespace Adamantine.Core;
 public sealed class FastBackgroundCullSystem : ModSystem
 {
     private static bool[]? _opaqueTile;
+    private static ILHook? _drawBgIlHook;
+    private static Color[]? _bgSliceBuffer = new Color[9];
+    private static Stopwatch? _bgStopwatch = new Stopwatch();
 
     internal static long BgChecked { get; private set; }
     internal static long BgCulled { get; private set; }
+    internal static bool DrawBgZeroAllocActive { get; private set; }
 
     public override void Load()
     {
@@ -30,7 +40,25 @@ public sealed class FastBackgroundCullSystem : ModSystem
 
         ResetStats();
         _opaqueTile = null;
+        _bgSliceBuffer ??= new Color[9];
+        _bgStopwatch ??= new Stopwatch();
+        DrawBgZeroAllocActive = false;
         On_Main.ShouldDrawBackgroundTileAt += OnShouldDrawBackgroundTileAt;
+
+        MethodInfo? drawBg = typeof(Main).GetMethod(
+            "DrawBackground",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        if (drawBg is not null)
+        {
+            try
+            {
+                _drawBgIlHook = new ILHook(drawBg, PatchDrawBackgroundAllocations);
+            }
+            catch (Exception ex)
+            {
+                Mod.Logger.Warn($"[Adamantine] Could not patch Main.DrawBackground allocations: {ex.Message}");
+            }
+        }
     }
 
     public override void PostSetupContent()
@@ -57,8 +85,61 @@ public sealed class FastBackgroundCullSystem : ModSystem
         if (!Main.dedServ)
         {
             On_Main.ShouldDrawBackgroundTileAt -= OnShouldDrawBackgroundTileAt;
+            _drawBgIlHook?.Dispose();
+            _drawBgIlHook = null;
         }
         _opaqueTile = null;
+        _bgSliceBuffer = null;
+        _bgStopwatch = null;
+        DrawBgZeroAllocActive = false;
+    }
+
+    private static Color[] GetBgSliceBuffer() => _bgSliceBuffer ??= new Color[9];
+
+    private static Stopwatch RestartBgStopwatch()
+    {
+        LightMapAccess.InvalidateGridCache();
+        Stopwatch sw = _bgStopwatch ??= new Stopwatch();
+        sw.Restart();
+        return sw;
+    }
+
+    private static void PatchDrawBackgroundAllocations(ILContext il)
+    {
+        var c = new ILCursor(il);
+        bool patchedSlice = false;
+        bool patchedSw = false;
+
+        // Replace per-frame `new Color[9]` with a reused static array (zero heap alloc).
+        if (c.TryGotoNext(MoveType.Before,
+                i => i.MatchLdcI4(9),
+                i => i.MatchNewarr<Color>()))
+        {
+            c.Remove();
+            c.Remove();
+            c.EmitDelegate(GetBgSliceBuffer);
+            patchedSlice = true;
+        }
+
+        // Replace per-frame `new Stopwatch(); stloc swLoc; ldloc swLoc; sw.Start();`
+        // with `call RestartBgStopwatch(); stloc swLoc;` (zero heap alloc + cache invalidation).
+        c.Index = 0;
+        int swLoc = -1;
+        if (c.TryGotoNext(MoveType.Before,
+                i => i.MatchNewobj<Stopwatch>(),
+                i => i.MatchStloc(out swLoc),
+                i => i.MatchLdloc(out int ld) && ld == swLoc,
+                i => i.MatchCallvirt<Stopwatch>(nameof(Stopwatch.Start))))
+        {
+            c.Remove(); // newobj Stopwatch
+            c.EmitDelegate(RestartBgStopwatch);
+            c.Index++;  // skip stloc swLoc (leave stack/local untouched)
+            c.Remove(); // ldloc swLoc
+            c.Remove(); // callvirt Start
+            patchedSw = true;
+        }
+
+        DrawBgZeroAllocActive = patchedSlice || patchedSw;
     }
 
     internal static void ResetStats()

@@ -1117,8 +1117,20 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // Underworld solid-opaque fast-path invariants (matches ApplyHellLight IL)
+        if (!FastScanSystem.CanSkipHellSolidTest(true, 1200, 1000, 0, true, true, true, false, true) ||
+            FastScanSystem.CanSkipHellSolidTest(true, 1000, 1000, 0, true, true, true, false, true) ||  // <= underworldY
+            FastScanSystem.CanSkipHellSolidTest(true, 1200, 1000, 1, true, true, true, false, true) ||  // liquid
+            FastScanSystem.CanSkipHellSolidTest(true, 1200, 1000, 0, true, false, true, false, true) || // air
+            FastScanSystem.CanSkipHellSolidTest(true, 1200, 1000, 0, true, true, false, false, true) || // slope/half
+            FastScanSystem.CanSkipHellSolidTest(true, 1200, 1000, 0, true, true, true, true, true))     // tileLighted (e.g. Hellstone)
+        {
+            Console.WriteLine("  FAIL: Underworld fast-path invariant mismatch");
+            return false;
+        }
+
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }
