@@ -1,8 +1,6 @@
 #nullable enable
 using System;
 using System.Diagnostics;
-using System.Linq.Expressions;
-using System.Reflection;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using Terraria;
@@ -18,10 +16,6 @@ namespace Adamantine.Core;
 public sealed class FastLightSystem : ModSystem
 {
     private const int MaxConsecutiveErrors = 3;
-
-    private static Func<LightMap, Vector3[]?>? _getColors;
-    private static Func<LightMap, LightMaskMode[]?>? _getMask;
-    private static bool _reflectionReady;
 
     // Reusable scratch buffer exclusively for ParityDebugMode (never allocated in normal mode)
     private static Vector3[]? _parityClone;
@@ -57,18 +51,9 @@ public sealed class FastLightSystem : ModSystem
         LastHeight = 0;
         ResetParityStats();
 
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        FieldInfo? colorsField = typeof(LightMap).GetField("_colors", flags);
-        FieldInfo? maskField = typeof(LightMap).GetField("_mask", flags);
-        if (colorsField is not null && maskField is not null)
+        LightMapAccess.EnsureInitialized();
+        if (!LightMapAccess.IsReady)
         {
-            _getColors = CompileFieldGetter<LightMap, Vector3[]?>(colorsField);
-            _getMask = CompileFieldGetter<LightMap, LightMaskMode[]?>(maskField);
-            _reflectionReady = true;
-        }
-        else
-        {
-            _reflectionReady = false;
             Mod.Logger.Warn("[Adamantine] Could not bind LightMap._colors/_mask via reflection; FastLight will fall back to vanilla.");
         }
 
@@ -82,17 +67,7 @@ public sealed class FastLightSystem : ModSystem
             On_LightMap.Blur -= OnLightMapBlur;
         }
 
-        _getColors = null;
-        _getMask = null;
-        _reflectionReady = false;
         _parityClone = null;
-    }
-
-    private static Func<TObj, TField> CompileFieldGetter<TObj, TField>(FieldInfo field)
-    {
-        ParameterExpression param = Expression.Parameter(typeof(TObj), "obj");
-        MemberExpression access = Expression.Field(param, field);
-        return Expression.Lambda<Func<TObj, TField>>(access, param).Compile();
     }
 
     internal static void ResetErrors()
@@ -114,7 +89,7 @@ public sealed class FastLightSystem : ModSystem
         bool enabled = cfg is null || cfg.EnableFastLight;
         bool parityMode = cfg is not null && cfg.ParityDebugMode;
 
-        if (!enabled || SessionDisabledByError || !_reflectionReady || !EngineHost.IsInitialized)
+        if (!enabled || SessionDisabledByError || !LightMapAccess.IsReady || !EngineHost.IsInitialized)
         {
             LightMapAccess.InvalidateGridCache();
             FallbackFrames++;
@@ -123,24 +98,13 @@ public sealed class FastLightSystem : ModSystem
         }
         LightMapAccess.InvalidateGridCache();
 
-        int width = self.Width;
-        int height = self.Height;
+        if (!LightMapAccess.TryGetMapBuffers(self, out Vector3[] colors, out LightMaskMode[] mask, out int width, out int height))
+        {
+            FallbackFrames++;
+            orig(self);
+            return;
+        }
         int expectedLen = width * height;
-        if (width <= 0 || height <= 0)
-        {
-            FallbackFrames++;
-            orig(self);
-            return;
-        }
-
-        Vector3[]? colors = _getColors!(self);
-        LightMaskMode[]? mask = _getMask!(self);
-        if (colors is null || mask is null || colors.Length < expectedLen || mask.Length < expectedLen)
-        {
-            FallbackFrames++;
-            orig(self);
-            return;
-        }
 
         // Build 5-entry LightMaskMode decay LUT on the stack (zero heap allocation)
         Vector3* decays = stackalloc Vector3[5];

@@ -127,13 +127,13 @@ public sealed class FastDustSystem : ModSystem
         TotalCulledDust += culledOffscreen;
 
         // Soft on-screen cap: only triggers under extreme saturation (e.g. 50x Blood Moon / dense spam).
-        // Thins excess cosmetic dust evenly from the front while leaving boss/customData dust untouched.
+        // Uses an integer Bresenham accumulator to thin exactly `excess` cosmetic particles evenly
+        // in a single pass, even when active count exceeds 2x the cap, while leaving boss/customData untouched.
         if (maxOnScreenCosmetic > 0 && onScreenCosmetic > maxOnScreenCosmetic)
         {
             int excess = onScreenCosmetic - maxOnScreenCosmetic;
             int thinned = 0;
-            int stride = Math.Max(2, onScreenCosmetic / excess);
-            int seen = 0;
+            int acc = onScreenCosmetic; // Ensure the first eligible particle follows evenly from index 0
 
             for (int i = 0; i < limit && thinned < excess; i++)
             {
@@ -149,8 +149,10 @@ public sealed class FastDustSystem : ModSystem
                         continue;
                 }
 
-                if ((seen++ % stride) == 0)
+                acc += excess;
+                if (acc >= onScreenCosmetic)
                 {
+                    acc -= onScreenCosmetic;
                     d.active = false;
                     thinned++;
                 }
@@ -211,14 +213,15 @@ public sealed class FastDustSystem : ModSystem
         if (maxOnScreenCosmetic > 0 && onScreen > maxOnScreenCosmetic)
         {
             int excess = onScreen - maxOnScreenCosmetic;
-            int stride = Math.Max(2, onScreen / excess);
-            int seen = 0;
+            int acc = onScreen;
             for (int i = 0; i < active.Length && thinned < excess; i++)
             {
                 if (!active[i] || hasCustomData[i])
                     continue;
-                if ((seen++ % stride) == 0)
+                acc += excess;
+                if (acc >= onScreen)
                 {
+                    acc -= onScreen;
                     active[i] = false;
                     thinned++;
                 }

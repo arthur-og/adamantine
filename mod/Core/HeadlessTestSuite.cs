@@ -1065,6 +1065,17 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // Extreme >2x saturation check: 6000 on-screen cosmetic capped at 2400 must thin EXACTLY 3600 in 1 pass
+        Array.Fill(active, true);
+        Array.Fill(custom, false);
+        Array.Fill(inView, true);
+        var (culled2x, thinned2x) = FastDustSystem.EvaluateDustPolicyTest(active, custom, inView, cap);
+        if (culled2x != 0 || thinned2x != 3600)
+        {
+            Console.WriteLine($"  FAIL: >2x cap mismatch culled={culled2x} thinned={thinned2x} (expected 0/3600)");
+            return false;
+        }
+
         // Phase #1 / Phase #2 stagger invariant: MiniMap must defer when SceneMetrics is due (except fullscreen/worldChange/interval=1)
         if (!FastScanSystem.ShouldDeferMiniMapForMetrics(true, 2, 4, false, false) ||
             !FastScanSystem.ShouldDeferMiniMapForMetrics(true, 2, 8, false, false) ||
