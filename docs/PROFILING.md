@@ -72,17 +72,19 @@ Measured on `tModLoader v2026.10.3.1` (`Intel Core Ultra 5 125U`, `target-cpu=na
 | `SpatialGrid` (`500 proj × 200 NPCs`) | **500/500 exact (100%)** | 182.1 µs/tick | **12.1 µs/tick** | **14.99×** |
 | `DustCull` (`6000 particles`, protected bitset) | **6000/6000 exact (100%)** | — | **9.2 µs/tick** | — |
 
-## 6. Real Client Frametime Benchmark (All 31 Mods Loaded)
+## 6. Automated Menu Frametime Benchmark (All 31 Mods Loaded — Menu Only!)
 
-Measured via `ADAMANTINE_BENCH_CLIENT=1` (`ClientGpuBenchSystem.cs`, 300 frames after warmup) on `Intel Core Ultra 5 125U` + `Intel Graphics (MTL)` (`Mesa 26.3.1`, Vulkan `1.4.363`) with all 31 mods (`CalamityMod`, `Lights`, `Luminance`, `HighFPSSupport`, `Fargowiltas`, `Adamantine`):
+> **Important caveat:** `ADAMANTINE_BENCH_CLIENT=1` runs on the **title screen**, which does **not** exercise in-world `Lights` (Lights And Shadows) multi-pass `RenderTarget2D` synchronization. In-world on Intel Meteor Lake with `Lights` active, FNA3D Vulkan regressed to `~41 ms/frame (~16–23 FPS)` (see [COMPATIBILITY.md](COMPATIBILITY.md)). Always validate graphics backend changes **in-world** via `/adamantine bench 300` (appends to `<SavePath>/adamantine-bench.csv`).
+
+Measured via `ADAMANTINE_BENCH_CLIENT=1` (`ClientGpuBenchSystem.cs`, 300 frames after warmup, menu-only) on `Intel Core Ultra 5 125U` + `Intel Graphics (MTL)` (`Mesa 26.3.1`, Vulkan `1.4.363`):
 
 | Configuration | Avg Frametime | Avg FPS | P50 | P95 | P99 | GC Gen2 (300f) | Memory RSS | Errors |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | OpenGL (FIFO VSync, Interactive GC) | 17.668 ms | 56.6 FPS | 16.595 ms | 22.630 ms | 97.038 ms | — | 1507 MB | 0 |
 | Vulkan (FIFO VSync, warm cache) | 17.218 ms | 58.1 FPS | 16.544 ms | 24.717 ms | 110.628 ms | — | 1479 MB | 0 |
-| **Vulkan + Mailbox VSync + `SustainedLowLatency` GC** | **3.312 ms** | **301.9 FPS** | **2.168 ms** | **3.015 ms** | **23.299 ms** | **0** | **1247 MB** | **0** |
+| **Vulkan + Mailbox VSync + `SustainedLowLatency` GC** *(menu only)* | **3.312 ms** | **301.9 FPS** | **2.168 ms** | **3.015 ms** | **23.299 ms** | **0** | **1247 MB** | **0** |
 
-**Key takeaway:** Under FIFO VSync, any single frame slightly over `16.67 ms` stalls until the next refresh (`33.3 ms`).
+**Key takeaway:** Menu benchmarks isolate VSync/present overhead (`FIFO` stalls vs `Mailbox`), while in-world testing with `Lights` must use `/adamantine bench 300` to capture real `RenderTarget2D` and iGPU cost. Use `./scripts/bench-graphics.sh` (with tModLoader closed) for automated menu A/B and `./scripts/configure-graphics.sh [opengl|vulkan]` (both now include `DOTNET_GCConserveMemory=1`, `DOTNET_GCRetainVM=0`; `vulkan` also enables `FNA3D_VULKAN_PIPELINE_CACHE_FILE_NAME`).
 
 ## 7. Real In-World Breakdown (`F7` + `/adamantine status` + `/proc/<pid>`)
 
@@ -104,4 +106,9 @@ Live process comparison on `Intel Core Ultra 5 125U` (`balanced`, `Lights` enabl
 | `Update` peak | `25.6 ms` | **`4.15 ms`** | **6.2× lower** |
 | Live FPS (`F10`, `Lights` ON + rain) | `38–51 FPS` (`59–67%`) | **`55 FPS` (`81%`)** | **+4–17 FPS** |
 
-Next real lever (zero visual change): restart tModLoader to pick up `DOTNET_GCConserveMemory=1`, 3-tier `PCoreAffinitySystem` (`Main=P[0-3] Workers=E[4-11]`), `FastScanSystem` P1/P2 throttling (`MiniMapUpdateInterval=2`, `SceneMetricsInterval=2`), and `SteamPresenceSystem`. Then A/B test `/adamantine scan-st on` vs `off` using `/adamantine status`. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for Noctalia screencopy, Steam dual-AppID, and GC spike notes.
+Live verified snapshot on `PID 311210` (`Adamantine.tmod` with 3-tier affinity + `FastScanSystem` + `GCConserveMemory=1` + `mesa_glthread=true`, `Lights` ON, `1920×1200`):
+- **Forest surface (`61 FPS / 100%`)**: `Blur(179×134): avg=177 µs, last=175 µs` (`native=3361, fallback=0`) | `P1 MiniMap: avg=0.75 ms, skip=1593` | `P2 Metrics: avg=1.63 ms, skip=754` | `P3 Scan(ST=False): avg=2.18 ms` | `Render #0–#3 peaks: 8.31 / 5.73 / 4.30 / 5.09 ms` | `Update: 2.26 ms (peak 4.45 ms)` | `Affinity: Main=P[0-3] Workers=E[4-11] (moved=73)`
+- **Sulphurous Sea (`49 FPS / 57%`)**: `Total Lighting: 3.01 ms`, `Water Tiles: 1.10 ms`, iGPU at `1767 / 1850 MHz` (96% max clock).
+- **Corruption chasm (`49 FPS / 69%`)**: `Total Lighting: 3.50 ms` (`Phase #3 = 1.27 ms`), `Render #0 peak 36.29 ms`.
+
+Next real test (zero visual change): run `/adamantine bench 300` in-world under **OpenGL**, switch to `./scripts/configure-graphics.sh vulkan`, restart, run `/adamantine bench 300` in the same biome, and compare `<SavePath>/adamantine-bench.csv` (revert anytime with `./scripts/configure-graphics.sh opengl`). Also compare `/adamantine scan-st on` vs `off`. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for Noctalia screencopy, Steam dual-AppID, and GC spike notes.

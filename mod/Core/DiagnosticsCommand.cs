@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | light on|off | scan-st on|off | metrics-interval 1-6 | minimap-interval 1-6 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | bench [frames] | light on|off | scan-st on|off | metrics-interval 1-6 | minimap-interval 1-6 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -47,6 +47,16 @@ public sealed class DiagnosticsCommand : ModCommand
         var config = AdamantineConfig.Instance;
         switch (args[0].ToLowerInvariant())
         {
+            case "bench":
+                int frames = 300;
+                if (args.Length >= 2 && int.TryParse(args[1], out int parsed))
+                    frames = parsed;
+                if (ClientGpuBenchSystem.StartLiveBenchmark(frames))
+                    caller.Reply($"[Adamantine] Live benchmark started ({Math.Clamp(frames, 60, 1800)} frames after 60 warmup). Stay in this biome/scene.", Color.LightCyan);
+                else
+                    caller.Reply("[Adamantine] Benchmark is already running.", Color.Yellow);
+                break;
+
             case "light" when args.Length >= 2 && config is not null:
                 config.EnableFastLight = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
                 caller.Reply($"[Adamantine] EnableFastLight = {config.EnableFastLight}", Color.LightGreen);

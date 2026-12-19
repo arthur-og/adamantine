@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODE="${1:-vulkan}"
+MODE="${1:-opengl}"
 TML_DIR="${TML_DIR:-$HOME/.local/share/Steam/steamapps/common/tModLoader}"
 LAUNCHER="$TML_DIR/start-tModLoader.sh"
 BACKUP="$TML_DIR/start-tModLoader.sh.adamantine.bak"
+VK_CACHE_DIR="$HOME/.cache/adamantine"
 
 if [[ ! -f "$LAUNCHER" ]]; then
     echo "[adamantine] ERROR: tModLoader launcher not found at $LAUNCHER" >&2
@@ -26,12 +27,16 @@ awk '
 
 case "$MODE" in
     vulkan)
+        mkdir -p "$VK_CACHE_DIR"
         OUT_FILE="$(mktemp)"
-        awk '
+        awk -v cache_file="$VK_CACHE_DIR/fna3d-vk-cache.bin" '
             /^\.\/LaunchUtils\/ScriptCaller\.sh/ && !inserted {
                 print "# >>> ADAMANTINE GRAPHICS >>>"
                 print "export FNA3D_FORCE_DRIVER=\"${FNA3D_FORCE_DRIVER:-Vulkan}\""
                 print "export FNA3D_VULKAN_FORCE_MAILBOX_VSYNC=\"${FNA3D_VULKAN_FORCE_MAILBOX_VSYNC:-1}\""
+                print "export FNA3D_VULKAN_PIPELINE_CACHE_FILE_NAME=\"${FNA3D_VULKAN_PIPELINE_CACHE_FILE_NAME:-" cache_file "}\""
+                print "export DOTNET_GCConserveMemory=\"${DOTNET_GCConserveMemory:-1}\""
+                print "export DOTNET_GCRetainVM=\"${DOTNET_GCRetainVM:-0}\""
                 print "# <<< ADAMANTINE GRAPHICS <<<"
                 inserted=1
             }
@@ -40,7 +45,8 @@ case "$MODE" in
         mv "$OUT_FILE" "$LAUNCHER"
         chmod +x "$LAUNCHER"
         rm -f "$TMP_FILE"
-        echo "[adamantine] Enabled Vulkan + Mailbox VSync in $LAUNCHER"
+        echo "[adamantine] Enabled Vulkan + Mailbox VSync + pipeline cache + GC=1 in $LAUNCHER"
+        echo "[adamantine] Note: test in-world with /adamantine bench 300 (Lights may regress under FNA3D Vulkan)."
         ;;
     opengl)
         OUT_FILE="$(mktemp)"
@@ -58,7 +64,7 @@ case "$MODE" in
         mv "$OUT_FILE" "$LAUNCHER"
         chmod +x "$LAUNCHER"
         rm -f "$TMP_FILE"
-        echo "[adamantine] Enabled OpenGL + mesa_glthread + low-swap GC tuning in $LAUNCHER"
+        echo "[adamantine] Enabled OpenGL + mesa_glthread + GC=1 tuning in $LAUNCHER"
         ;;
     vanilla)
         mv "$TMP_FILE" "$LAUNCHER"
@@ -67,7 +73,7 @@ case "$MODE" in
         ;;
     *)
         rm -f "$TMP_FILE"
-        echo "Usage: $0 [vulkan|opengl|vanilla]" >&2
+        echo "Usage: $0 [opengl|vulkan|vanilla]" >&2
         exit 1
         ;;
 esac

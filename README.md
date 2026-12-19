@@ -25,10 +25,14 @@ Instead of rewriting game subsystems, Adamantine targets only verified CPU/syste
 # Build native lib + package Adamantine.tmod (uses tML bundled .NET 8 + Roslyn)
 ./scripts/build-mod.sh
 
-# Switch graphics/launcher profile (reversible anytime)
-./scripts/configure-graphics.sh opengl   # OpenGL + mesa_glthread + low-swap GC (recommended)
-./scripts/configure-graphics.sh vulkan   # Vulkan + Mailbox VSync
+# Switch graphics/launcher profile (reversible anytime; both keep GCConserveMemory=1 + GCRetainVM=0)
+./scripts/configure-graphics.sh opengl   # OpenGL + mesa_glthread (recommended with Lights)
+./scripts/configure-graphics.sh vulkan   # Vulkan + Mailbox VSync + persistent pipeline cache (test in-world!)
 ./scripts/configure-graphics.sh vanilla  # Untouched tModLoader default
+
+# Check Vulkan/FNA3D readiness or run automated menu A/B (close tModLoader first)
+./scripts/bench-graphics.sh --check
+./scripts/bench-graphics.sh
 
 # Run Criterion microbenchmarks
 RUSTFLAGS="-C target-cpu=native" cargo bench --manifest-path native/Cargo.toml --bench light_blur
@@ -37,6 +41,7 @@ RUSTFLAGS="-C target-cpu=native" cargo bench --manifest-path native/Cargo.toml -
 ## In-Game Commands
 
 - `/adamantine status` — Native bridge, `Blur(WxH)`, `P1 MiniMap` / `P2 Metrics` / `P3 Scan`, `DustCull`, `Affinity`, `Steam`
+- `/adamantine bench [frames]` — Live in-world frametime benchmark (default `300`, appends CSV to `<SavePath>/adamantine-bench.csv`)
 - `/adamantine light on|off` — Live A/B toggle for `FastLightSystem`
 - `/adamantine scan-st on|off` — Live A/B toggle for single-thread `P1`/`P3` scanning
 - `/adamantine metrics-interval 1-6` — Set `SceneMetrics` refresh interval (default `2`)
