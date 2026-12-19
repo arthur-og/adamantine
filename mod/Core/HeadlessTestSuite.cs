@@ -1065,8 +1065,21 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // Phase #1 / Phase #2 stagger invariant: MiniMap must defer when SceneMetrics is due (except fullscreen/worldChange/interval=1)
+        if (!FastScanSystem.ShouldDeferMiniMapForMetrics(true, 2, 4, false, false) ||
+            !FastScanSystem.ShouldDeferMiniMapForMetrics(true, 2, 8, false, false) ||
+            FastScanSystem.ShouldDeferMiniMapForMetrics(false, 2, 4, false, false) ||
+            FastScanSystem.ShouldDeferMiniMapForMetrics(true, 1, 4, false, false) ||
+            FastScanSystem.ShouldDeferMiniMapForMetrics(true, 2, 1, false, false) ||
+            FastScanSystem.ShouldDeferMiniMapForMetrics(true, 2, 4, true, false) ||
+            FastScanSystem.ShouldDeferMiniMapForMetrics(true, 2, 4, false, true))
+        {
+            Console.WriteLine("  FAIL: Phase #1/#2 stagger invariant mismatch");
+            return false;
+        }
+
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + P1/P2 stagger 7/7 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }

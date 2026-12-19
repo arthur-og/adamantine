@@ -26,7 +26,6 @@ internal static class LightMapAccess
     // Lightweight per-pass cached active grid (invalidated automatically when engine/map changes
     // or on Clear(), eliminating repeated delegate calls inside GetColor4Slice/9Slice/CornerColors).
     private static LightingEngine? _cachedEngine;
-    private static LightMap? _cachedMap;
     private static Rectangle _cachedArea;
     private static Vector3[]? _cachedColors;
     private static int _cachedHeight;
@@ -86,7 +85,6 @@ internal static class LightMapAccess
     {
         _gridCacheValid = false;
         _cachedEngine = null;
-        _cachedMap = null;
         _cachedColors = null;
         _cachedHeight = 0;
     }
@@ -131,7 +129,6 @@ internal static class LightMapAccess
             return false;
 
         _cachedEngine = engine;
-        _cachedMap = map;
         _cachedArea = rect;
         _cachedColors = buf;
         _cachedHeight = h;

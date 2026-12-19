@@ -58,6 +58,7 @@ public sealed class FastScanSystem : ModSystem
     // Phase #2 telemetry (SceneMetrics.ScanAndExportToMain)
     internal static long MetricsFrames { get; private set; }
     internal static long MetricsSkipped { get; private set; }
+    internal static int LastEffectiveMetricsInterval { get; private set; }
     internal static double LastMetricsMs { get; private set; }
     internal static double AvgMetricsMs { get; private set; }
     internal static double PeakMetricsMs { get; private set; }
@@ -78,6 +79,7 @@ public sealed class FastScanSystem : ModSystem
     private static bool _metricsDirty = true;
 
     private static int _miniMapTick;
+    private static bool _miniMapDeferredForMetrics;
     private static int _miniMapLastTileX = int.MinValue;
     private static int _miniMapLastTileY = int.MinValue;
     private static int _miniMapLastWorldId = int.MinValue;
@@ -165,6 +167,7 @@ public sealed class FastScanSystem : ModSystem
         _miniMapDirty = true;
         _metricsTick = 0;
         _miniMapTick = 0;
+        _miniMapDeferredForMetrics = false;
     }
 
     internal static void ResetStats()
@@ -177,6 +180,7 @@ public sealed class FastScanSystem : ModSystem
 
         MetricsFrames = 0;
         MetricsSkipped = 0;
+        LastEffectiveMetricsInterval = 0;
         LastMetricsMs = 0.0;
         AvgMetricsMs = 0.0;
         PeakMetricsMs = 0.0;
@@ -187,10 +191,34 @@ public sealed class FastScanSystem : ModSystem
         PeakMiniMapMs = 0.0;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetEffectiveMetricsInterval(AdamantineConfig? cfg)
+    {
+        int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 4, 1, 6);
+        // Adaptive boost when SceneMetrics (+ Fargowiltas ExportTileCountsToMain) spikes >4 ms
+        // (e.g. power-saver 1.3 GHz or heavy boss arena); still refreshes instantly on >=6 tile move.
+        return LastMetricsMs > 4.0 ? Math.Min(interval * 2, 8) : interval;
+    }
+
+    internal static bool ShouldDeferMiniMapForMetrics(
+        bool metricsDue,
+        int miniMapInterval,
+        int effectiveMetricsInterval,
+        bool mapFullscreen,
+        bool worldChanged)
+    {
+        return metricsDue &&
+               miniMapInterval > 1 &&
+               effectiveMetricsInterval > 1 &&
+               !mapFullscreen &&
+               !worldChanged;
+    }
+
     private static void OnExportToMiniMap(OrigExportToMiniMap orig, LightingEngine self)
     {
         var cfg = AdamantineConfig.Instance;
         int interval = Math.Clamp(cfg?.MiniMapUpdateInterval ?? 2, 1, 6);
+        int effMetricsInterval = GetEffectiveMetricsInterval(cfg);
 
         if (interval > 1 && !Main.mapFullscreen && !Main.gameMenu)
         {
@@ -204,17 +232,39 @@ public sealed class FastScanSystem : ModSystem
             int ty = (int)(player.Center.Y * (1f / 16f));
             int worldId = Main.worldID;
 
-            // Biome/campfire/banner scan radius is ~85x62 tiles; 6-tile threshold avoids
-            // invalidating SceneMetrics every few frames during boss fights / sprinting.
+            // Keep MiniMap refresh aligned with a 6-tile threshold so sprinting/boss fights
+            // don't force an unnecessary export every few frames.
             bool movedFar = Math.Abs(tx - _miniMapLastTileX) >= 6 || Math.Abs(ty - _miniMapLastTileY) >= 6;
             bool worldChanged = worldId != _miniMapLastWorldId;
 
-            if (!_miniMapDirty && !movedFar && !worldChanged && ++_miniMapTick < interval)
+            // Predict whether Phase #2 (SceneMetrics) will run later in this same ProcessArea pass
+            // and stagger MiniMap by 1 frame so 1.18 ms + 6.65 ms never stack into one frame spike.
+            bool metricsMoved = Math.Abs(tx - _metricsLastTileX) >= 6 || Math.Abs(ty - _metricsLastTileY) >= 6;
+            bool metricsDue = _metricsDirty ||
+                              metricsMoved ||
+                              worldId != _metricsLastWorldId ||
+                              Main.myPlayer != _metricsLastPlayer ||
+                              (_metricsTick + 1 >= effMetricsInterval);
+            bool deferForMetrics = !_miniMapDeferredForMetrics &&
+                ShouldDeferMiniMapForMetrics(
+                    metricsDue, interval, effMetricsInterval, Main.mapFullscreen, worldChanged);
+
+            if (deferForMetrics)
             {
+                _miniMapDeferredForMetrics = true;
+                _miniMapTick = interval - 1;
                 MiniMapSkipped++;
                 return;
             }
 
+            if (!_miniMapDirty && !movedFar && !worldChanged && ++_miniMapTick < interval)
+            {
+                _miniMapDeferredForMetrics = false;
+                MiniMapSkipped++;
+                return;
+            }
+
+            _miniMapDeferredForMetrics = false;
             _miniMapDirty = false;
             _miniMapTick = 0;
             _miniMapLastTileX = tx;
@@ -223,6 +273,7 @@ public sealed class FastScanSystem : ModSystem
         }
         else
         {
+            _miniMapDeferredForMetrics = false;
             _miniMapDirty = false;
             _miniMapTick = 0;
         }
@@ -376,10 +427,8 @@ public sealed class FastScanSystem : ModSystem
         SceneMetricsScanSettings settings)
     {
         var cfg = AdamantineConfig.Instance;
-        int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 4, 1, 6);
-        // Adaptive boost when SceneMetrics (+ Fargowiltas ExportTileCountsToMain) spikes >4 ms
-        // (e.g. power-saver 1.3 GHz or heavy boss arena); still refreshes instantly on >=6 tile move.
-        int effectiveInterval = LastMetricsMs > 4.0 ? Math.Min(interval * 2, 8) : interval;
+        int effectiveInterval = GetEffectiveMetricsInterval(cfg);
+        LastEffectiveMetricsInterval = effectiveInterval;
 
         if (effectiveInterval > 1 && !Main.gameMenu)
         {
