@@ -38,6 +38,11 @@ Configs: {
 			Tooltip: Reuses static parallel delegate and writes LightMap buffers directly while preserving CalamityMod GetTileLight hooks.
 		}
 
+		EnableFastBlackSolidCull: {
+			Label: Fast Black Solid Cull (Occluded Tiles)
+			Tooltip: Skips DrawSingleTile for strictly vanilla, pitch-black, fullbright-free solid tiles surrounded on all 4 sides by opaque solid blocks.
+		}
+
 		EnableSpatialGrid: {
 			Label: Spatial Grid Rebuild (Experimental)
 			Tooltip: Rebuilds the 256-bit NPC spatial bitset each tick. Keep Off until a Projectile.Damage hook is enabled after boss profiling.

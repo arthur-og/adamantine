@@ -51,6 +51,13 @@
   - **Rejected** `On_Lighting.GetColor(x, y)`: headless probe proved `.NET 8` JIT devirtualizes vanilla (`2.48 ms` vs `12.68 ms` = `0.20×`).
   - Reload hygiene: cleared `LightMapAccess`, `AdamantineConfig.Instance`, and `FastPlotTileSystem` buffers in `Unload()`.
 
+### Phase 3.7 — `FastBlackSolidCull` (Occluded Pitch-Black Solid Tile Culling) ✅
+- Underground Desert shaft (`20.29 ms` `Solid Tiles` / `75%` of `Total Render`, `34 FPS`) and Dungeon (`9.51 ms` `Solid Tiles` / `62%`, `40 FPS`) revealed `TileDrawing.DrawSingleTile` never checks `tileLight == (0,0,0)` before running `GetTileDrawData` (`13.3 KB`), `GetTileDrawTexture`, and `SpriteBatch`/`TileBatch` submission.
+- Added `FastBlackSolidCullSystem` (`EnableFastBlackSolidCull`, `/adamantine cull on|off`, `SolidCull` counter in `/adamantine status`):
+  - Precomputes `_cullableType` (strictly vanilla, opaque full solid, non-`frameImportant`, non-lighted, no glowmask, no shine, no outline) and `_opaqueNeighborType` in `PostSetupContent()`.
+  - Skips `DrawSingleTile` only when `solidLayer == true`, `shimmerAlpha == 0`, `Lighting.Mode` is `Color`/`White`, player has no highlight buffs (`dangerSense`, `findTreasure`, `biomeSight`, `detectCreature`, `nightVision`), tile is not fullbright/actuated/invisible/half-block/sloped/liquid, **all 4 cardinal neighbors are opaque full blocks** (zero risk of transparent edge silhouettes), and `Lighting.GetColor(x, y)` has `RGB == 0`.
+  - Verified (`9/9` headless suites PASS, `0` errors / `0` warnings; `1/1` cull + `9/9` safety guards exact).
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:

@@ -35,10 +35,11 @@ internal static unsafe class HeadlessTestSuite
         if (!TestPlotTileAreaParityAndBenchmark()) failures++;
         if (!TestRenderBlackAndLightAccess()) failures++;
         if (!TestCornerColorsParityAndGetColorBench()) failures++;
+        if (!TestBlackSolidCullInvariants()) failures++;
 
         Console.WriteLine("============================================================");
         Console.WriteLine(failures == 0
-            ? "  RESULT: ALL 8 HEADLESS SUITES PASSED"
+            ? "  RESULT: ALL 9 HEADLESS SUITES PASSED"
             : $"  RESULT: {failures} SUITE(S) FAILED");
         Console.WriteLine("============================================================");
         return failures == 0 ? 0 : 1;
@@ -46,7 +47,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestAbiAndReloadLifecycle()
     {
-        Console.WriteLine("[1/8] ABI Handshake & 10x Reload Lifecycle");
+        Console.WriteLine("[1/9] ABI Handshake & 10x Reload Lifecycle");
         if (!NativeBridge.IsReady)
         {
             Console.WriteLine($"  FAIL: NativeBridge not ready ({NativeBridge.LastStatus})");
@@ -74,7 +75,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRealLightMapParityAndBenchmark()
     {
-        Console.WriteLine("[2/8] Real Terraria.Graphics.Light.LightMap.Blur Parity & Benchmark");
+        Console.WriteLine("[2/9] Real Terraria.Graphics.Light.LightMap.Blur Parity & Benchmark");
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         FieldInfo? colorsField = typeof(LightMap).GetField("_colors", flags);
         FieldInfo? maskField = typeof(LightMap).GetField("_mask", flags);
@@ -285,7 +286,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestSpatialGridParity()
     {
-        Console.WriteLine("[3/8] Spatial Hash Bitset Parity & Benchmark (200 NPCs x 500 Projectiles)");
+        Console.WriteLine("[3/9] Spatial Hash Bitset Parity & Benchmark (200 NPCs x 500 Projectiles)");
         const uint gw = 32, gh = 20;
         const float cellSize = 128f;
         var npcs = new AdmNpcBounds[200];
@@ -455,7 +456,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestDustCullParity()
     {
-        Console.WriteLine("[4/8] Dust Batch Culling Parity & Benchmark (6000 Particles)");
+        Console.WriteLine("[4/9] Dust Batch Culling Parity & Benchmark (6000 Particles)");
         const int count = 6000;
         var rng = new Random(1337);
         var samples = new AdmDustSample[count];
@@ -524,7 +525,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestColorSliceParityAndBenchmark()
     {
-        Console.WriteLine("[5/8] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
+        Console.WriteLine("[5/9] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
         LightMapAccess.EnsureInitialized();
         if (!LightMapAccess.IsReady)
         {
@@ -707,7 +708,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestPlotTileAreaParityAndBenchmark()
     {
-        Console.WriteLine("[6/8] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
+        Console.WriteLine("[6/9] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
         int prevMaxX = Main.maxTilesX;
         int prevMaxY = Main.maxTilesY;
         try
@@ -813,7 +814,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRenderBlackAndLightAccess()
     {
-        Console.WriteLine("[7/8] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
+        Console.WriteLine("[7/9] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
         if (Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferEnable != true ||
             Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferWriteEnable != true)
         {
@@ -840,7 +841,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestCornerColorsParityAndGetColorBench()
     {
-        Console.WriteLine("[8/8] FastCornerColors Parity & Benchmark (+ GetColor(x,y) probe)");
+        Console.WriteLine("[8/9] FastCornerColors Parity & Benchmark (+ GetColor(x,y) probe)");
         LightMapAccess.EnsureInitialized();
         if (!LightMapAccess.IsReady)
         {
@@ -974,5 +975,39 @@ internal static unsafe class HeadlessTestSuite
             activeEngineField.SetValue(null, prevEngine);
             Lighting.GlobalBrightness = prevGb;
         }
+    }
+
+    private static bool TestBlackSolidCullInvariants()
+    {
+        Console.WriteLine("[9/9] FastBlackSolidCull Safety Invariants");
+        // Strictly occluded vanilla pitch-black full opaque block -> MUST cull
+        if (!FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, false, true, true, true, true, Color.Black))
+        {
+            Console.WriteLine("  FAIL: Expected occluded pitch-black block to cull");
+            return false;
+        }
+        // Any single safety condition failing -> MUST NOT cull
+        var mustKeep = new (string Name, bool Result)[]
+        {
+            ("ModdedOrGlowOrOutline", FastBlackSolidCullSystem.EvaluateCullDecisionTest(false, true, false, false, true, true, true, true, Color.Black)),
+            ("NotFullOpaque",         FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, false, false, false, true, true, true, true, Color.Black)),
+            ("FullbrightCoating",     FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, true, false, true, true, true, true, Color.Black)),
+            ("HighlightBuffActive",   FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, true, true, true, true, true, Color.Black)),
+            ("LeftExposed",           FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, false, false, true, true, true, Color.Black)),
+            ("RightExposed",          FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, false, true, false, true, true, Color.Black)),
+            ("UpExposed",             FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, false, true, true, false, true, Color.Black)),
+            ("DownExposed",           FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, false, true, true, true, false, Color.Black)),
+            ("NonBlackLight",         FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, false, true, true, true, true, new Color(1, 0, 0, 255))),
+        };
+        foreach (var (name, result) in mustKeep)
+        {
+            if (result)
+            {
+                Console.WriteLine($"  FAIL: Safety case [{name}] should NOT have culled");
+                return false;
+            }
+        }
+        Console.WriteLine($"  PASS: 1/1 cull + {mustKeep.Length}/{mustKeep.Length} safety guard cases exact.");
+        return true;
     }
 }

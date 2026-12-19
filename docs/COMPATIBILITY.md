@@ -4,7 +4,7 @@ Based on the active modpack (`~/.local/share/Terraria/tModLoader/LastLaunchedMod
 
 | Mod | Interaction Surface | Adamantine Safety Rule |
 | --- | --- | --- |
-| **CalamityMod** | Heavy custom projectiles, telegraph dust, custom lighting | Never hook per-projectile; dust culling maintains an explicit protected-type bitset; all kernels default-safe and toggleable. |
+| **CalamityMod** | Heavy custom projectiles, telegraph dust, custom lighting | Never hook per-projectile; dust culling maintains an explicit protected-type bitset; all kernels default-safe and toggleable. `FastBlackSolidCullSystem` restricts culling strictly to vanilla solid opaque tiles (`type < TileID.Count`) with all 4 cardinal neighbors opaque and `RGB == 0`, preserving Calamity `ModTile` draws, glowmasks, and edge silhouettes. |
 | **Lights (Lights and Shadows)** | Post-processing / lighting shaders | Hooks `On_LightMap.Blur` cleanly via MonoMod so `Lights`'s hooks still run; if `Lights` alters `LightMap` invariants, `ParityDebugMode` flags it and fallback calls `orig(self)`. |
 | **Luminance** | Shader pipeline & rendering hooks | Adamantine does **not** touch `SpriteBatch` or shader state. |
 | **HighFPSSupport** | Sub-frame interpolation & frame pacing | Adamantine runs purely inside `LightMap.Blur` (which `HighFPSSupport` invokes normally) and uses a bounded worker pool so frame pacing is never starved. |
