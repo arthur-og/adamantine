@@ -393,11 +393,11 @@ public sealed class PCoreAffinitySystem : ModSystem
             }
         }
 
-        // Only pin if CPU is genuinely hybrid (distinct frequency tiers, e.g. 4.3GHz P vs 3.6GHz E)
-        if (freqs.Count < 4 || globalMax == 0 || globalMax - globalMin < 200_000)
+        // Only pin if CPU is genuinely hybrid (distinct frequency tiers, even when power-saver lowers cpuinfo_max_freq)
+        if (freqs.Count < 4 || globalMax == 0 || (globalMax - globalMin) * 10 < globalMax)
             return (new List<int>(), new List<int>());
 
-        long pThreshold = globalMax - 100_000;
+        long pThreshold = globalMax - Math.Max(50_000L, globalMax / 20);
         var pCores = new List<int>();
         var nonPCores = new List<(int Cpu, long MaxKhz)>();
         long nonPMax = 0;
@@ -413,11 +413,12 @@ public sealed class PCoreAffinitySystem : ModSystem
             }
         }
 
-        // On 3-tier CPUs (e.g. Meteor Lake: 4.3 GHz P, 3.6 GHz E, 2.1 GHz LP-E),
-        // exclude the lowest LP-E tier from parallel worker fan-out to avoid straggler stalls.
+        // On 3-tier CPUs (e.g. Meteor Lake: 4.3/3.6/2.1 GHz balanced or 1.3/0.8/0.7 GHz power-saver),
+        // detect the LP-E straggler tier by relative gap (>= 10% below fast E-cores) so power-saver
+        // never sneaks LP-E cores back into the worker mask.
         var workerCores = new List<int>();
-        bool hasThirdTier = nonPMax - globalMin >= 500_000;
-        long eThreshold = hasThirdTier ? nonPMax - 200_000 : globalMin;
+        bool hasThirdTier = nonPMax > 0 && (nonPMax - globalMin) * 10 >= nonPMax;
+        long eThreshold = hasThirdTier ? nonPMax - Math.Max(25_000L, nonPMax / 20) : globalMin;
         foreach (var entry in nonPCores)
         {
             if (entry.MaxKhz >= eThreshold)

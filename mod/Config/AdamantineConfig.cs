@@ -27,6 +27,9 @@ public sealed class AdamantineConfig : ModConfig
     [DefaultValue(true)]
     public bool EnableFastRenderBlack { get; set; } = true;
 
+    [DefaultValue(true)]
+    public bool EnableFastRenderWalls { get; set; } = true;
+
     [DefaultValue(false)]
     public bool EnableSpatialGrid { get; set; } = false;
 
@@ -43,8 +46,8 @@ public sealed class AdamantineConfig : ModConfig
     public bool SingleThreadLightScan { get; set; } = false;
 
     [Range(1, 6)]
-    [DefaultValue(2)]
-    public int SceneMetricsInterval { get; set; } = 2;
+    [DefaultValue(4)]
+    public int SceneMetricsInterval { get; set; } = 4;
 
     [Range(1, 6)]
     [DefaultValue(2)]

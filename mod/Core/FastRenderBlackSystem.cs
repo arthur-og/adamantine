@@ -45,6 +45,7 @@ public sealed class FastRenderBlackSystem : ModSystem
     private const int ParallelMinRows = 24;
 
     private static Action<Main, bool>? _callDrawBlack;
+    private static Action<Main>? _callDrawWalls;
     private static ModBiome? _sunkenSeaBiome;
     private static bool _sunkenSeaMissing;
     private static BlackSpan[] _spans = Array.Empty<BlackSpan>();
@@ -72,6 +73,7 @@ public sealed class FastRenderBlackSystem : ModSystem
     internal static long DrawBlackFrames { get; private set; }
     internal static long DrawBlackParallelFrames { get; private set; }
     internal static long DrawBlackSpans { get; private set; }
+    internal static long RenderWallsFrames { get; private set; }
     internal static double LastDrawBlackMs { get; private set; }
     internal static double AvgDrawBlackMs { get; private set; }
     internal static double PeakDrawBlackMs { get; private set; }
@@ -96,7 +98,20 @@ public sealed class FastRenderBlackSystem : ModSystem
             Mod.Logger.Warn("[Adamantine] Could not bind Main.DrawBlack; RenderBlack DepthStencilState fix disabled.");
         }
 
+        MethodInfo? drawWallsMethod = typeof(Main).GetMethod(
+            "DrawWalls",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        if (drawWallsMethod is not null)
+        {
+            _callDrawWalls = drawWallsMethod.CreateDelegate<Action<Main>>();
+        }
+        else
+        {
+            Mod.Logger.Warn("[Adamantine] Could not bind Main.DrawWalls; RenderWalls DepthStencilState fix disabled.");
+        }
+
         On_Main.RenderBlack += OnRenderBlack;
+        On_Main.RenderWalls += OnRenderWalls;
         On_Main.DrawBlack += OnDrawBlack;
     }
 
@@ -127,8 +142,10 @@ public sealed class FastRenderBlackSystem : ModSystem
             return;
 
         On_Main.RenderBlack -= OnRenderBlack;
+        On_Main.RenderWalls -= OnRenderWalls;
         On_Main.DrawBlack -= OnDrawBlack;
         _callDrawBlack = null;
+        _callDrawWalls = null;
         _sunkenSeaBiome = null;
         _sunkenSeaMissing = false;
         _spans = Array.Empty<BlackSpan>();
@@ -142,6 +159,7 @@ public sealed class FastRenderBlackSystem : ModSystem
         DrawBlackFrames = 0;
         DrawBlackParallelFrames = 0;
         DrawBlackSpans = 0;
+        RenderWallsFrames = 0;
         LastDrawBlackMs = 0.0;
         AvgDrawBlackMs = 0.0;
         PeakDrawBlackMs = 0.0;
@@ -172,6 +190,49 @@ public sealed class FastRenderBlackSystem : ModSystem
         Main.spriteBatch.End();
         TimeLogger.DetailedDrawTime(30);
         gd.SetRenderTarget(null);
+    }
+
+    private static void OnRenderWalls(On_Main.orig_RenderWalls orig, Main self)
+    {
+        var cfg = AdamantineConfig.Instance;
+        if ((cfg is not null && !cfg.EnableFastRenderWalls) || _callDrawWalls is null)
+        {
+            orig(self);
+            return;
+        }
+
+        if (Main.drawToScreen)
+            return;
+
+        // Identical to vanilla Main.RenderWalls(), except reusing static DepthStencilState.Default
+        // instead of allocating a native GraphicsResource every frame.
+        GraphicsDevice gd = self.GraphicsDevice;
+        gd.SetRenderTarget(self.wallTarget);
+        gd.DepthStencilState = DepthStencilState.Default;
+        gd.Clear(Color.Transparent);
+        Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend);
+        Main.tileBatch.Begin();
+        if (Main.ignoreErrors)
+        {
+            try
+            {
+                _callDrawWalls(self);
+            }
+            catch (Exception ex)
+            {
+                TimeLogger.DrawException(ex);
+            }
+        }
+        else
+        {
+            _callDrawWalls(self);
+        }
+        TimeLogger.DetailedDrawReset();
+        Main.tileBatch.End();
+        Main.spriteBatch.End();
+        TimeLogger.DetailedDrawTime(32);
+        gd.SetRenderTarget(null);
+        RenderWallsFrames++;
     }
 
     private static void OnDrawBlack(On_Main.orig_DrawBlack orig, Main self, bool force)

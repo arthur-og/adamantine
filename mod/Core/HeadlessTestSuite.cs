@@ -811,7 +811,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRenderBlackAndLightAccess()
     {
-        Console.WriteLine("[7/7] FasterRenderBlack Span Coalescing & DepthStencilState Check");
+        Console.WriteLine("[7/7] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
         if (Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferEnable != true ||
             Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferWriteEnable != true)
         {

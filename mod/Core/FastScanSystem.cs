@@ -219,7 +219,7 @@ public sealed class FastScanSystem : ModSystem
         SceneMetricsScanSettings settings)
     {
         var cfg = AdamantineConfig.Instance;
-        int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 2, 1, 6);
+        int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 4, 1, 6);
 
         if (interval > 1 && !Main.gameMenu)
         {

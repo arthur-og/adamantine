@@ -29,7 +29,7 @@ public sealed class DiagnosticsCommand : ModCommand
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] P1 MiniMap(int={cfg?.MiniMapUpdateInterval ?? 2}): avg={FastScanSystem.AvgMiniMapMs:F2}ms peak={FastScanSystem.PeakMiniMapMs:F2}ms skip={FastScanSystem.MiniMapSkipped} | " +
-                $"P2 Metrics(int={cfg?.SceneMetricsInterval ?? 2}): avg={FastScanSystem.AvgMetricsMs:F2}ms peak={FastScanSystem.PeakMetricsMs:F2}ms skip={FastScanSystem.MetricsSkipped}",
+                $"P2 Metrics(int={cfg?.SceneMetricsInterval ?? 4}): avg={FastScanSystem.AvgMetricsMs:F2}ms peak={FastScanSystem.PeakMetricsMs:F2}ms skip={FastScanSystem.MetricsSkipped}",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] P3 Scan(ST={cfg?.SingleThreadLightScan ?? false}): avg={FastScanSystem.AvgScanMs:F2}ms last={FastScanSystem.LastScanMs:F2}ms peak={FastScanSystem.PeakScanMs:F2}ms",

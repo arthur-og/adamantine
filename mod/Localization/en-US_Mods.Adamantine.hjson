@@ -28,6 +28,11 @@ Configs: {
 			Tooltip: Reuses DepthStencilState.Default in RenderBlack, drops per-frame Stopwatch, and computes DrawBlack spans across E-cores.
 		}
 
+		EnableFastRenderWalls: {
+			Label: Fast RenderWalls (Zero-Alloc State)
+			Tooltip: Reuses static DepthStencilState.Default in Main.RenderWalls instead of allocating a native GPU resource every frame.
+		}
+
 		EnableSpatialGrid: {
 			Label: Spatial Grid Rebuild (Experimental)
 			Tooltip: Rebuilds the 256-bit NPC spatial bitset each tick. Keep Off until a Projectile.Damage hook is enabled after boss profiling.
