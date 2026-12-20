@@ -93,7 +93,9 @@ public sealed class FastScanSystem : ModSystem
         { typeof(int), typeof(int), typeof(float).MakeByRefType(), typeof(float).MakeByRefType(), typeof(float).MakeByRefType() };
 
     private static bool[]? _nonEmissiveWall;
+    private static bool[]? _waterStyleEmitsLight;
     private static bool _hasGlobalWallModifyLight;
+    private static bool _ctxWaterEmitsLight;
     private static int _ctxSurfaceY;
     private static int _ctxUnderworldY;
     private static bool[]? _ctxTileLighted;
@@ -226,7 +228,9 @@ public sealed class FastScanSystem : ModSystem
         _ctxAllowLightInWater = null;
         _ctxNonEmissiveWall = null;
         _nonEmissiveWall = null;
+        _waterStyleEmitsLight = null;
         _hasGlobalWallModifyLight = false;
+        _ctxWaterEmitsLight = false;
     }
 
     public override void PostSetupContent()
@@ -236,6 +240,81 @@ public sealed class FastScanSystem : ModSystem
 
         BuildNonEmissiveWallTable();
         BuildSceneMetricsTables();
+        BuildWaterStyleLightTable();
+    }
+
+    private static void BuildWaterStyleLightTable()
+    {
+        try
+        {
+            WaterStylesLoader loader = LoaderManager.Get<WaterStylesLoader>();
+            PropertyInfo? totalProp = typeof(Loader).GetProperty("TotalCount", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            int totalCount = totalProp?.GetValue(loader) is int tc ? tc : loader.VanillaCount;
+            int total = Math.Max(WaterStyleID.Count, totalCount);
+            var emits = new bool[total];
+            int emissiveCount = 0;
+
+            for (int id = 0; id < total; id++)
+            {
+                ModWaterStyle? mws = loader.Get(id);
+                if (mws is null)
+                    continue;
+
+                Type t = mws.GetType();
+                bool implementsWaterLight = false;
+                foreach (Type iface in t.GetInterfaces())
+                {
+                    if (iface.Name == "IWaterStyleModifyLight")
+                    {
+                        implementsWaterLight = true;
+                        break;
+                    }
+                }
+                if (!implementsWaterLight)
+                    continue;
+
+                try
+                {
+                    bool hasActiveBody = false;
+                    foreach (MethodInfo mi in t.GetMethods(BindingFlags.Instance | BindingFlags.Public))
+                    {
+                        if (mi.Name != "ModifyLight")
+                            continue;
+                        if (mi.DeclaringType?.Name == "CalamityModWaterStyle")
+                            continue;
+                        byte[]? ilBytes = mi.GetMethodBody()?.GetILAsByteArray();
+                        if (ilBytes is null || ilBytes.Length > 1)
+                        {
+                            hasActiveBody = true;
+                            break;
+                        }
+                    }
+                    emits[id] = hasActiveBody;
+                    if (hasActiveBody)
+                        emissiveCount++;
+                }
+                catch
+                {
+                    emits[id] = true;
+                    emissiveCount++;
+                }
+            }
+
+            _waterStyleEmitsLight = emits;
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] Water light scan: {emissiveCount} emissive water styles preserved; non-emissive water eligible for zero-light skip.");
+        }
+        catch
+        {
+            _waterStyleEmitsLight = null;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsWaterStyleEmissive(int style)
+    {
+        bool[]? table = _waterStyleEmitsLight;
+        return table is null || (uint)style >= (uint)table.Length || table[style];
     }
 
     private static void BuildNonEmissiveWallTable()
@@ -731,6 +810,7 @@ public sealed class FastScanSystem : ModSystem
                     _ctxAllowLightInWater = TileID.Sets.AllowLightInWater;
                     _ctxNonEmissiveWall = _nonEmissiveWall;
                     _ctxAllowZeroSkip = !_hasGlobalWallModifyLight && _nonEmissiveWall is not null;
+                    _ctxWaterEmitsLight = IsWaterStyleEmissive(Main.waterStyle);
                     _ctxAllowSurfaceSkip = _ctxAllowZeroSkip &&
                                            _ctxWallLight is not null &&
                                            _ctxWallLight.Length > 0 &&
@@ -832,6 +912,7 @@ public sealed class FastScanSystem : ModSystem
         bool[]? nonEmissiveWall = _ctxNonEmissiveWall;
         Vector3 skyLight = _ctxSkyLight;
         bool allowZeroSkip = _ctxAllowZeroSkip && tileLighted is not null && nonEmissiveWall is not null;
+        bool waterEmitsLight = _ctxWaterEmitsLight;
         bool allowSurfaceSkip = _ctxAllowSurfaceSkip && allowZeroSkip && tileNoSunLight is not null && wallLight is not null && allowLightInWater is not null;
         int tileLightedLen = tileLighted?.Length ?? 0;
         int tileNoSunLen = tileNoSunLight?.Length ?? 0;
@@ -866,14 +947,14 @@ public sealed class FastScanSystem : ModSystem
                 Tile tile = Main.tile[x, y];
                 Unsafe.Add(ref mBase, idx) = ComputeTileMaskInline(tile, tileBlockLight, drawInvis);
 
-                if (allowSurfaceSkip && tile.LiquidAmount == 0)
+                if (allowSurfaceSkip)
                 {
                     int wt = tile.WallType;
                     if ((uint)wt < (uint)nonEmissiveWallLen && nonEmissiveWall![wt])
                     {
                         if (!tile.HasTile)
                         {
-                            if (!tile.IsHalfBlock && !tile.IsWallInvisible &&
+                            if (tile.LiquidAmount == 0 && !tile.IsHalfBlock && !tile.IsWallInvisible &&
                                 !(wt >= 88 && wt <= 93) && wt != 241)
                             {
                                 bool isSkyWall = ((uint)wt < (uint)wallLightLen && wallLight![wt]) || wt == 73 || wt == 227;
@@ -882,7 +963,8 @@ public sealed class FastScanSystem : ModSystem
                                 continue;
                             }
                         }
-                        else if (tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && !tile.IsTileInvisible)
+                        else if ((tile.LiquidAmount == 0 || tile.LiquidType == LiquidID.Water) &&
+                                 tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && !tile.IsTileInvisible)
                         {
                             int tt = tile.TileType;
                             if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt] &&
@@ -915,23 +997,29 @@ public sealed class FastScanSystem : ModSystem
                 Tile tile = Main.tile[x, y];
                 Unsafe.Add(ref mBase, idx) = ComputeTileMaskInline(tile, tileBlockLight, drawInvis);
 
-                if (allowZeroSkip && tile.LiquidAmount == 0)
+                if (allowZeroSkip)
                 {
                     int wt = tile.WallType;
                     if ((uint)wt < (uint)nonEmissiveWallLen && nonEmissiveWall![wt])
                     {
                         if (!tile.HasTile)
                         {
-                            Unsafe.Add(ref cBase, idx) = Vector3.Zero;
-                            localSkipped++;
-                            continue;
+                            if (tile.LiquidAmount == 0 || (tile.LiquidType == LiquidID.Water && !waterEmitsLight))
+                            {
+                                Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                                localSkipped++;
+                                continue;
+                            }
                         }
-                        int tt = tile.TileType;
-                        if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt])
+                        else if (tile.LiquidAmount == 0 || tile.LiquidType == LiquidID.Water)
                         {
-                            Unsafe.Add(ref cBase, idx) = Vector3.Zero;
-                            localSkipped++;
-                            continue;
+                            int tt = tile.TileType;
+                            if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt])
+                            {
+                                Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                                localSkipped++;
+                                continue;
+                            }
                         }
                     }
                 }
@@ -954,7 +1042,7 @@ public sealed class FastScanSystem : ModSystem
                 Tile tile = Main.tile[x, y];
                 Unsafe.Add(ref mBase, idx) = ComputeTileMaskInline(tile, tileBlockLight, drawInvis);
 
-                if (allowZeroSkip && tile.LiquidAmount == 0 && tile.HasTile &&
+                if (allowZeroSkip && tile.HasTile && (tile.LiquidAmount == 0 || tile.LiquidType == LiquidID.Water) &&
                     tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && tileNoSunLight is not null)
                 {
                     int wt = tile.WallType;
@@ -978,6 +1066,22 @@ public sealed class FastScanSystem : ModSystem
 
         if (localSkipped != 0)
             System.Threading.Interlocked.Add(ref _scanZeroSkippedFrame, localSkipped);
+    }
+
+    internal static bool CanSkipWaterScanTest(
+        bool allowZeroSkip,
+        bool hasTile,
+        byte liquidAmount,
+        int liquidType,
+        bool waterStyleEmitsLight,
+        bool wallNonEmissive,
+        bool tileLighted)
+    {
+        if (!allowZeroSkip || !wallNonEmissive)
+            return false;
+        if (!hasTile)
+            return liquidAmount == 0 || (liquidType == LiquidID.Water && !waterStyleEmitsLight);
+        return (liquidAmount == 0 || liquidType == LiquidID.Water) && !tileLighted;
     }
 
     internal static int ClassifySurfaceSkipTest(

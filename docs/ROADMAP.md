@@ -98,6 +98,13 @@
   - **`FastAllocHooksSystem`**: replaced `WallDrawing.FullTile` with center-first `FullTileFast` (`WallFastIL(ft=True) OK`, `FullTileFrame 14/14 exact`).
 - Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS, `0` errors / `0` warnings).
 
+### Phase 3.13 — Sulphurous Sea / Abyss / Heavy-Water & Heavy-Walls Breakthrough (`FastLiquidSystem`, `DrawWallOutlinesFast`, Water-Aware Scan) ✅
+- Triggered by the `2026-12-20 09:57:42` `power-saver` Sulphurous Sea / Abyss capture (`6ca5b9a`: `35.94 FPS / 27.823 ms`, `Total Render=31.71 ms`: `Water=8.18`, `Walls=8.20`, `Bg=8.23`, `Solid=6.19`, `Total Lighting=6.13 ms`: `P3=5.49`) and `09:46:17` Jungle (`58.16 FPS`, `Update=7.64 ms`, `09:50:15` `59.45 FPS`):
+  - **`FastLiquidSystem`** (`EnableFastLiquid`, `/adamantine liquid on|off`): deduplicates back-to-back `LiquidRenderer.PrepareDraw` calls inside the same `DoDraw` frame (`RenderBackground` + `RenderWater`) and applies strictly 0-added/0-removed in-place Operand swaps inside `LiquidRenderer.DrawNormalLiquids` (`GetCornerColorsDirect` + single-read `DrawTileInWaterFast` LilyPad guard). Compatible with `CalamityMod.SpecialLiquidDrawingSystem`.
+  - **`FastAllocHooksSystem` (`WallDrawing.DrawWalls`)**: added 4-read early-exit `DrawWallOutlinesFast` (`IL_0578..IL_084c`, zero instructions removed), O(1) `WallLoader.PreDraw`/`PostDraw` bypass (`PreDrawWallFast`/`PostDrawWallFast` with explicit 3-arg `Type[]`), and `LoadWallFast` cached load bypass (`WallFastIL(ft=True,out=True,wl=True,ld=True)`). Disjoint from `CalamityMod.MultiVariantWallDrawingSystem`.
+  - **`FastScanSystem`**: added `BuildWaterStyleLightTable()` inspecting `IWaterStyleModifyLight` (ignoring 1-byte empty `CalamityModWaterStyle` stub). Active non-lighted solid blocks submerged in `LiquidID.Water` now skip `GetTileLight` across all 3 bands, and open underground water skips `GetTileLight` in non-emissive biomes (Ocean/Abyss) while preserving Sulphurous/Sunken Sea emissive water (`WaterScan 7/7 exact`).
+- Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS, `0` errors / `0` warnings).
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:

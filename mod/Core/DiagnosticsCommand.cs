@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | bench [frames] | light on|off | slices on|off | sliced on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | bench [frames] | light on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -38,11 +38,12 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"[Adamantine] Slices(4/9/c/fb): {FastColorSliceSystem.Slice4Calls}/{FastColorSliceSystem.Slice9Calls}/{FastColorSliceSystem.CornerCalls}/{FastColorSliceSystem.SliceFallbacks} | " +
                 $"PlotTile: {FastPlotTileSystem.PlotCalls} ({FastPlotTileSystem.PlotTilesVisited}) | " +
                 $"SolidCull(IL={FastBlackSolidCullSystem.TileDrawIlCullActive}): {FastBlackSolidCullSystem.CulledTiles}/{FastBlackSolidCullSystem.CulledTiles + FastBlackSolidCullSystem.DrawnTiles} | " +
-                $"WallCull(IL={FastAllocHooksSystem.WallFastCullActive},ft={FastAllocHooksSystem.WallFullTileFastActive}): {FastAllocHooksSystem.WallCulled}",
+                $"WallCull(IL={FastAllocHooksSystem.WallFastCullActive},ft={FastAllocHooksSystem.WallFullTileFastActive},out={FastAllocHooksSystem.WallOutlinesFastActive},wl={FastAllocHooksSystem.WallLoaderFastActive}): {FastAllocHooksSystem.WallCulled}",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] BgCull: {FastBackgroundCullSystem.BgCulled}/{FastBackgroundCullSystem.BgChecked}(bg0={FastBackgroundCullSystem.DrawBgZeroAllocActive},dirt={FastBackgroundCullSystem.LastBgDirtCullPatches}/2,coal={FastBackgroundCullSystem.DrawBgCoalesceActive},saved={FastBackgroundCullSystem.BgSliceDrawsSaved},il={FastAllocHooksSystem.PatchedCount}) | " +
                 $"SlicedTile: {FastSlicedTileSystem.SlicedTiles}(saved={FastSlicedTileSystem.SliceDrawsSaved},fb={FastSlicedTileSystem.SlicedFallbacks}) | " +
+                $"Liquid(il={FastLiquidSystem.DrawNormalLiquidsPatched}): prep={FastLiquidSystem.PrepareDrawRuns}(dedup={FastLiquidSystem.PrepareDrawDeduped}) | " +
                 $"DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms | RenderWalls: {FastRenderBlackSystem.RenderWallsFrames}",
                 Color.LightGray);
             caller.Reply(
@@ -107,6 +108,13 @@ public sealed class DiagnosticsCommand : ModCommand
                 AdamantineConfig.RefreshCachedFlags();
                 FastSlicedTileSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastSlicedTile = {config.EnableFastSlicedTile} (stats reset)", Color.LightGreen);
+                break;
+
+            case "liquid" when args.Length >= 2 && config is not null:
+                config.EnableFastLiquid = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
+                FastLiquidSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastLiquid = {config.EnableFastLiquid} (stats reset)", Color.LightGreen);
                 break;
 
             case "bg" when args.Length >= 2 && config is not null:

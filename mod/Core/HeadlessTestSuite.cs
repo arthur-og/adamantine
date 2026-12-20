@@ -1304,11 +1304,18 @@ internal static unsafe class HeadlessTestSuite
         using (new MonoMod.RuntimeDetour.ILHook(drawIface, il => okIface = FastAllocHooksSystem.PatchDrawInterfaceList(il)))
         using (new MonoMod.RuntimeDetour.ILHook(sandEmit, il => okSand = FastAllocHooksSystem.PatchSandstormEmitDust(il)))
         {
-            if (!okTile || !okTileCull || !okWall || !okWallFast || !FastAllocHooksSystem.WallFullTileFastActive || okDoDraw != 2 || !okIface || !okSand)
+            if (!okTile || !okTileCull || !okWall || !okWallFast ||
+                !FastAllocHooksSystem.WallFullTileFastActive ||
+                !FastAllocHooksSystem.WallOutlinesFastActive ||
+                !FastAllocHooksSystem.WallLoaderFastActive ||
+                !FastAllocHooksSystem.WallLoadFastActive ||
+                okDoDraw != 2 || !okIface || !okSand)
             {
                 Console.WriteLine(
                     $"  FAIL: ILHooks match failed (tile={okTile}, tileCull={okTileCull}, wall={okWall}, " +
-                    $"wallFast={okWallFast}, wallFT={FastAllocHooksSystem.WallFullTileFastActive}, doDraw={okDoDraw}, iface={okIface}, sand={okSand})");
+                    $"wallFast={okWallFast}, wallFT={FastAllocHooksSystem.WallFullTileFastActive}, " +
+                    $"wallOut={FastAllocHooksSystem.WallOutlinesFastActive}, wallWL={FastAllocHooksSystem.WallLoaderFastActive}, " +
+                    $"wallLD={FastAllocHooksSystem.WallLoadFastActive}, doDraw={okDoDraw}, iface={okIface}, sand={okSand})");
                 return false;
             }
         }
@@ -1332,7 +1339,7 @@ internal static unsafe class HeadlessTestSuite
         }
 
         Console.WriteLine(
-            $"  PASS: BgCull 6/6 + BgIL(sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2,early={FastBackgroundCullSystem.LastBgEarlyCavernPatches}/2,dirt={FastBackgroundCullSystem.LastBgDirtCullPatches}/2,coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4,dir={FastBackgroundCullSystem.LastBgDirectLightPatches}) + ScanBind 3/3 + TileCullIL OK + WallFastIL(ft={FastAllocHooksSystem.WallFullTileFastActive}) OK + AllocILHooks 6/6 OK + RenderBlackColMajor OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 11/11 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 6/6 + BgIL(sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2,early={FastBackgroundCullSystem.LastBgEarlyCavernPatches}/2,dirt={FastBackgroundCullSystem.LastBgDirtCullPatches}/2,coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4,dir={FastBackgroundCullSystem.LastBgDirectLightPatches}) + ScanBind 3/3 + TileCullIL OK + WallFastIL(ft=True,out=True,wl=True,ld=True) OK + AllocILHooks 6/6 OK + RenderBlackColMajor OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 11/11 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }
@@ -1689,7 +1696,71 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
-        Console.WriteLine("  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + DirtBgCull 6/6 + FullTileFrame 14/14 exact.");
+        // 8. Real-CLR ILHook verification for LiquidRenderer.DrawNormalLiquids + PrepareDraw dedup truth table
+        MethodInfo? drawLiquids = typeof(Terraria.GameContent.Liquid.LiquidRenderer).GetMethod(
+            "DrawNormalLiquids",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (drawLiquids is null)
+        {
+            Console.WriteLine("  FAIL: LiquidRenderer.DrawNormalLiquids not found");
+            return false;
+        }
+        bool okLiquid = false;
+        using (new MonoMod.RuntimeDetour.ILHook(drawLiquids, il => okLiquid = FastLiquidSystem.PatchDrawNormalLiquids(il)))
+        {
+            if (!okLiquid ||
+                FastLiquidSystem.LastLiquidCornerPatches != 1 ||
+                FastLiquidSystem.LastLiquidLilyPadPatches != 1)
+            {
+                Console.WriteLine(
+                    $"  FAIL: LiquidRenderer.DrawNormalLiquids IL patch mismatch " +
+                    $"(ok={okLiquid}, c={FastLiquidSystem.LastLiquidCornerPatches}/1, lp={FastLiquidSystem.LastLiquidLilyPadPatches}/1)");
+                return false;
+            }
+        }
+        var areaA = new Rectangle(10, 20, 100, 80);
+        var areaB = new Rectangle(11, 20, 100, 80);
+        if (!FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 100, 100, 2, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(false, true, 5, 5, 100, 100, 2, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, false, 5, 5, 100, 100, 2, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 6, 5, 100, 100, 2, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 101, 100, 2, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 100, 100, 3, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 100, 100, 2, 2, areaB, areaA, false, false) ||
+            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 100, 100, 2, 2, areaA, areaA, true, false))
+        {
+            Console.WriteLine("  FAIL: PrepareDraw deduplication truth table mismatch");
+            return false;
+        }
+
+        // 9. WallDrawing outline mask checks
+        int[] blend = { 0, 1, 1, 2, 3 };
+        if (FastAllocHooksSystem.ComputeOutlineMaskTest(1, 2, 2, 2, 2, blend) != 0 ||     // uniform blend -> none
+            FastAllocHooksSystem.ComputeOutlineMaskTest(1, 0, 2, 2, 2, blend) != 0 ||     // empty left -> no outline
+            FastAllocHooksSystem.ComputeOutlineMaskTest(1, 3, 2, 2, 2, blend) != 1 ||     // left diff
+            FastAllocHooksSystem.ComputeOutlineMaskTest(1, 3, 2, 4, 2, blend) != 5 ||     // left + up diff
+            FastAllocHooksSystem.ComputeOutlineMaskTest(1, 3, 4, 3, 4, blend) != 15)      // all 4 diff
+        {
+            Console.WriteLine("  FAIL: ComputeOutlineMaskTest mismatch");
+            return false;
+        }
+
+        // 10. Water-aware FastScanSystem zero-light skip truth table (7 cases)
+        if (!FastScanSystem.CanSkipWaterScanTest(true, false, 0, 0, false, true, false) ||      // dry empty ug -> skip
+            !FastScanSystem.CanSkipWaterScanTest(true, false, 255, 0, false, true, false) ||    // non-emissive open water -> skip
+            FastScanSystem.CanSkipWaterScanTest(true, false, 255, 0, true, true, false) ||      // emissive open water (Sulphurous/Sunken) -> keep
+            !FastScanSystem.CanSkipWaterScanTest(true, true, 255, 0, true, true, false) ||      // submerged non-lighted solid in Sulphurous -> skip
+            FastScanSystem.CanSkipWaterScanTest(true, true, 255, 1, false, true, false) ||      // submerged lava on solid -> keep
+            FastScanSystem.CanSkipWaterScanTest(true, true, 255, 0, false, true, true) ||       // submerged lighted tile -> keep
+            FastScanSystem.CanSkipWaterScanTest(true, false, 255, 0, false, false, false))      // open water w/ glowing wall -> keep
+        {
+            Console.WriteLine("  FAIL: CanSkipWaterScanTest truth table mismatch");
+            return false;
+        }
+
+        Console.WriteLine(
+            "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
+            "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 exact.");
         return true;
     }
 }

@@ -21,6 +21,7 @@ public sealed class AdamantineConfig : ModConfig
     internal static bool FastLightScanEnabled = true;
     internal static bool FastBlackSolidCullEnabled = true;
     internal static bool FastSlicedTileEnabled = true;
+    internal static bool FastLiquidEnabled = true;
     internal static bool FastBackgroundCullEnabled = true;
     internal static bool FastGoreCullingEnabled = true;
     internal static bool FastDustCullingEnabled = true;
@@ -37,6 +38,7 @@ public sealed class AdamantineConfig : ModConfig
         FastLightScanEnabled = true;
         FastBlackSolidCullEnabled = true;
         FastSlicedTileEnabled = true;
+        FastLiquidEnabled = true;
         FastBackgroundCullEnabled = true;
         FastGoreCullingEnabled = true;
         FastDustCullingEnabled = true;
@@ -57,6 +59,7 @@ public sealed class AdamantineConfig : ModConfig
         FastLightScanEnabled = cfg.EnableFastLightScan;
         FastBlackSolidCullEnabled = cfg.EnableFastBlackSolidCull;
         FastSlicedTileEnabled = cfg.EnableFastSlicedTile;
+        FastLiquidEnabled = cfg.EnableFastLiquid;
         FastBackgroundCullEnabled = cfg.EnableFastBackgroundCull;
         FastGoreCullingEnabled = cfg.EnableFastGoreCulling;
         FastDustCullingEnabled = cfg.EnableFastDustCulling;
@@ -88,6 +91,9 @@ public sealed class AdamantineConfig : ModConfig
 
     [DefaultValue(true)]
     public bool EnableFastSlicedTile { get; set; } = true;
+
+    [DefaultValue(true)]
+    public bool EnableFastLiquid { get; set; } = true;
 
     [DefaultValue(true)]
     public bool EnableFastBackgroundCull { get; set; } = true;
