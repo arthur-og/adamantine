@@ -2,6 +2,7 @@
 using System;
 using Adamantine.Config;
 using Terraria;
+using Terraria.ID;
 using Terraria.ModLoader;
 
 namespace Adamantine.Core;
@@ -24,7 +25,10 @@ public sealed class FastDustSystem : ModSystem
     private static int _lastActiveGore = 40;
     private static int _dustTick;
     private static int _goreTick;
+    private static int _bossProbeTick;
+    private static bool _isBossActive;
 
+    internal static bool IsBossActive => _isBossActive;
     internal static long TotalCulledDust { get; private set; }
     internal static long TotalThinnedDust { get; private set; }
     internal static long TotalCulledGore { get; private set; }
@@ -41,9 +45,56 @@ public sealed class FastDustSystem : ModSystem
         ResetStats();
     }
 
+    public override void OnWorldUnload()
+    {
+        _isBossActive = false;
+        _bossProbeTick = 0;
+        _lastActiveDust = 400;
+        _lastActiveGore = 40;
+    }
+
     public override void Unload()
     {
         _protectedBitset = null;
+        _isBossActive = false;
+    }
+
+    internal static int ComputeEffectiveDustCap(int normalCap, int bossCap, bool bossAutoBoost, bool bossActive)
+    {
+        if (!bossAutoBoost || !bossActive)
+            return normalCap;
+        if (normalCap <= 0)
+            return bossCap;
+        return Math.Min(normalCap, bossCap);
+    }
+
+    private static void RefreshBossActive()
+    {
+        if (!AdamantineConfig.BossAutoBoostEnabled)
+        {
+            _isBossActive = false;
+            return;
+        }
+
+        if ((++_bossProbeTick & 15) != 1)
+            return;
+
+        bool found = false;
+        NPC[]? npcs = Main.npc;
+        if (npcs is not null)
+        {
+            int limit = Math.Min(npcs.Length, Main.maxNPCs);
+            for (int i = 0; i < limit; i++)
+            {
+                NPC? npc = npcs[i];
+                if (npc is not null && npc.active && (npc.boss || NPCID.Sets.ShouldBeCountedAsBoss[npc.type]))
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        _isBossActive = found;
     }
 
     internal static void ResetStats()
@@ -104,14 +155,20 @@ public sealed class FastDustSystem : ModSystem
             return;
 
         var cfg = AdamantineConfig.Instance;
+        RefreshBossActive();
         float pad = cfg?.DustCullPaddingPx ?? 240f;
+        int effectiveCap = ComputeEffectiveDustCap(
+            cfg?.MaxOnScreenCosmeticDust ?? 2400,
+            cfg?.BossCosmeticDustCap ?? 800,
+            AdamantineConfig.BossAutoBoostEnabled,
+            _isBossActive);
         ComputeExpandedViewBounds(pad, out float minX, out float minY, out float maxX, out float maxY);
         CullAndCapDust(
             minX,
             minY,
             maxX,
             maxY,
-            cfg?.MaxOnScreenCosmeticDust ?? 2400,
+            effectiveCap,
             _protectedBitset,
             _hasProtectedDust);
 

@@ -84,6 +84,16 @@ Configs: {
 			Tooltip: Soft cap for purely cosmetic on-screen dust during extreme spawns (0 = disabled, default = 2400). Never touches customData boss telegraphs.
 		}
 
+		EnableBossAutoBoost: {
+			Label: Boss Fight Auto-Boost (Opt-In)
+			Tooltip: When a boss is active, automatically applies BossCosmeticDustCap (preserving 100% of customData boss telegraphs) and suppresses rain drawing for smoother boss fights.
+		}
+
+		BossCosmeticDustCap: {
+			Label: Boss Fight Cosmetic Dust Cap
+			Tooltip: Soft on-screen cap for purely cosmetic dust while Boss Fight Auto-Boost is active during a boss fight (default = 800). Never touches customData telegraphs.
+		}
+
 		EnableSpatialGrid: {
 			Label: Spatial Grid Rebuild (Experimental)
 			Tooltip: Rebuilds the 256-bit NPC spatial bitset each tick. Keep Off until a Projectile.Damage hook is enabled after boss profiling.
@@ -100,8 +110,8 @@ Configs: {
 		}
 
 		EnableMainThreadPCorePin: {
-			Label: Hybrid CPU P/E-Core Isolation (Linux)
-			Tooltip: Pins only the Main Thread to P-cores and moves workers/GL threads to fast E-cores (excludes slow LP-E cores).
+			Label: Hybrid CPU P/E-Core Isolation (Linux & Windows)
+			Tooltip: Pins the Main Thread to P-cores on hybrid CPUs (Linux & Windows), and on Linux isolates worker/GL threads onto fast E-cores (excluding slow LP-E cores).
 		}
 
 		SingleThreadLightScan: {

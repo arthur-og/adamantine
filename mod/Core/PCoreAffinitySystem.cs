@@ -37,11 +37,16 @@ public sealed class PCoreAffinitySystem : ModSystem
     private static byte[]? _workerMask;
     private static byte[]? _probeMask;
     private static byte[]? _reclaimProbeMask;
+    private static uint _winMainTid;
+    private static nuint _winOriginalMask;
+    private static nuint _winPCoreMask;
     private static string _status = "Not checked";
 
     internal static string Status => _status;
     internal static bool IsPinned => _pinned;
     internal static long ReleasedWorkers { get; private set; }
+
+    private static bool IsSupportedOs => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
 
     /// <summary>
     /// Temporarily applies the fast worker affinity mask (or original mask on 2-tier/homogeneous CPUs)
@@ -50,8 +55,36 @@ public sealed class PCoreAffinitySystem : ModSystem
     /// </summary>
     internal static void RunWithOriginalAffinity(Action action)
     {
+        if (!_pinned)
+        {
+            action();
+            return;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            nuint orig = _winOriginalMask;
+            if (orig == 0)
+            {
+                action();
+                return;
+            }
+            IntPtr hThread = GetCurrentThread();
+            nuint prev = SetThreadAffinityMask(hThread, orig);
+            try
+            {
+                action();
+            }
+            finally
+            {
+                if (prev != 0)
+                    _ = SetThreadAffinityMask(hThread, prev);
+            }
+            return;
+        }
+
         byte[]? target = _workerMask ?? _originalMask;
-        if (!_pinned || target is null || !OperatingSystem.IsLinux())
+        if (target is null || !OperatingSystem.IsLinux())
         {
             action();
             return;
@@ -86,25 +119,53 @@ public sealed class PCoreAffinitySystem : ModSystem
     [DllImport("libc")]
     private static extern int gettid();
 
+    private const uint RelationProcessorCore = 0;
+    private const uint ThreadSetInformation = 0x0020;
+    private const uint ThreadQueryInformation = 0x0040;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetLogicalProcessorInformationEx(
+        uint relationshipType,
+        IntPtr buffer,
+        ref uint returnedLength);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenThread(uint desiredAccess, bool inheritHandle, uint threadId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nuint SetThreadAffinityMask(IntPtr hThread, nuint dwThreadAffinityMask);
+
     public override void Load()
     {
         _loaded = true;
         _attempted = false;
         _pinned = false;
         _mainTid = 0;
+        _winMainTid = 0;
+        _winOriginalMask = 0;
+        _winPCoreMask = 0;
         _reclaimCountdown = 0;
         _reclaimBackoffTicks = ReclaimBaseTicks;
         _reclaimRunning = 0;
         _originalMask = null;
         _pCoreMask = null;
         _workerMask = null;
-        _probeMask = new byte[CpuSetBytes];
-        _reclaimProbeMask = new byte[CpuSetBytes];
+        _probeMask = OperatingSystem.IsLinux() ? new byte[CpuSetBytes] : null;
+        _reclaimProbeMask = OperatingSystem.IsLinux() ? new byte[CpuSetBytes] : null;
         ReleasedWorkers = 0;
-        _status = OperatingSystem.IsLinux() ? "Pending main-thread tick" : "Non-Linux (skipped)";
+        _status = IsSupportedOs ? "Pending main-thread tick" : "Unsupported OS (skipped)";
 
         // Apply immediately on the Main Thread next frame (works on title screen & right after Reload Mods)
-        if (!Main.dedServ && OperatingSystem.IsLinux())
+        if (!Main.dedServ && IsSupportedOs)
         {
             Main.QueueMainThreadAction(ApplyOnMainThread);
         }
@@ -112,7 +173,7 @@ public sealed class PCoreAffinitySystem : ModSystem
 
     public override void OnWorldLoad()
     {
-        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+        if (!_loaded || Main.dedServ || !IsSupportedOs)
             return;
 
         // Re-scan immediately after world load to catch any threads spawned during world generation/loading
@@ -126,13 +187,25 @@ public sealed class PCoreAffinitySystem : ModSystem
         _loaded = false;
         lock (AffinityLock)
         {
-            if (_pinned && _originalMask is not null && OperatingSystem.IsLinux())
+            if (_pinned)
             {
                 try
                 {
-                    if (_mainTid != 0)
-                        _ = sched_setaffinity(_mainTid, CpuSetBytes, _originalMask);
-                    RestoreSiblingThreads();
+                    if (OperatingSystem.IsLinux() && _originalMask is not null)
+                    {
+                        if (_mainTid != 0)
+                            _ = sched_setaffinity(_mainTid, CpuSetBytes, _originalMask);
+                        RestoreSiblingThreads();
+                    }
+                    else if (OperatingSystem.IsWindows() && _winOriginalMask != 0 && _winMainTid != 0)
+                    {
+                        IntPtr hMain = OpenThread(ThreadSetInformation | ThreadQueryInformation, false, _winMainTid);
+                        if (hMain != IntPtr.Zero)
+                        {
+                            try { _ = SetThreadAffinityMask(hMain, _winOriginalMask); }
+                            finally { _ = CloseHandle(hMain); }
+                        }
+                    }
                 }
                 catch
                 {
@@ -142,6 +215,9 @@ public sealed class PCoreAffinitySystem : ModSystem
             _attempted = false;
             _pinned = false;
             _mainTid = 0;
+            _winMainTid = 0;
+            _winOriginalMask = 0;
+            _winPCoreMask = 0;
             _originalMask = null;
             _pCoreMask = null;
             _workerMask = null;
@@ -153,7 +229,7 @@ public sealed class PCoreAffinitySystem : ModSystem
 
     internal static void SyncMasterState(bool shouldPin)
     {
-        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+        if (!_loaded || Main.dedServ || !IsSupportedOs)
             return;
 
         Main.QueueMainThreadAction(() => ApplySyncOnMainThread(shouldPin));
@@ -161,18 +237,25 @@ public sealed class PCoreAffinitySystem : ModSystem
 
     private static void ApplySyncOnMainThread(bool shouldPin)
     {
-        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+        if (!_loaded || Main.dedServ || !IsSupportedOs)
             return;
 
         if (!shouldPin)
         {
-            if (_pinned && _originalMask is not null)
+            if (_pinned)
             {
                 _pinned = false;
                 try
                 {
-                    _ = sched_setaffinity(0, CpuSetBytes, _originalMask);
-                    RestoreSiblingThreads();
+                    if (OperatingSystem.IsLinux() && _originalMask is not null)
+                    {
+                        _ = sched_setaffinity(0, CpuSetBytes, _originalMask);
+                        RestoreSiblingThreads();
+                    }
+                    else if (OperatingSystem.IsWindows() && _winOriginalMask != 0)
+                    {
+                        _ = SetThreadAffinityMask(GetCurrentThread(), _winOriginalMask);
+                    }
                 }
                 catch
                 {
@@ -191,7 +274,7 @@ public sealed class PCoreAffinitySystem : ModSystem
 
     private static void ApplyOnMainThread()
     {
-        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+        if (!_loaded || Main.dedServ || !IsSupportedOs)
             return;
 
         if (!_attempted)
@@ -201,6 +284,12 @@ public sealed class PCoreAffinitySystem : ModSystem
             if (!AdamantineConfig.MasterEnabled || (cfg is not null && !cfg.EnableMainThreadPCorePin))
             {
                 _status = AdamantineConfig.MasterEnabled ? "Disabled in config" : "Paused (Adamantine OFF)";
+                return;
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                TryPinCurrentThreadToPCoresWindows();
                 return;
             }
 
@@ -214,7 +303,7 @@ public sealed class PCoreAffinitySystem : ModSystem
             return;
         }
 
-        if (_pinned)
+        if (_pinned && OperatingSystem.IsLinux())
         {
             _reclaimBackoffTicks = ReclaimBaseTicks;
             QueueReclaimOnWorker();
@@ -224,7 +313,7 @@ public sealed class PCoreAffinitySystem : ModSystem
 
     public override void PreUpdateEntities()
     {
-        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+        if (!_loaded || Main.dedServ || !IsSupportedOs)
             return;
 
         if (!_attempted)
@@ -235,7 +324,7 @@ public sealed class PCoreAffinitySystem : ModSystem
             return;
         }
 
-        if (_pinned && --_reclaimCountdown <= 0)
+        if (_pinned && OperatingSystem.IsLinux() && --_reclaimCountdown <= 0)
         {
             _reclaimCountdown = _reclaimBackoffTicks;
             QueueReclaimOnWorker();
@@ -526,5 +615,130 @@ public sealed class PCoreAffinitySystem : ModSystem
         }
 
         return (pCores, workerCores);
+    }
+
+    /// <summary>
+    /// Pure helper for Windows hybrid CPU EfficiencyClass mask selection (unit-tested on all OSes).
+    /// Returns 0 for homogeneous CPUs or multi-group (>64 logical CPU) systems.
+    /// </summary>
+    internal static ulong ComputeWindowsPCoreMask(
+        ReadOnlySpan<(byte EfficiencyClass, ushort Group, ulong Mask)> cores,
+        out int pCoreCount,
+        out int totalCores)
+    {
+        pCoreCount = 0;
+        totalCores = cores.Length;
+        if (cores.Length < 2)
+            return 0;
+
+        byte minClass = byte.MaxValue;
+        byte maxClass = 0;
+        for (int i = 0; i < cores.Length; i++)
+        {
+            if (cores[i].Group != 0)
+                return 0; // Multi-group (>64 CPUs): skip single-group affinity mask
+            byte ec = cores[i].EfficiencyClass;
+            if (ec < minClass) minClass = ec;
+            if (ec > maxClass) maxClass = ec;
+        }
+
+        if (minClass == maxClass)
+            return 0; // Homogeneous CPU
+
+        ulong pMask = 0;
+        for (int i = 0; i < cores.Length; i++)
+        {
+            if (cores[i].EfficiencyClass == maxClass)
+            {
+                pMask |= cores[i].Mask;
+                pCoreCount++;
+            }
+        }
+        return pMask;
+    }
+
+    private static void TryPinCurrentThreadToPCoresWindows()
+    {
+        try
+        {
+            uint len = 0;
+            _ = GetLogicalProcessorInformationEx(RelationProcessorCore, IntPtr.Zero, ref len);
+            if (len == 0 || len > 1024 * 1024)
+            {
+                _status = "Win32 topology query unavailable";
+                return;
+            }
+
+            IntPtr buf = Marshal.AllocHGlobal((int)len);
+            try
+            {
+                if (!GetLogicalProcessorInformationEx(RelationProcessorCore, buf, ref len))
+                {
+                    _status = $"Win32 topology err={Marshal.GetLastWin32Error()}";
+                    return;
+                }
+
+                var cores = new List<(byte EfficiencyClass, ushort Group, ulong Mask)>();
+                int offset = 0;
+                int ptrSize = IntPtr.Size;
+                int minEntrySize = 32 + ptrSize + 2;
+
+                while (offset + 8 <= (int)len)
+                {
+                    uint rel = (uint)Marshal.ReadInt32(buf, offset);
+                    uint size = (uint)Marshal.ReadInt32(buf, offset + 4);
+                    if (size < 8 || offset + (int)size > (int)len)
+                        break;
+
+                    if (rel == RelationProcessorCore && (int)size >= minEntrySize)
+                    {
+                        byte effClass = Marshal.ReadByte(buf, offset + 9);
+                        ushort groupCount = (ushort)Marshal.ReadInt16(buf, offset + 30);
+                        if (groupCount >= 1)
+                        {
+                            ulong mask = ptrSize == 8
+                                ? unchecked((ulong)Marshal.ReadInt64(buf, offset + 32))
+                                : unchecked((uint)Marshal.ReadInt32(buf, offset + 32));
+                            ushort group = (ushort)Marshal.ReadInt16(buf, offset + 32 + ptrSize);
+                            cores.Add((effClass, group, mask));
+                        }
+                    }
+
+                    offset += (int)size;
+                }
+
+                ulong pMask = ComputeWindowsPCoreMask(CollectionsMarshal.AsSpan(cores), out int pCount, out int total);
+                if (pMask == 0)
+                {
+                    _status = "Homogeneous CPU (no pin needed)";
+                    return;
+                }
+
+                nuint targetMask = unchecked((nuint)pMask);
+                nuint prev = SetThreadAffinityMask(GetCurrentThread(), targetMask);
+                if (prev != 0)
+                {
+                    _winMainTid = GetCurrentThreadId();
+                    if (_winOriginalMask == 0)
+                        _winOriginalMask = prev;
+                    _winPCoreMask = targetMask;
+                    _pinned = true;
+                    _status = $"Win32 Main=P({pCount}/{total} cores, mask=0x{pMask:X})";
+                    Adamantine.Instance?.Logger.Info($"[Adamantine] {_status}");
+                }
+                else
+                {
+                    _status = $"SetThreadAffinityMask err={Marshal.GetLastWin32Error()}";
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
+        catch (Exception ex)
+        {
+            _status = $"Win32 affinity error: {ex.Message}";
+        }
     }
 }

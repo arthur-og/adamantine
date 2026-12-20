@@ -1962,12 +1962,49 @@ internal static unsafe class HeadlessTestSuite
                 Console.WriteLine("  FAIL: FastScanSystem.MovedFar overflow/threshold check mismatch");
                 return false;
             }
+
+            // 17. Windows hybrid CPU EfficiencyClass mask selection (4 cases)
+            ReadOnlySpan<(byte, ushort, ulong)> winHybrid = stackalloc (byte, ushort, ulong)[]
+            {
+                (1, 0, 0x03UL), (1, 0, 0x0CUL), (0, 0, 0x10UL), (0, 0, 0x20UL)
+            };
+            ReadOnlySpan<(byte, ushort, ulong)> win3Tier = stackalloc (byte, ushort, ulong)[]
+            {
+                (2, 0, 0x03UL), (1, 0, 0x04UL), (0, 0, 0x08UL)
+            };
+            ReadOnlySpan<(byte, ushort, ulong)> winHomog = stackalloc (byte, ushort, ulong)[]
+            {
+                (0, 0, 0x03UL), (0, 0, 0x0CUL)
+            };
+            ReadOnlySpan<(byte, ushort, ulong)> winMultiGrp = stackalloc (byte, ushort, ulong)[]
+            {
+                (1, 0, 0x03UL), (0, 1, 0x01UL)
+            };
+            if (PCoreAffinitySystem.ComputeWindowsPCoreMask(winHybrid, out int p1, out int t1) != 0x0FUL || p1 != 2 || t1 != 4 ||
+                PCoreAffinitySystem.ComputeWindowsPCoreMask(win3Tier, out int p2, out _) != 0x03UL || p2 != 1 ||
+                PCoreAffinitySystem.ComputeWindowsPCoreMask(winHomog, out _, out _) != 0UL ||
+                PCoreAffinitySystem.ComputeWindowsPCoreMask(winMultiGrp, out _, out _) != 0UL)
+            {
+                Console.WriteLine("  FAIL: ComputeWindowsPCoreMask mismatch");
+                return false;
+            }
+
+            // 18. Boss Auto-Boost effective dust cap (4 cases)
+            if (FastDustSystem.ComputeEffectiveDustCap(2400, 800, false, true) != 2400 ||
+                FastDustSystem.ComputeEffectiveDustCap(2400, 800, true, false) != 2400 ||
+                FastDustSystem.ComputeEffectiveDustCap(2400, 800, true, true) != 800 ||
+                FastDustSystem.ComputeEffectiveDustCap(0, 800, true, true) != 800)
+            {
+                Console.WriteLine("  FAIL: ComputeEffectiveDustCap mismatch");
+                return false;
+            }
         }
 
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 + " +
-            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + AuditReg 3/3 exact.");
+            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + " +
+            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 exact.");
         return true;
     }
 

@@ -84,6 +84,7 @@ public sealed class FastWeatherSystem : ModSystem
         }
 
         bool shouldUpdate = !Main.gamePaused && (self.IsActive || Main.netMode == NetmodeID.MultiplayerClient);
+        bool suppressRainDrawForBoss = AdamantineConfig.BossAutoBoostEnabled && FastDustSystem.IsBossActive;
         bool gameMenu = Main.gameMenu;
         Texture2D? vanillaRainTex = TextureAssets.Rain?.Value;
         WaterStylesLoader? waterStyles = null;
@@ -133,8 +134,8 @@ public sealed class FastWeatherSystem : ModSystem
 
             activeRemaining++;
 
-            // Approaching viewport (above screen edge): update physics without wasting Lighting/Draw calls.
-            if (rx < drawMinX || rx > drawMaxX || ry < drawMinY || ry > drawMaxY)
+            // Approaching viewport (or boss auto-boost rain suppression): update physics without wasting Lighting/Draw calls.
+            if (suppressRainDrawForBoss || rx < drawMinX || rx > drawMaxX || ry < drawMinY || ry > drawMaxY)
             {
                 RainSkippedDraw++;
                 if (shouldUpdate)

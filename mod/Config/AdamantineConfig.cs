@@ -28,6 +28,7 @@ public sealed class AdamantineConfig : ModConfig
     internal static bool FastGoreCullingEnabled = true;
     internal static bool FastDustCullingEnabled = true;
     internal static bool FastWeatherEnabled = true;
+    internal static bool BossAutoBoostEnabled;
 
     internal static void ClearInstance()
     {
@@ -47,6 +48,7 @@ public sealed class AdamantineConfig : ModConfig
         FastGoreCullingEnabled = true;
         FastDustCullingEnabled = true;
         FastWeatherEnabled = true;
+        BossAutoBoostEnabled = false;
     }
 
     internal static void RefreshCachedFlags()
@@ -71,6 +73,7 @@ public sealed class AdamantineConfig : ModConfig
         FastGoreCullingEnabled = master && cfg.EnableFastGoreCulling;
         FastDustCullingEnabled = master && cfg.EnableFastDustCulling;
         FastWeatherEnabled = master && cfg.EnableFastWeather;
+        BossAutoBoostEnabled = master && cfg.EnableBossAutoBoost;
     }
 
     internal static void SetMasterEnabled(bool enabled)
@@ -97,6 +100,8 @@ public sealed class AdamantineConfig : ModConfig
             FastGoreCullingEnabled = enabled;
             FastDustCullingEnabled = enabled;
             FastWeatherEnabled = enabled;
+            if (!enabled)
+                BossAutoBoostEnabled = false;
         }
 
         FastScanSystem.InvalidateCaches();
@@ -163,6 +168,14 @@ public sealed class AdamantineConfig : ModConfig
     [Increment(200)]
     [DefaultValue(2400)]
     public int MaxOnScreenCosmeticDust { get; set; } = 2400;
+
+    [DefaultValue(false)]
+    public bool EnableBossAutoBoost { get; set; } = false;
+
+    [Range(200, 2400)]
+    [Increment(100)]
+    [DefaultValue(800)]
+    public int BossCosmeticDustCap { get; set; } = 800;
 
     [DefaultValue(false)]
     public bool EnableSpatialGrid { get; set; } = false;

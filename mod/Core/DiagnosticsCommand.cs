@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | on|off|toggle | button on|off | bench [frames] | light on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | top | on|off|toggle | button on|off | bossboost on|off | bench [frames] | light on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -51,8 +51,40 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore} | Rain(d/s/c): {FastWeatherSystem.RainDrawn}/{FastWeatherSystem.RainSkippedDraw}/{FastWeatherSystem.RainCulled}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | Steam: {SteamPresenceSystem.Status}",
+                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | Steam: {SteamPresenceSystem.Status}",
                 Color.LightGray);
+            return;
+        }
+
+        if (args[0].Equals("top", StringComparison.OrdinalIgnoreCase))
+        {
+            var entries = new (string Name, double AvgMs, double PeakMs)[]
+            {
+                ("P3 LightScan", FastScanSystem.AvgScanMs, FastScanSystem.PeakScanMs),
+                ("P2 Metrics", FastScanSystem.AvgMetricsMs, FastScanSystem.PeakMetricsMs),
+                ("P2 ExportCounts", FastScanSystem.AvgExportCountsMs, FastScanSystem.PeakExportCountsMs),
+                ("P1 MiniMap", FastScanSystem.AvgMiniMapMs, FastScanSystem.PeakMiniMapMs),
+                ("P4 LightBlur", FastLightSystem.AvgBlurUs / 1000.0, FastLightSystem.LastBlurUs / 1000.0),
+                ("DrawBlack", FastRenderBlackSystem.AvgDrawBlackMs, FastRenderBlackSystem.PeakDrawBlackMs),
+            };
+            Array.Sort(entries, static (a, b) => b.AvgMs.CompareTo(a.AvgMs));
+
+            caller.Reply("[Adamantine Top] Measured Subsystems (sorted by avg ms):", Color.LightCyan);
+            for (int i = 0; i < entries.Length; i++)
+            {
+                var e = entries[i];
+                caller.Reply($"  {i + 1}. {e.Name}: avg={e.AvgMs:F2}ms | peak={e.PeakMs:F2}ms", Color.LightGray);
+            }
+
+            caller.Reply(
+                $"[Adamantine Top] Savings: SlicedDrawsSaved={FastSlicedTileSystem.SliceDrawsSaved} | BgDrawsSaved={FastBackgroundCullSystem.BgSliceDrawsSaved} | " +
+                $"SolidCulled={FastBlackSolidCullSystem.CulledTiles} | WallCulled={FastAllocHooksSystem.WallCulled} | PrepDedup={FastLiquidSystem.PrepareDrawDeduped}",
+                Color.LightGreen);
+            caller.Reply(
+                $"[Adamantine Top] Modpack Hooks: ModsLoaded={ModLoader.Mods.Length} | P3ZeroSkip={(FastScanSystem.LastFrameZeroSkipActive ? "ON" : "OFF")}{(FastScanSystem.HerosLightHackWhitelisted ? "(HEROsMod WL)" : "")} | " +
+                $"SolidIL={FastBlackSolidCullSystem.TileDrawIlCullActive}(modTiles={FastBlackSolidCullSystem.ModdedCullableTileTypes}) | " +
+                $"RenderBlack/WallsIL={FastRenderBlackSystem.RenderBlackIlPatched}/{FastRenderBlackSystem.RenderWallsIlPatched} | CustomCollidingProj={SpatialGridSystem.CustomCollidingProjectileTypes}",
+                Color.LightYellow);
             return;
         }
 
@@ -75,6 +107,12 @@ public sealed class DiagnosticsCommand : ModCommand
                 bool showButton = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
                 AdamantineConfig.SetShowToggleButton(showButton);
                 caller.Reply($"[Adamantine] ShowToggleButton = {showButton}", Color.LightGreen);
+                break;
+
+            case "bossboost" when args.Length >= 2 && config is not null:
+                config.EnableBossAutoBoost = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
+                caller.Reply($"[Adamantine] Boss Fight Auto-Boost = {(config.EnableBossAutoBoost ? "ON" : "OFF")} (bossDustCap={config.BossCosmeticDustCap})", Color.LightGreen);
                 break;
 
             case "bench":
