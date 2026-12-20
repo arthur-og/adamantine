@@ -47,39 +47,40 @@ public sealed class FastDustSystem : ModSystem
         BatchTicks = 0;
     }
 
+    public override void PreUpdateGores()
+    {
+        if (Main.dedServ)
+            return;
+
+        var cfg = AdamantineConfig.Instance;
+        if (cfg is not null && !cfg.EnableFastGoreCulling)
+            return;
+
+        float pad = (cfg?.DustCullPaddingPx ?? 240f) + GoreExtraPaddingPx;
+        CullOffScreenGore(
+            Main.screenPosition.X - pad,
+            Main.screenPosition.Y - pad,
+            Main.screenPosition.X + Main.screenWidth + pad,
+            Main.screenPosition.Y + Main.screenHeight + pad);
+    }
+
     public override void PreUpdateDusts()
     {
         if (Main.dedServ)
             return;
 
         var cfg = AdamantineConfig.Instance;
-        bool cullDust = cfg is null || cfg.EnableFastDustCulling;
-        bool cullGore = cfg is null || cfg.EnableFastGoreCulling;
-        if (!cullDust && !cullGore)
+        if ((cfg is not null && !cfg.EnableFastDustCulling) || _protectedBitset is null)
             return;
 
         float pad = cfg?.DustCullPaddingPx ?? 240f;
-        float minX = Main.screenPosition.X - pad;
-        float minY = Main.screenPosition.Y - pad;
-        float maxX = Main.screenPosition.X + Main.screenWidth + pad;
-        float maxY = Main.screenPosition.Y + Main.screenHeight + pad;
-
-        if (cullDust && _protectedBitset is not null)
-        {
-            CullAndCapDust(
-                minX, minY, maxX, maxY,
-                cfg?.MaxOnScreenCosmeticDust ?? 2400,
-                _protectedBitset);
-        }
-
-        if (cullGore)
-        {
-            CullOffScreenGore(
-                minX - GoreExtraPaddingPx,
-                minY - GoreExtraPaddingPx,
-                maxX + GoreExtraPaddingPx,
-                maxY + GoreExtraPaddingPx);
-        }
+        CullAndCapDust(
+            Main.screenPosition.X - pad,
+            Main.screenPosition.Y - pad,
+            Main.screenPosition.X + Main.screenWidth + pad,
+            Main.screenPosition.Y + Main.screenHeight + pad,
+            cfg?.MaxOnScreenCosmeticDust ?? 2400,
+            _protectedBitset);
 
         BatchTicks++;
     }

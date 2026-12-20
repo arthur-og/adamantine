@@ -1,8 +1,10 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Reflection;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
+using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.Graphics.Light;
 using Terraria.ModLoader;
@@ -16,6 +18,11 @@ namespace Adamantine.Core;
 public sealed class FastLightSystem : ModSystem
 {
     private const int MaxConsecutiveErrors = 3;
+
+    private delegate void OrigPresent(LightingEngine self);
+    private delegate void HookPresent(OrigPresent orig, LightingEngine self);
+
+    private static Hook? _presentHook;
 
     // Reusable scratch buffer exclusively for ParityDebugMode (never allocated in normal mode)
     private static Vector3[]? _parityClone;
@@ -58,6 +65,14 @@ public sealed class FastLightSystem : ModSystem
         }
 
         On_LightMap.Blur += OnLightMapBlur;
+
+        MethodInfo? presentMethod = typeof(LightingEngine).GetMethod(
+            "Present",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (presentMethod is not null)
+        {
+            _presentHook = new Hook(presentMethod, (HookPresent)OnLightingEnginePresent);
+        }
     }
 
     public override void Unload()
@@ -65,9 +80,17 @@ public sealed class FastLightSystem : ModSystem
         if (!Main.dedServ)
         {
             On_LightMap.Blur -= OnLightMapBlur;
+            _presentHook?.Dispose();
+            _presentHook = null;
         }
 
         _parityClone = null;
+    }
+
+    private static void OnLightingEnginePresent(OrigPresent orig, LightingEngine self)
+    {
+        orig(self);
+        LightMapAccess.InvalidateGridCache();
     }
 
     internal static void ResetErrors()

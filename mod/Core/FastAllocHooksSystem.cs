@@ -49,7 +49,7 @@ public sealed class FastAllocHooksSystem : ModSystem
 
         _tileDrawSw ??= new Stopwatch();
         _wallDrawSw ??= new Stopwatch();
-        _sandstormColors ??= new WeightedRandom<Color>();
+        _sandstormColors = null; // Created lazily on Main Thread so it binds the Main Thread's Main.rand
         PatchedCount = 0;
 
         TryHook(
@@ -116,7 +116,13 @@ public sealed class FastAllocHooksSystem : ModSystem
 
     public static WeightedRandom<Color> GetClearedSandstormColors()
     {
-        WeightedRandom<Color> wr = _sandstormColors ??= new WeightedRandom<Color>();
+        WeightedRandom<Color>? wr = _sandstormColors;
+        if (wr is null)
+        {
+            wr = new WeightedRandom<Color>(Terraria.Main.rand);
+            _sandstormColors = wr;
+            return wr;
+        }
         wr.elements.Clear();
         wr.needsRefresh = true;
         return wr;

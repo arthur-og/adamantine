@@ -1178,8 +1178,18 @@ internal static unsafe class HeadlessTestSuite
             }
         }
 
+        // Exercise reused WeightedRandom<Color> reset directly to verify exact runtime state.
+        var wr1 = FastAllocHooksSystem.GetClearedSandstormColors();
+        wr1.Add(Color.Red, 1.0);
+        var wr2 = FastAllocHooksSystem.GetClearedSandstormColors();
+        if (!ReferenceEquals(wr1, wr2) || wr2.elements.Count != 0 || !wr2.needsRefresh)
+        {
+            Console.WriteLine("  FAIL: GetClearedSandstormColors did not reuse/reset cleanly");
+            return false;
+        }
+
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + BgILHook OK + AllocILHooks 3/3 OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + BgILHook OK + AllocILHooks 3/3 OK + WR reset OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }
