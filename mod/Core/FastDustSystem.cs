@@ -1,6 +1,11 @@
 #nullable enable
 using System;
+using System.Reflection;
 using Adamantine.Config;
+using Microsoft.Xna.Framework;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
 using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
@@ -19,6 +24,11 @@ public sealed class FastDustSystem : ModSystem
 {
     private const int ProtectedWords = 32; // Covers 2048 dust type IDs
     private const float GoreExtraPaddingPx = 160f;
+    private const int DustDrawMarginPx = 128;
+
+    private static readonly MethodInfo? TightenDustRectMethod =
+        typeof(FastDustSystem).GetMethod(nameof(ComputeTightDustDrawRect), BindingFlags.Static | BindingFlags.Public);
+
     private static ulong[]? _protectedBitset;
     private static bool _hasProtectedDust;
     private static int _lastActiveDust = 400;
@@ -28,6 +38,7 @@ public sealed class FastDustSystem : ModSystem
     private static int _bossProbeTick;
     private static bool _isBossActive;
 
+    internal static bool DrawDustIlPatched { get; private set; }
     internal static bool IsBossActive => _isBossActive;
     internal static long TotalCulledDust { get; private set; }
     internal static long TotalThinnedDust { get; private set; }
@@ -41,8 +52,10 @@ public sealed class FastDustSystem : ModSystem
 
         _protectedBitset = new ulong[ProtectedWords];
         _hasProtectedDust = false;
+        DrawDustIlPatched = false;
         AdamantineConfig.RefreshCachedFlags();
         ResetStats();
+        IL_Main.DrawDust += OnIlDrawDust;
     }
 
     public override void OnWorldUnload()
@@ -55,8 +68,82 @@ public sealed class FastDustSystem : ModSystem
 
     public override void Unload()
     {
+        if (!Main.dedServ)
+            IL_Main.DrawDust -= OnIlDrawDust;
+        DrawDustIlPatched = false;
         _protectedBitset = null;
         _isBossActive = false;
+    }
+
+    private static void OnIlDrawDust(ILContext il)
+    {
+        DrawDustIlPatched = PatchDrawDustRect(il);
+    }
+
+    /// <summary>
+    /// Tightens Main.DrawDust()'s absurd vanilla +/-1000px (+/-1050px) draw rectangle (~4.5x screen area)
+    /// to a zoom-aware viewport + 128px margin, skipping Lighting.GetColor, shader SpriteBatch flushes,
+    /// and SpriteBatch.Draw for completely off-screen dust while keeping 100% of simulation intact.
+    /// </summary>
+    internal static bool PatchDrawDustRect(ILContext il)
+    {
+        if (TightenDustRectMethod is null)
+            return false;
+
+        var c = new ILCursor(il);
+        // Match: ldloc.0; stloc.1 right after the second Rectangle::.ctor(int,int,int,int)
+        if (c.TryGotoNext(MoveType.After,
+                i => i.OpCode == OpCodes.Call &&
+                     i.Operand is MethodReference mr &&
+                     mr.Name == ".ctor" &&
+                     mr.DeclaringType.FullName == "Microsoft.Xna.Framework.Rectangle" &&
+                     mr.Parameters.Count == 4,
+                i => i.OpCode == OpCodes.Ldloc_0,
+                i => i.OpCode == OpCodes.Stloc_1))
+        {
+            c.Emit(OpCodes.Ldloc_0);
+            c.Emit(OpCodes.Call, TightenDustRectMethod);
+            c.Emit(OpCodes.Dup);
+            c.Emit(OpCodes.Stloc_0);
+            c.Emit(OpCodes.Stloc_1);
+            return true;
+        }
+        return false;
+    }
+
+    public static Rectangle ComputeTightDustDrawRect(Rectangle vanillaRect)
+    {
+        if (!AdamantineConfig.FastDustCullingEnabled)
+            return vanillaRect;
+
+        return ComputeTightDustDrawRectCore(
+            Main.screenPosition.X,
+            Main.screenPosition.Y,
+            Main.screenWidth,
+            Main.screenHeight,
+            Main.GameViewMatrix.Zoom.X,
+            Main.GameViewMatrix.Zoom.Y,
+            DustDrawMarginPx);
+    }
+
+    internal static Rectangle ComputeTightDustDrawRectCore(
+        float screenX,
+        float screenY,
+        int screenW,
+        int screenH,
+        float zoomX,
+        float zoomY,
+        int marginPx)
+    {
+        int extraX = zoomX > 0.05f && zoomX < 1f ? (int)MathF.Ceiling(screenW * 0.5f * (1f / zoomX - 1f)) : 0;
+        int extraY = zoomY > 0.05f && zoomY < 1f ? (int)MathF.Ceiling(screenH * 0.5f * (1f / zoomY - 1f)) : 0;
+        int padX = marginPx + extraX;
+        int padY = marginPx + extraY;
+        return new Rectangle(
+            (int)screenX - padX,
+            (int)screenY - padY,
+            screenW + padX * 2,
+            screenH + padY * 2);
     }
 
     internal static int ComputeEffectiveDustCap(int normalCap, int bossCap, bool bossAutoBoost, bool bossActive)

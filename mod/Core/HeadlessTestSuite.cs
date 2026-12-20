@@ -1998,13 +1998,30 @@ internal static unsafe class HeadlessTestSuite
                 Console.WriteLine("  FAIL: ComputeEffectiveDustCap mismatch");
                 return false;
             }
+
+            // 19. Main.DrawDust tight viewport ILHook + zoom-aware rect check
+            bool dustIlOk = false;
+            var drawDustMethod = typeof(Main).GetMethod("DrawDust", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (drawDustMethod is not null)
+            {
+                using var dh = new MonoMod.RuntimeDetour.ILHook(drawDustMethod, il => dustIlOk = FastDustSystem.PatchDrawDustRect(il));
+            }
+            var rNorm = FastDustSystem.ComputeTightDustDrawRectCore(1000f, 500f, 1920, 1200, 1f, 1f, 128);
+            var rZoom = FastDustSystem.ComputeTightDustDrawRectCore(1000f, 500f, 1920, 1200, 0.5f, 0.5f, 128);
+            if (!dustIlOk ||
+                rNorm != new Rectangle(872, 372, 2176, 1456) ||
+                rZoom.Width <= rNorm.Width || rZoom.Height <= rNorm.Height)
+            {
+                Console.WriteLine($"  FAIL: DrawDust ILHook/rect mismatch (il={dustIlOk}, norm={rNorm}, zoom={rZoom})");
+                return false;
+            }
         }
 
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 + " +
             "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + " +
-            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 exact.");
+            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + DrawDustIL OK exact.");
         return true;
     }
 
