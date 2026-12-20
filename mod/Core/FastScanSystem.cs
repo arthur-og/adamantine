@@ -113,6 +113,7 @@ public sealed class FastScanSystem : ModSystem
     private static bool[]? _ctxAllowLightInWater;
     private static bool[]? _ctxNonEmissiveWall;
     private static Vector3 _ctxSkyLight;
+    private static Vector3 _ctxHellLight;
     private static bool _ctxAllowZeroSkip;
     private static bool _ctxAllowSurfaceSkip;
     private static long _scanZeroSkippedFrame;
@@ -954,6 +955,8 @@ public sealed class FastScanSystem : ModSystem
                         MathF.Max(0f, (Main.tileColor.R / 255f) * sMul),
                         MathF.Max(0f, (Main.tileColor.G / 255f) * sMul),
                         MathF.Max(0f, (Main.tileColor.B / 255f) * sMul));
+                    float hell = 0.55f + (float)Math.Sin(Main.GlobalTimeWrappedHourly * 2f) * 0.08f;
+                    _ctxHellLight = new Vector3(hell, hell * 0.6f, hell * 0.2f);
                     _scanZeroSkippedFrame = 0;
 
                     if (singleThread || prev)
@@ -1045,6 +1048,7 @@ public sealed class FastScanSystem : ModSystem
         bool[]? allowLightInWater = _ctxAllowLightInWater;
         bool[]? nonEmissiveWall = _ctxNonEmissiveWall;
         Vector3 skyLight = _ctxSkyLight;
+        Vector3 hellLight = _ctxHellLight;
         bool allowZeroSkip = _ctxAllowZeroSkip && tileLighted is not null && nonEmissiveWall is not null;
         bool waterEmitsLight = _ctxWaterEmitsLight;
         bool allowSurfaceSkip = _ctxAllowSurfaceSkip && allowZeroSkip && tileNoSunLight is not null && wallLight is not null && allowLightInWater is not null;
@@ -1176,19 +1180,33 @@ public sealed class FastScanSystem : ModSystem
                 Tile tile = Main.tile[x, y];
                 Unsafe.Add(ref mBase, idx) = ComputeTileMaskInline(tile, tileBlockLight, drawInvis);
 
-                if (allowZeroSkip && tile.HasTile && (tile.LiquidAmount == 0 || tile.LiquidType == LiquidID.Water) &&
-                    tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && tileNoSunLight is not null)
+                if (allowZeroSkip)
                 {
                     int wt = tile.WallType;
                     if ((uint)wt < (uint)nonEmissiveWallLen && nonEmissiveWall![wt])
                     {
-                        int tt = tile.TileType;
-                        if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt] &&
-                            (uint)tt < (uint)tileNoSunLen && tileNoSunLight[tt])
+                        if (!tile.HasTile)
                         {
-                            Unsafe.Add(ref cBase, idx) = Vector3.Zero;
-                            localSkipped++;
-                            continue;
+                            if (tile.LiquidAmount == 0 && !tile.IsHalfBlock && !tile.IsWallInvisible &&
+                                wallLight is not null && !(wt >= 88 && wt <= 93))
+                            {
+                                bool isHellSkyWall = ((uint)wt < (uint)wallLightLen && wallLight[wt]) || wt == 73 || wt == 227;
+                                Unsafe.Add(ref cBase, idx) = isHellSkyWall ? hellLight : Vector3.Zero;
+                                localSkipped++;
+                                continue;
+                            }
+                        }
+                        else if ((tile.LiquidAmount == 0 || tile.LiquidType == LiquidID.Water) &&
+                                 tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && tileNoSunLight is not null)
+                        {
+                            int tt = tile.TileType;
+                            if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt] &&
+                                (uint)tt < (uint)tileNoSunLen && tileNoSunLight[tt])
+                            {
+                                Unsafe.Add(ref cBase, idx) = Vector3.Zero;
+                                localSkipped++;
+                                continue;
+                            }
                         }
                     }
                 }
@@ -1265,6 +1283,24 @@ public sealed class FastScanSystem : ModSystem
                isFullSolid &&
                !isTileLighted &&
                isTileNoSunLight;
+    }
+
+    internal static int ClassifyHellOpenAirSkipTest(
+        bool allowZeroSkip,
+        int y,
+        int underworldY,
+        byte liquidAmount,
+        ushort wallType,
+        bool isNonEmissiveWall,
+        bool isWallLight,
+        bool isHalfOrWallInvis,
+        bool hasTile)
+    {
+        // Returns: 0 = call orig, 1 = hellLight, 2 = Vector3.Zero
+        if (!allowZeroSkip || y <= underworldY || hasTile || liquidAmount != 0 ||
+            !isNonEmissiveWall || isHalfOrWallInvis || (wallType >= 88 && wallType <= 93))
+            return 0;
+        return (isWallLight || wallType == 73 || wallType == 227) ? 1 : 2;
     }
 
     internal static bool CanSkipGetTileLightTest(

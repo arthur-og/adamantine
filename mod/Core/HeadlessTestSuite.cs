@@ -1237,6 +1237,21 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // Underworld open-air fast-path invariants (matches ApplyHellLight IL; preserves lava for CalamityMod ModLavaStyleSystem)
+        if (FastScanSystem.ClassifyHellOpenAirSkipTest(true, 1200, 1000, 0, 0, true, true, false, false) != 1 ||    // open hell sky -> hellLight
+            FastScanSystem.ClassifyHellOpenAirSkipTest(true, 1200, 1000, 0, 73, true, false, false, false) != 1 ||  // wall 73 -> hellLight
+            FastScanSystem.ClassifyHellOpenAirSkipTest(true, 1200, 1000, 0, 227, true, false, false, false) != 1 || // wall 227 -> hellLight
+            FastScanSystem.ClassifyHellOpenAirSkipTest(true, 1200, 1000, 0, 1, true, false, false, false) != 2 ||   // opaque non-emissive wall -> zero
+            FastScanSystem.ClassifyHellOpenAirSkipTest(true, 1200, 1000, 0, 88, true, false, false, false) != 0 ||  // stained glass -> orig
+            FastScanSystem.ClassifyHellOpenAirSkipTest(true, 1200, 1000, 0, 0, true, true, true, false) != 0 ||     // invisible wall / half -> orig
+            FastScanSystem.ClassifyHellOpenAirSkipTest(true, 1200, 1000, 1, 0, true, true, false, false) != 0 ||    // lava / liquid -> orig
+            FastScanSystem.ClassifyHellOpenAirSkipTest(true, 1200, 1000, 0, 33, false, false, false, false) != 0 || // emissive wall -> orig
+            FastScanSystem.ClassifyHellOpenAirSkipTest(false, 1200, 1000, 0, 0, true, true, false, false) != 0)     // disabled -> orig
+        {
+            Console.WriteLine("  FAIL: Underworld open-air fast-path invariant mismatch");
+            return false;
+        }
+
         // Verify Main.DrawBackground zero-alloc ILHook compiles cleanly under real CLR (catches InvalidProgramException).
         MethodInfo? drawBg = typeof(Main).GetMethod("DrawBackground", BindingFlags.Instance | BindingFlags.NonPublic);
         if (drawBg is null)
@@ -1341,7 +1356,7 @@ internal static unsafe class HeadlessTestSuite
         }
 
         Console.WriteLine(
-            $"  PASS: BgCull 6/6 + BgIL(sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2,early={FastBackgroundCullSystem.LastBgEarlyCavernPatches}/2,dirt={FastBackgroundCullSystem.LastBgDirtCullPatches}/2,coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4,dir={FastBackgroundCullSystem.LastBgDirectLightPatches}) + ScanBind 3/3 + TileCullIL OK + WallFastIL(ft=True,out=True,wl=True,ld=True) OK + AllocILHooks 6/6 OK + RenderBlackColMajor OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 11/11 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 6/6 + BgIL(sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2,early={FastBackgroundCullSystem.LastBgEarlyCavernPatches}/2,dirt={FastBackgroundCullSystem.LastBgDirtCullPatches}/2,coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4,dir={FastBackgroundCullSystem.LastBgDirectLightPatches}) + ScanBind 3/3 + TileCullIL OK + WallFastIL(ft=True,out=True,wl=True,ld=True) OK + AllocILHooks 6/6 OK + RenderBlackColMajor OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 11/11 + HellScan 6/6 + HellAir 9/9 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }

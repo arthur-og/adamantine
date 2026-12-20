@@ -112,7 +112,8 @@
   - **`FastAllocHooksSystem` (`ShouldSkipPitchBlackWall`):** extended pitch-black wall culling above Underworld to modded walls without `ModWall.PreDraw` (verified against `_wallHasPreDraw` when `_zeroGlobalWallPreDrawHooks` is true; `wall == 318` and fullbright still preserved).
   - **`FastBlackSolidCullSystem` (`IsSafeModTileTypeForBlackCull`):** extended 4-side-occluded pitch-black solid culling to safe modded opaque terrain tiles while strictly rejecting custom interfaces (e.g., Calamity `IGlowMaskTile` such as `Voidstone`/`PyreMantleMolten`), custom draw/light overrides (`PreDraw`/`PostDraw`/`SpecialDraw`/`DrawEffects`/`EmitParticles`/`ModifyLight`), or `*Glow*` members.
   - **`DiagnosticsCommand`:** added `skip=on|off[,heros=wl]` to `P3 Scan(...)` and `,mod=<count>` to `SolidCull(...)`.
-- Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS including `HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4`, `0` errors / `0` warnings).
+  - **`FastScanSystem` (`ApplyHellLight` open-air fast-path):** inspired by the `10:24:52` Underworld + Yharon + Eidolon Wyrm capture (`0fa5698`, pre-`0902f61`, `43.59 FPS`, `P3=5.05 ms`, `Swap=677 MB`); hoists `_ctxHellLight` once per frame and skips `GetTileLight` + per-tile `Math.Sin` on dry open-air/non-emissive-wall Underworld tiles while preserving open lava (`CalamityMod.ModLavaStyleSystem`), stained glass (`88..93`), and emissive walls (`HellAir 9/9`).
+- Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS including `HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + HellAir 9/9`, `0` errors / `0` warnings).
 
 ## Next High-Value Levers (Zero/Low Risk)
 
