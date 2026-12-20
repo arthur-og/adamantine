@@ -25,9 +25,15 @@ public sealed class FastDustSystem : ModSystem
     private const int ProtectedWords = 32; // Covers 2048 dust type IDs
     private const float GoreExtraPaddingPx = 160f;
     private const int DustDrawMarginPx = 128;
+    private const float GoreDrawMarginPx = 160f;
+    private const float CombatTextDrawMarginPx = 200f;
 
     private static readonly MethodInfo? TightenDustRectMethod =
         typeof(FastDustSystem).GetMethod(nameof(ComputeTightDustDrawRect), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? ShouldSkipGoreDrawMethod =
+        typeof(FastDustSystem).GetMethod(nameof(ShouldSkipGoreDraw), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? ShouldSkipCombatTextDrawMethod =
+        typeof(FastDustSystem).GetMethod(nameof(ShouldSkipCombatTextDraw), BindingFlags.Static | BindingFlags.Public);
 
     private static ulong[]? _protectedBitset;
     private static bool _hasProtectedDust;
@@ -39,6 +45,8 @@ public sealed class FastDustSystem : ModSystem
     private static bool _isBossActive;
 
     internal static bool DrawDustIlPatched { get; private set; }
+    internal static bool DrawGoreIlPatched { get; private set; }
+    internal static bool DrawCombatTextIlPatched { get; private set; }
     internal static bool IsBossActive => _isBossActive;
     internal static long TotalCulledDust { get; private set; }
     internal static long TotalThinnedDust { get; private set; }
@@ -53,9 +61,13 @@ public sealed class FastDustSystem : ModSystem
         _protectedBitset = new ulong[ProtectedWords];
         _hasProtectedDust = false;
         DrawDustIlPatched = false;
+        DrawGoreIlPatched = false;
+        DrawCombatTextIlPatched = false;
         AdamantineConfig.RefreshCachedFlags();
         ResetStats();
         IL_Main.DrawDust += OnIlDrawDust;
+        IL_Main.DrawGore += OnIlDrawGore;
+        IL_Main.DoDraw += OnIlDoDrawCombatText;
     }
 
     public override void OnWorldUnload()
@@ -69,8 +81,14 @@ public sealed class FastDustSystem : ModSystem
     public override void Unload()
     {
         if (!Main.dedServ)
+        {
             IL_Main.DrawDust -= OnIlDrawDust;
+            IL_Main.DrawGore -= OnIlDrawGore;
+            IL_Main.DoDraw -= OnIlDoDrawCombatText;
+        }
         DrawDustIlPatched = false;
+        DrawGoreIlPatched = false;
+        DrawCombatTextIlPatched = false;
         _protectedBitset = null;
         _isBossActive = false;
     }
@@ -78,6 +96,107 @@ public sealed class FastDustSystem : ModSystem
     private static void OnIlDrawDust(ILContext il)
     {
         DrawDustIlPatched = PatchDrawDustRect(il);
+    }
+
+    private static void OnIlDrawGore(ILContext il)
+    {
+        DrawGoreIlPatched = PatchDrawGoreCull(il);
+    }
+
+    private static void OnIlDoDrawCombatText(ILContext il)
+    {
+        DrawCombatTextIlPatched = PatchCombatTextCull(il);
+    }
+
+    internal static bool PatchDrawGoreCull(ILContext il)
+    {
+        if (ShouldSkipGoreDrawMethod is null)
+            return false;
+
+        var c = new ILCursor(il);
+        int idxLoc = -1;
+        ILLabel? continueLabel = null;
+        if (c.TryGotoNext(MoveType.After,
+                i => i.MatchLdsfld("Terraria.Main", "gore"),
+                i => i.MatchLdloc(out idxLoc),
+                i => i.OpCode == OpCodes.Ldelem_Ref,
+                i => i.MatchLdfld("Terraria.Gore", "type"),
+                i => i.MatchLdcI4(0),
+                i => i.MatchBle(out continueLabel)) &&
+            idxLoc >= 0 && continueLabel is not null)
+        {
+            c.Emit(OpCodes.Ldloc, il.Body.Variables[idxLoc]);
+            c.Emit(OpCodes.Call, ShouldSkipGoreDrawMethod);
+            c.Emit(OpCodes.Brtrue, continueLabel);
+            return true;
+        }
+        return false;
+    }
+
+    internal static bool PatchCombatTextCull(ILContext il)
+    {
+        if (ShouldSkipCombatTextDrawMethod is null)
+            return false;
+
+        var c = new ILCursor(il);
+        int idxLoc = -1;
+        ILLabel? continueLabel = null;
+        if (c.TryGotoNext(MoveType.After,
+                i => i.MatchLdsfld("Terraria.Main", "combatText"),
+                i => i.MatchLdloc(out idxLoc),
+                i => i.OpCode == OpCodes.Ldelem_Ref,
+                i => i.MatchLdfld("Terraria.CombatText", "active"),
+                i => i.MatchBrfalse(out continueLabel)) &&
+            idxLoc >= 0 && continueLabel is not null)
+        {
+            c.Emit(OpCodes.Ldloc, il.Body.Variables[idxLoc]);
+            c.Emit(OpCodes.Call, ShouldSkipCombatTextDrawMethod);
+            c.Emit(OpCodes.Brtrue, continueLabel);
+            return true;
+        }
+        return false;
+    }
+
+    public static bool ShouldSkipGoreDraw(int index)
+    {
+        if (!AdamantineConfig.FastGoreCullingEnabled)
+            return false;
+
+        Gore[]? gores = Main.gore;
+        if (gores is null || (uint)index >= (uint)gores.Length)
+            return false;
+
+        Gore? g = gores[index];
+        if (g is null)
+            return false;
+
+        int t = g.type;
+        if ((uint)t < (uint)GoreID.Sets.DrawBehind.Length && GoreID.Sets.DrawBehind[t])
+            return false; // Preserve Main.drawBackGore flag
+
+        ComputeExpandedViewBounds(GoreDrawMarginPx, out float minX, out float minY, out float maxX, out float maxY);
+        float gx = g.position.X;
+        float gy = g.position.Y;
+        return gx < minX || gx > maxX || gy < minY || gy > maxY;
+    }
+
+    public static bool ShouldSkipCombatTextDraw(int index)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+            return false;
+
+        CombatText[]? texts = Main.combatText;
+        if (texts is null || (uint)index >= (uint)texts.Length)
+            return false;
+
+        CombatText? ct = texts[index];
+        if (ct is null)
+            return false;
+
+        ComputeExpandedViewBounds(CombatTextDrawMarginPx, out float minX, out float minY, out float maxX, out float maxY);
+        float cx = ct.position.X;
+        float cy = ct.position.Y;
+        return cx < minX || cx > maxX || cy < minY || cy > maxY;
     }
 
     /// <summary>
