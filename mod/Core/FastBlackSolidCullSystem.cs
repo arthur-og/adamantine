@@ -59,6 +59,8 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     private static float _passGb;
     private static int _passMaxX2;
     private static int _passMaxY2;
+    private static int _passSurfaceSeamMin;
+    private static int _passSurfaceSeamMax;
 
     internal static bool TileDrawIlCullActive => _ilPatchApplied && _zeroGlobalTileDrawHooks;
     internal static int ModdedCullableTileTypes { get; private set; }
@@ -271,6 +273,9 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             _passGb = Lighting.GlobalBrightness;
             _passMaxX2 = Main.maxTilesX - 2;
             _passMaxY2 = Main.maxTilesY - 2;
+            int ws = (int)Main.worldSurface;
+            _passSurfaceSeamMin = ws;
+            _passSurfaceSeamMax = ws + 3;
         }
         else
         {
@@ -395,6 +400,10 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsInSurfaceSeam(int y, int seamMin, int seamMax) =>
+        y >= seamMin && y <= seamMax;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool ShouldSkipSolidTileInDraw(bool solidLayer, int x, int y, Tile tile)
     {
         if (!solidLayer || !_passSolidActive || !_zeroGlobalTileDrawHooks)
@@ -415,6 +424,9 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             return false;
 
         if ((uint)(x - 1) >= (uint)_passMaxX2 || (uint)(y - 1) >= (uint)_passMaxY2)
+            return false;
+
+        if (IsInSurfaceSeam(y, _passSurfaceSeamMin, _passSurfaceSeamMax))
             return false;
 
         bool[]? cullable = _cullableType;
@@ -503,6 +515,10 @@ public sealed class FastBlackSolidCullSystem : ModSystem
 
         if ((uint)(x - 1) >= (uint)(Main.maxTilesX - 2) ||
             (uint)(y - 1) >= (uint)(Main.maxTilesY - 2))
+            return false;
+
+        int seamMin = (int)Main.worldSurface;
+        if (IsInSurfaceSeam(y, seamMin, seamMin + 3))
             return false;
 
         Tile tile = Main.tile[x, y];

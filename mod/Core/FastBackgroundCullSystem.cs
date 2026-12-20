@@ -260,6 +260,11 @@ public sealed class FastBackgroundCullSystem : ModSystem
         if ((uint)(i - 1) >= (uint)_bgMaxX2 || (uint)(j - 1) >= (uint)_bgMaxY2)
             return WorldGen.InWorld(i, j, 0);
 
+        // Never cull inside the worldSurface..worldSurface+3 seam where DrawBlack(false) stops
+        // before DrawBackgroundBlackFill() begins (prevents sky leaking through occluded rock).
+        if (j <= _bgWorldSurfacePlus3)
+            return true;
+
         bool[]? opaque = _opaqueTile;
         bool[]? wallLight = _bgWallLight;
         if (!_bgEnabled || opaque is null || wallLight is null)
@@ -268,16 +273,14 @@ public sealed class FastBackgroundCullSystem : ModSystem
         BgChecked++;
 
         Vector3[]? colors = _bgColors;
-        bool pitchBlack = false;
-        if (_bgGridValid && colors is not null)
+        if (shimmerAlpha == 0f && _bgGridValid && colors is not null)
         {
             int lx = i - _bgAx;
             int ly = j - _bgAy;
             if ((uint)lx < (uint)_bgAw && (uint)ly < (uint)_bgAh)
             {
                 ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
-                pitchBlack = LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _bgMapH, Lighting.GlobalBrightness);
-                if (pitchBlack && j > _bgWorldSurfacePlus3 && shimmerAlpha == 0f)
+                if (LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _bgMapH, Lighting.GlobalBrightness))
                 {
                     BgCulled++;
                     return false;
@@ -1253,7 +1256,9 @@ public sealed class FastBackgroundCullSystem : ModSystem
         bool wallLightLeft,
         bool wallLightRight)
     {
-        if (pitchBlack && tileY > worldSurfacePlus3 && shimmerAlpha == 0f)
+        if (tileY <= worldSurfacePlus3)
+            return true;
+        if (pitchBlack && shimmerAlpha == 0f)
             return false;
         return (!centerOpaque && wallLightCenter) ||
                (!leftOpaque && wallLightLeft) ||

@@ -1057,7 +1057,17 @@ internal static unsafe class HeadlessTestSuite
                 return false;
             }
         }
-        Console.WriteLine($"  PASS: 1/1 cull + {mustKeep.Length}/{mustKeep.Length} safety guard cases exact.");
+        if (FastBlackSolidCullSystem.IsInSurfaceSeam(399, 400, 403) ||
+            !FastBlackSolidCullSystem.IsInSurfaceSeam(400, 400, 403) ||
+            !FastBlackSolidCullSystem.IsInSurfaceSeam(401, 400, 403) ||
+            !FastBlackSolidCullSystem.IsInSurfaceSeam(402, 400, 403) ||
+            !FastBlackSolidCullSystem.IsInSurfaceSeam(403, 400, 403) ||
+            FastBlackSolidCullSystem.IsInSurfaceSeam(404, 400, 403))
+        {
+            Console.WriteLine("  FAIL: Surface seam guard mismatch");
+            return false;
+        }
+        Console.WriteLine($"  PASS: 1/1 cull + {mustKeep.Length}/{mustKeep.Length} safety guards + SurfaceSeam 6/6 exact.");
         return true;
     }
 
@@ -1683,10 +1693,10 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
-        // 6. DirtBgCull truth table checks
+        // 6. DirtBgCull truth table checks (never cull inside worldSurface..worldSurface+3 seam)
         if (FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 450, 403, 0f, false, false, false, true, true, true) ||    // pitch-black below surface+3 -> cull
             !FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 400, 403, 0f, false, false, false, true, false, false) || // seam pitch-black open -> keep
-            FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 400, 403, 0f, true, true, true, true, true, true) ||       // seam pitch-black occluded -> cull
+            !FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 400, 403, 0f, true, true, true, true, true, true) ||      // seam pitch-black occluded -> MUST keep
             !FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 450, 403, 0.5f, false, false, false, true, false, false)||// shimmer>0 open -> keep
             FastBackgroundCullSystem.ShouldDrawDirtBgTest(false, 450, 403, 0f, true, true, true, true, true, true) ||      // lit 3-wide occluded -> cull
             !FastBackgroundCullSystem.ShouldDrawDirtBgTest(false, 450, 403, 0f, true, false, true, false, true, false))    // lit side-open -> keep
