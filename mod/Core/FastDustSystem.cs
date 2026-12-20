@@ -47,7 +47,7 @@ public sealed class FastDustSystem : ModSystem
         BatchTicks = 0;
     }
 
-    public override void PostUpdateDusts()
+    public override void PreUpdateDusts()
     {
         if (Main.dedServ)
             return;

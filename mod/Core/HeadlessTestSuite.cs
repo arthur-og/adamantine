@@ -1157,8 +1157,29 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // Verify TileDrawing.Draw, WallDrawing.DrawWalls, and Sandstorm.EmitDust in-place ILHooks under real CLR.
+        MethodInfo? tileDraw = typeof(Terraria.GameContent.Drawing.TileDrawing).GetMethod("Draw", BindingFlags.Instance | BindingFlags.Public);
+        MethodInfo? wallDraw = typeof(Terraria.GameContent.Drawing.WallDrawing).GetMethod("DrawWalls", BindingFlags.Instance | BindingFlags.Public);
+        MethodInfo? sandEmit = typeof(Terraria.GameContent.Events.Sandstorm).GetMethod("EmitDust", BindingFlags.Static | BindingFlags.Public);
+        if (tileDraw is null || wallDraw is null || sandEmit is null)
+        {
+            Console.WriteLine("  FAIL: Missing TileDrawing.Draw / WallDrawing.DrawWalls / Sandstorm.EmitDust");
+            return false;
+        }
+        bool okTile = false, okWall = false, okSand = false;
+        using (new MonoMod.RuntimeDetour.ILHook(tileDraw, il => okTile = FastAllocHooksSystem.PatchTileDrawStopwatch(il)))
+        using (new MonoMod.RuntimeDetour.ILHook(wallDraw, il => okWall = FastAllocHooksSystem.PatchWallDrawStopwatch(il)))
+        using (new MonoMod.RuntimeDetour.ILHook(sandEmit, il => okSand = FastAllocHooksSystem.PatchSandstormEmitDust(il)))
+        {
+            if (!okTile || !okWall || !okSand)
+            {
+                Console.WriteLine($"  FAIL: Alloc ILHooks match failed (tile={okTile}, wall={okWall}, sand={okSand})");
+                return false;
+            }
+        }
+
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + BgILHook OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + BgILHook OK + AllocILHooks 3/3 OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }
