@@ -52,7 +52,7 @@ public sealed class FastBackgroundCullSystem : ModSystem
         {
             try
             {
-                _drawBgIlHook = new ILHook(drawBg, PatchDrawBackgroundAllocations);
+                _drawBgIlHook = new ILHook(drawBg, static il => _ = PatchDrawBackgroundAllocations(il));
             }
             catch (Exception ex)
             {
@@ -94,9 +94,14 @@ public sealed class FastBackgroundCullSystem : ModSystem
         DrawBgZeroAllocActive = false;
     }
 
-    private static Color[] GetBgSliceBuffer() => _bgSliceBuffer ??= new Color[9];
+    private static readonly MethodInfo? GetBgSliceBufferMethod =
+        typeof(FastBackgroundCullSystem).GetMethod(nameof(GetBgSliceBuffer), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? RestartBgStopwatchMethod =
+        typeof(FastBackgroundCullSystem).GetMethod(nameof(RestartBgStopwatch), BindingFlags.Static | BindingFlags.Public);
 
-    private static Stopwatch RestartBgStopwatch()
+    public static Color[] GetBgSliceBuffer() => _bgSliceBuffer ??= new Color[9];
+
+    public static Stopwatch RestartBgStopwatch()
     {
         LightMapAccess.InvalidateGridCache();
         Stopwatch sw = _bgStopwatch ??= new Stopwatch();
@@ -104,42 +109,55 @@ public sealed class FastBackgroundCullSystem : ModSystem
         return sw;
     }
 
-    private static void PatchDrawBackgroundAllocations(ILContext il)
+    internal static bool PatchDrawBackgroundAllocations(ILContext il)
     {
         var c = new ILCursor(il);
         bool patchedSlice = false;
         bool patchedSw = false;
 
-        // Replace per-frame `new Color[9]` with a reused static array (zero heap alloc).
-        if (c.TryGotoNext(MoveType.Before,
+        // Replace per-frame `new Color[9]` in place (preserves every branch label and avoids EmitDelegate trampoline).
+        if (GetBgSliceBufferMethod is not null &&
+            c.TryGotoNext(MoveType.Before,
                 i => i.MatchLdcI4(9),
                 i => i.MatchNewarr<Color>()))
         {
-            c.Remove();
-            c.Remove();
-            c.EmitDelegate(GetBgSliceBuffer);
+            Instruction ldcInstr = c.Next!;
+            Instruction newarrInstr = ldcInstr.Next!;
+            ldcInstr.OpCode = OpCodes.Call;
+            ldcInstr.Operand = GetBgSliceBufferMethod;
+            newarrInstr.OpCode = OpCodes.Nop;
+            newarrInstr.Operand = null;
             patchedSlice = true;
         }
 
         // Replace per-frame `new Stopwatch(); stloc swLoc; ldloc swLoc; sw.Start();`
-        // with `call RestartBgStopwatch(); stloc swLoc;` (zero heap alloc + cache invalidation).
+        // with `call RestartBgStopwatch(); stloc swLoc;` (exact 1-instruction replacement, zero alloc).
         c.Index = 0;
         int swLoc = -1;
-        if (c.TryGotoNext(MoveType.Before,
+        if (RestartBgStopwatchMethod is not null &&
+            c.TryGotoNext(MoveType.Before,
                 i => i.MatchNewobj<Stopwatch>(),
                 i => i.MatchStloc(out swLoc),
                 i => i.MatchLdloc(out int ld) && ld == swLoc,
                 i => i.MatchCallvirt<Stopwatch>(nameof(Stopwatch.Start))))
         {
-            c.Remove(); // newobj Stopwatch
-            c.EmitDelegate(RestartBgStopwatch);
-            c.Index++;  // skip stloc swLoc (leave stack/local untouched)
-            c.Remove(); // ldloc swLoc
-            c.Remove(); // callvirt Start
+            Instruction newobjInstr = c.Next!;
+            Instruction stlocInstr = newobjInstr.Next!;
+            Instruction ldlocInstr = stlocInstr.Next!;
+            Instruction startInstr = ldlocInstr.Next!;
+
+            // Mutate in place to preserve every branch label and instruction link cleanly.
+            newobjInstr.OpCode = OpCodes.Call;
+            newobjInstr.Operand = RestartBgStopwatchMethod;
+            ldlocInstr.OpCode = OpCodes.Nop;
+            ldlocInstr.Operand = null;
+            startInstr.OpCode = OpCodes.Nop;
+            startInstr.Operand = null;
             patchedSw = true;
         }
 
         DrawBgZeroAllocActive = patchedSlice || patchedSw;
+        return patchedSlice && patchedSw;
     }
 
     internal static void ResetStats()

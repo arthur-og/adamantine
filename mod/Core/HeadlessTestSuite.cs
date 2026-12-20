@@ -1129,8 +1129,25 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // Verify Main.DrawBackground zero-alloc ILHook compiles cleanly under real CLR (catches InvalidProgramException).
+        MethodInfo? drawBg = typeof(Main).GetMethod("DrawBackground", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (drawBg is null)
+        {
+            Console.WriteLine("  FAIL: Main.DrawBackground not found");
+            return false;
+        }
+        bool drawBgPatched = false;
+        using (new MonoMod.RuntimeDetour.ILHook(drawBg, il => drawBgPatched = FastBackgroundCullSystem.PatchDrawBackgroundAllocations(il)))
+        {
+            if (!drawBgPatched)
+            {
+                Console.WriteLine("  FAIL: PatchDrawBackgroundAllocations did not match both targets");
+                return false;
+            }
+        }
+
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + BgILHook OK + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }
