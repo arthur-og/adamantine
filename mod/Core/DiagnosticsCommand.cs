@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | top | on|off|toggle | button on|off | bossboost on|off | bench [frames] | light on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | top | profile [frames] | on|off|toggle | button on|off | bossboost on|off | bench [frames] | light on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -113,6 +113,16 @@ public sealed class DiagnosticsCommand : ModCommand
                 config.EnableBossAutoBoost = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
                 AdamantineConfig.RefreshCachedFlags();
                 caller.Reply($"[Adamantine] Boss Fight Auto-Boost = {(config.EnableBossAutoBoost ? "ON" : "OFF")} (bossDustCap={config.BossCosmeticDustCap})", Color.LightGreen);
+                break;
+
+            case "profile":
+                int profFrames = 300;
+                if (args.Length >= 2 && int.TryParse(args[1], out int parsedProf))
+                    profFrames = parsedProf;
+                if (InGameProfilerSystem.Start(profFrames))
+                    caller.Reply($"[Adamantine] Live profiler started ({Math.Clamp(profFrames, 60, 1800)} frames). Fight/move normally; results print in chat & client.log.", Color.LightCyan);
+                else
+                    caller.Reply("[Adamantine] A profile capture is already running.", Color.Yellow);
                 break;
 
             case "bench":
