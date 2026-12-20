@@ -36,16 +36,20 @@ public sealed class SpatialGridSystem : ModSystem
     internal static int LastActiveNpcCount { get; private set; }
     internal static int CustomCollidingProjectileTypes { get; private set; }
 
+    public struct SpatialCursor
+    {
+        public ulong W0;
+        public ulong W1;
+        public ulong W2;
+        public ulong W3;
+    }
+
     private static bool _hasGlobalCollidingHook;
-    private static ulong _curW0;
-    private static ulong _curW1;
-    private static ulong _curW2;
-    private static ulong _curW3;
 
     private static readonly MethodInfo? BeginDamageScanMethod =
         typeof(SpatialGridSystem).GetMethod(nameof(BeginDamageScan), BindingFlags.Static | BindingFlags.Public);
-    private static readonly MethodInfo? IsNpcCandidateMethod =
-        typeof(SpatialGridSystem).GetMethod(nameof(IsNpcCandidate), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? AdvanceCandidateMethod =
+        typeof(SpatialGridSystem).GetMethod(nameof(AdvanceCandidate), BindingFlags.Static | BindingFlags.Public);
 
     // Exact complete set of vanilla Projectile.Colliding special-case type IDs (verified via Mono.Cecil on tModLoader.dll)
     private static readonly int[] VanillaSpecialCollidingTypes =
@@ -187,14 +191,17 @@ public sealed class SpatialGridSystem : ModSystem
 
     /// <summary>
     /// Surgical ILHook on Projectile.Damage()'s 0..199 NPC collision loop:
-    /// - Before loop entry: queries 256-bit spatial bitset for myRect (V_1).
-    ///   Returns 0 (fallback), 1 (use bitset filter), or 2 (0 candidate NPCs -> skip entire 200-iter loop).
-    /// - Inside loop after Main.npc[i].active check: skips non-candidate NPCs in O(1) bit test.
-    /// Zero instructions removed; safe alongside Calamity's Projectile.Damage ILHooks.
+    /// - Before loop entry: queries 256-bit spatial bitset for myRect (V_1) into a stack-local
+    ///   SpatialCursor (100% re-entrancy safe). Returns 0 (fallback), 1 (tzcnt bitset iteration),
+    ///   or 2 (0 candidate NPCs -> skip entire 200-iter loop).
+    /// - At loopCondLabel (after label, before `i < 200`): when mode == 1, advances `i` directly
+    ///   to the next set bit via BitOperations.TrailingZeroCount (visiting only popcount(bitset)
+    ///   candidates instead of all 200 Main.npc slots).
+    /// Zero instructions removed; loop body untouched; safe alongside Calamity's Projectile.Damage ILHooks.
     /// </summary>
     internal static bool PatchProjectileDamage(ILContext il)
     {
-        if (BeginDamageScanMethod is null || IsNpcCandidateMethod is null)
+        if (BeginDamageScanMethod is null || AdvanceCandidateMethod is null)
             return false;
 
         var c = new ILCursor(il);
@@ -239,78 +246,118 @@ public sealed class SpatialGridSystem : ModSystem
         ILLabel afterLoopLabel = cEnd.MarkLabel();
 
         var modeVar = new VariableDefinition(il.Import(typeof(int)));
+        var cursorVar = new VariableDefinition(il.Import(typeof(SpatialCursor)));
         il.Body.Variables.Add(modeVar);
+        il.Body.Variables.Add(cursorVar);
 
-        // 1. Before ldc.i4.0; stloc.s V_15: compute spatial scan mode (0=fallback, 1=filter, 2=skip all 200)
+        // 1. Before ldc.i4.0; stloc.s V_i: compute spatial scan mode (0=fallback, 1=tzcnt, 2=skip all 200)
         c.Emit(OpCodes.Ldarg_0);
         c.Emit(OpCodes.Ldloc, myRectVar);
+        c.Emit(OpCodes.Ldloca, cursorVar);
         c.Emit(OpCodes.Call, BeginDamageScanMethod);
         c.Emit(OpCodes.Stloc, modeVar);
         c.Emit(OpCodes.Ldloc, modeVar);
         c.Emit(OpCodes.Ldc_I4_2);
         c.Emit(OpCodes.Beq, afterLoopLabel);
 
-        // 2. Advance past the 8 matched instructions (right after brfalse continueLabel)
-        c.Index += 8;
-        ILLabel keepGoingLabel = c.DefineLabel();
-        c.Emit(OpCodes.Ldloc, modeVar);
-        c.Emit(OpCodes.Brfalse_S, keepGoingLabel);
-        c.Emit(OpCodes.Ldloc, il.Body.Variables[npcIdxLoc]);
-        c.Emit(OpCodes.Call, IsNpcCandidateMethod);
-        c.Emit(OpCodes.Brfalse, continueLabel);
-        c.MarkLabel(keepGoingLabel);
+        // 2. At loopCondLabel (MoveType.AfterLabel so both initial `br loopCondLabel` and `i++` fallthrough hit it):
+        //    if (mode != 0) V_i = AdvanceCandidate(ref cursor, V_i);
+        var cCond = new ILCursor(il);
+        cCond.Goto(loopCondLabel.Target, MoveType.AfterLabel);
+        ILLabel runCondLabel = cCond.DefineLabel();
+        cCond.Emit(OpCodes.Ldloc, modeVar);
+        cCond.Emit(OpCodes.Brfalse_S, runCondLabel);
+        cCond.Emit(OpCodes.Ldloca, cursorVar);
+        cCond.Emit(OpCodes.Ldloc, il.Body.Variables[npcIdxLoc]);
+        cCond.Emit(OpCodes.Call, AdvanceCandidateMethod);
+        cCond.Emit(OpCodes.Stloc, il.Body.Variables[npcIdxLoc]);
+        cCond.MarkLabel(runCondLabel);
         return true;
     }
 
     /// <summary>
-    /// Returns: 0 = fallback to vanilla 0..199 scan, 1 = filter loop by bitset, 2 = zero candidates (skip loop).
+    /// Returns: 0 = fallback to vanilla 0..199 scan, 1 = tzcnt bitset iteration, 2 = zero candidates (skip loop).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int BeginDamageScan(Projectile proj, Rectangle myRect)
+    public static int BeginDamageScan(Projectile proj, Rectangle myRect, out SpatialCursor cursor)
     {
         if (!_hasValidGrid || !AdamantineConfig.SpatialGridEnabled || !CanUseFastBounds(proj))
         {
+            cursor = default;
             DamageCustomFallbacks++;
             return 0;
         }
 
         if (LastActiveNpcCount == 0)
         {
+            cursor = default;
             DamageEmptySkips++;
             return 2;
         }
 
         if (!TryQueryCandidates(myRect, out ulong w0, out ulong w1, out ulong w2, out ulong w3))
         {
+            cursor = default;
             DamageOobFallbacks++;
             return 0;
         }
 
         if ((w0 | w1 | w2 | w3) == 0UL)
         {
+            cursor = default;
             DamageEmptySkips++;
             return 2;
         }
 
-        _curW0 = w0;
-        _curW1 = w1;
-        _curW2 = w2;
-        _curW3 = w3;
+        cursor.W0 = w0;
+        cursor.W1 = w1;
+        cursor.W2 = w2;
+        cursor.W3 = w3;
         DamageFilteredScans++;
         return 1;
     }
 
+    /// <summary>
+    /// Pops and returns the lowest set candidate NPC index >= minIndex (0..199) in O(1) via tzcnt,
+    /// or returns 200 when no candidates remain.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool IsNpcCandidate(int npcIndex)
+    public static int AdvanceCandidate(ref SpatialCursor cursor, int minIndex)
     {
-        ulong word = (npcIndex >> 6) switch
+        if ((uint)minIndex >= 200u)
+            return minIndex;
+
+        while (true)
         {
-            0 => _curW0,
-            1 => _curW1,
-            2 => _curW2,
-            _ => _curW3,
-        };
-        return (word & (1UL << (npcIndex & 63))) != 0UL;
+            int idx;
+            if (cursor.W0 != 0UL)
+            {
+                idx = System.Numerics.BitOperations.TrailingZeroCount(cursor.W0);
+                cursor.W0 &= cursor.W0 - 1UL;
+            }
+            else if (cursor.W1 != 0UL)
+            {
+                idx = 64 + System.Numerics.BitOperations.TrailingZeroCount(cursor.W1);
+                cursor.W1 &= cursor.W1 - 1UL;
+            }
+            else if (cursor.W2 != 0UL)
+            {
+                idx = 128 + System.Numerics.BitOperations.TrailingZeroCount(cursor.W2);
+                cursor.W2 &= cursor.W2 - 1UL;
+            }
+            else if (cursor.W3 != 0UL)
+            {
+                idx = 192 + System.Numerics.BitOperations.TrailingZeroCount(cursor.W3);
+                cursor.W3 &= cursor.W3 - 1UL;
+            }
+            else
+            {
+                return 200;
+            }
+
+            if (idx >= minIndex)
+                return idx;
+        }
     }
 
     /// <summary>

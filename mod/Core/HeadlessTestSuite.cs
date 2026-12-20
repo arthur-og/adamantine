@@ -2039,13 +2039,46 @@ internal static unsafe class HeadlessTestSuite
                 Console.WriteLine("  FAIL: SpatialGridSystem.PatchProjectileDamage ILHook failed");
                 return false;
             }
+
+            // Verify stack-local SpatialCursor + tzcnt AdvanceCandidate visits exact bits in order and respects minIndex
+            var cur = new SpatialGridSystem.SpatialCursor
+            {
+                W0 = (1UL << 0) | (1UL << 3) | (1UL << 63),
+                W1 = (1UL << 0) | (1UL << 10),
+                W2 = (1UL << 5),
+                W3 = (1UL << 7), // index 199
+            };
+            int[] expected = { 0, 3, 63, 64, 74, 133, 199 };
+            int nextIdx = 0;
+            for (int k = 0; k < expected.Length; k++)
+            {
+                int got = SpatialGridSystem.AdvanceCandidate(ref cur, nextIdx);
+                if (got != expected[k])
+                {
+                    Console.WriteLine($"  FAIL: SpatialCursor.AdvanceCandidate step {k} got={got} expected={expected[k]}");
+                    return false;
+                }
+                nextIdx = got + 1;
+            }
+            if (SpatialGridSystem.AdvanceCandidate(ref cur, nextIdx) != 200)
+            {
+                Console.WriteLine("  FAIL: SpatialCursor.AdvanceCandidate did not terminate with 200");
+                return false;
+            }
+            // Verify minIndex skip (e.g. mod jumping i forward)
+            var cur2 = new SpatialGridSystem.SpatialCursor { W0 = (1UL << 2) | (1UL << 15) };
+            if (SpatialGridSystem.AdvanceCandidate(ref cur2, 10) != 15 || SpatialGridSystem.AdvanceCandidate(ref cur2, 200) != 200)
+            {
+                Console.WriteLine("  FAIL: SpatialCursor.AdvanceCandidate minIndex skip failed");
+                return false;
+            }
         }
 
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 + " +
             "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + " +
-            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct) OK + ProjDmgIL OK exact.");
+            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct) OK + ProjDmgIL(tzcnt) OK exact.");
         return true;
     }
 
