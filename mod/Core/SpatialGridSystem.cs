@@ -81,22 +81,20 @@ public sealed class SpatialGridSystem : ModSystem
 
         // If any GlobalProjectile overrides Colliding, hitbox-only bounds culling is unsafe.
         _hasGlobalCollidingHook = false;
-        FieldInfo? hookField = typeof(ProjectileLoader).GetField(
-            "HookColliding",
-            BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
-        if (hookField?.GetValue(null) is object hookList)
+        try
         {
-            MethodInfo? enumerate = hookList.GetType().GetMethod("Enumerate", Type.EmptyTypes);
-            if (enumerate is not null)
+            FieldInfo? hookField = typeof(ProjectileLoader).GetField(
+                "HookColliding",
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            if (hookField?.GetValue(null) is Terraria.ModLoader.Core.GlobalHookList<GlobalProjectile> hookList)
             {
-                object? enumerator = enumerate.Invoke(hookList, null);
-                if (enumerator is not null)
-                {
-                    MethodInfo? moveNext = enumerator.GetType().GetMethod("MoveNext", Type.EmptyTypes);
-                    if (moveNext is not null && moveNext.Invoke(enumerator, null) is true)
-                        _hasGlobalCollidingHook = true;
-                }
+                _hasGlobalCollidingHook = !hookList.Enumerate().IsEmpty;
             }
+        }
+        catch
+        {
+            // Fail safe: disable fast bounds culling if hook list cannot be inspected.
+            _hasGlobalCollidingHook = true;
         }
     }
 
