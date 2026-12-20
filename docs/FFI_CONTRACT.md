@@ -14,8 +14,8 @@
 | --- | --- | --- |
 | `0` | `ADM_OK` | Success |
 | `-1` | `ADM_ERR_NULL_PTR` | Required pointer argument was null |
-| `-2` | `ADM_ERR_INVALID_DIM` | Dimension <= 0, overflow, or out-of-bounds |
-| `-3` | `ADM_ERR_PANIC` | Internal panic caught at FFI boundary (state preserved/safe) |
+| `-2` | `ADM_ERR_INVALID_DIM` | Dimension <= 0, > `8192`, misaligned pointer, non-finite/subnormal float, or byte-size overflow |
+| `-3` | `ADM_ERR_PANIC` | Reserved status code (release builds use `panic = "abort"` with upfront defensive validation so valid FFI calls never panic) |
 
 ## `#[repr(C)]` Data Structures
 

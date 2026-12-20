@@ -29,7 +29,7 @@ public sealed class DiagnosticsCommand : ModCommand
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] P1 MiniMap(int={cfg?.MiniMapUpdateInterval ?? 4},fast={FastScanSystem.MiniMapFastFrames},zSkip={FastScanSystem.MiniMapZeroSkipped}): avg={FastScanSystem.AvgMiniMapMs:F2}ms peak={FastScanSystem.PeakMiniMapMs:F2}ms skip={FastScanSystem.MiniMapSkipped} | " +
-                $"P2 Metrics(int={cfg?.SceneMetricsInterval ?? 4},eff={FastScanSystem.LastEffectiveMetricsInterval},fast={FastScanSystem.MetricsFastFrames}): avg={FastScanSystem.AvgMetricsMs:F2}ms peak={FastScanSystem.PeakMetricsMs:F2}ms skip={FastScanSystem.MetricsSkipped} (counts={FastScanSystem.AvgExportCountsMs:F2}/{FastScanSystem.PeakExportCountsMs:F2}ms)",
+                $"P2 Metrics(int={cfg?.SceneMetricsInterval ?? 1},eff={FastScanSystem.LastEffectiveMetricsInterval},fast={FastScanSystem.MetricsFastFrames}): avg={FastScanSystem.AvgMetricsMs:F2}ms peak={FastScanSystem.PeakMetricsMs:F2}ms skip={FastScanSystem.MetricsSkipped} (counts={FastScanSystem.AvgExportCountsMs:F2}/{FastScanSystem.PeakExportCountsMs:F2}ms)",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] P3 Scan(ST={cfg?.SingleThreadLightScan ?? false}, fast={FastScanSystem.ScanFastFrames}/{FastScanSystem.ScanFrames}, skip={(FastScanSystem.LastFrameZeroSkipActive ? "on" : "off")}{(FastScanSystem.HerosLightHackWhitelisted ? ",heros=wl" : "")}, zeroSkip={(FastScanSystem.ScanTotalTiles > 0 ? 100.0 * FastScanSystem.ScanZeroSkipped / FastScanSystem.ScanTotalTiles : 0.0):F0}%): avg={FastScanSystem.AvgScanMs:F2}ms last={FastScanSystem.LastScanMs:F2}ms peak={FastScanSystem.PeakScanMs:F2}ms",

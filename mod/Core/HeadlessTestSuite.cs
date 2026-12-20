@@ -105,6 +105,7 @@ internal static unsafe class HeadlessTestSuite
             ("240x140_BossArena", 240, 140, false),
         };
 
+        Vector3* decays = stackalloc Vector3[5];
         foreach (var (name, w, h, includeWater) in scenes)
         {
             var map = new LightMap();
@@ -120,7 +121,6 @@ internal static unsafe class HeadlessTestSuite
             map.Blur();
 
             // Rust adm_light_blur()
-            Vector3* decays = stackalloc Vector3[5];
             decays[(int)LightMaskMode.None] = new Vector3(map.LightDecayThroughAir);
             decays[(int)LightMaskMode.Solid] = new Vector3(map.LightDecayThroughSolid);
             decays[(int)LightMaskMode.Water] = map.LightDecayThroughWater;
@@ -332,6 +332,7 @@ internal static unsafe class HeadlessTestSuite
         }
 
         // Parity check
+        Span<ulong> parityWords = stackalloc ulong[4];
         for (int p = 0; p < projBoxes.Length; p++)
         {
             var (px0, py0, px1, py1) = projBoxes[p];
@@ -353,11 +354,14 @@ internal static unsafe class HeadlessTestSuite
                 }
             }
 
-            Span<ulong> words = stackalloc ulong[4] { w0, w1, w2, w3 };
+            parityWords[0] = w0;
+            parityWords[1] = w1;
+            parityWords[2] = w2;
+            parityWords[3] = w3;
             var bitsetHits = new HashSet<int>();
             for (int wi = 0; wi < 4; wi++)
             {
-                ulong bits = words[wi];
+                ulong bits = parityWords[wi];
                 while (bits != 0)
                 {
                     int tz = BitOperations.TrailingZeroCount(bits);
@@ -403,6 +407,7 @@ internal static unsafe class HeadlessTestSuite
         }
         swBrute.Stop();
 
+        Span<ulong> benchWords = stackalloc ulong[4];
         var swGrid = Stopwatch.StartNew();
         fixed (AdmNpcBounds* pNpcs = npcs)
         fixed (ulong* pBits = bitsets)
@@ -432,10 +437,13 @@ internal static unsafe class HeadlessTestSuite
                         }
                     }
 
-                    Span<ulong> words = stackalloc ulong[4] { w0, w1, w2, w3 };
+                    benchWords[0] = w0;
+                    benchWords[1] = w1;
+                    benchWords[2] = w2;
+                    benchWords[3] = w3;
                     for (int wi = 0; wi < 4; wi++)
                     {
-                        ulong bits = words[wi];
+                        ulong bits = benchWords[wi];
                         while (bits != 0)
                         {
                             int tz = BitOperations.TrailingZeroCount(bits);
@@ -827,6 +835,27 @@ internal static unsafe class HeadlessTestSuite
             Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferWriteEnable != true)
         {
             Console.WriteLine("  FAIL: DepthStencilState.Default does not match RenderBlack defaults");
+            return false;
+        }
+
+        // Verify RenderBlack & RenderWalls DepthStencilState ILHooks patch cleanly under real CLR
+        bool rbPatched = false;
+        bool rwPatched = false;
+        var rbMethod = typeof(Main).GetMethod("RenderBlack", BindingFlags.Instance | BindingFlags.NonPublic);
+        var rwMethod = typeof(Main).GetMethod("RenderWalls", BindingFlags.Instance | BindingFlags.NonPublic);
+        var getRb = typeof(FastRenderBlackSystem).GetMethod(nameof(FastRenderBlackSystem.GetRenderBlackDepthStencilState), BindingFlags.Static | BindingFlags.Public);
+        var getRw = typeof(FastRenderBlackSystem).GetMethod(nameof(FastRenderBlackSystem.GetRenderWallsDepthStencilState), BindingFlags.Static | BindingFlags.Public);
+        if (rbMethod is not null && getRb is not null)
+        {
+            using var h1 = new MonoMod.RuntimeDetour.ILHook(rbMethod, il => rbPatched = FastRenderBlackSystem.PatchDepthStencilInPlace(il, getRb));
+        }
+        if (rwMethod is not null && getRw is not null)
+        {
+            using var h2 = new MonoMod.RuntimeDetour.ILHook(rwMethod, il => rwPatched = FastRenderBlackSystem.PatchDepthStencilInPlace(il, getRw));
+        }
+        if (!rbPatched || !rwPatched)
+        {
+            Console.WriteLine($"  FAIL: RenderBlack/RenderWalls DepthStencil ILHook failed (rb={rbPatched}, rw={rwPatched})");
             return false;
         }
 

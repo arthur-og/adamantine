@@ -29,10 +29,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --manifest-path native/Cargo.toml
-      - name: Build portable Windows DLL (runtime AVX2 dispatch)
+      - name: Build portable Windows DLL (runtime AVX2 dispatch, static CRT)
         shell: pwsh
         run: |
-          $env:RUSTFLAGS = "-C target-cpu=x86-64"
+          $env:RUSTFLAGS = "-C target-cpu=x86-64 -C target-feature=+crt-static"
           cargo build --release --manifest-path native/Cargo.toml
           New-Item -ItemType Directory -Force -Path mod/Native | Out-Null
           Copy-Item -Force native/target/release/adamantine.dll mod/Native/adamantine.dll
@@ -40,3 +40,15 @@ jobs:
         with:
           name: adamantine-windows-x86_64
           path: mod/Native/adamantine.dll
+
+  native-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path native/Cargo.toml
+      - run: ./scripts/build-native.sh --portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libadamantine-macos-arm64
+          path: mod/Native/libadamantine.dylib

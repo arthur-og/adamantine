@@ -180,8 +180,8 @@ public sealed class AdamantineConfig : ModConfig
     public bool SingleThreadLightScan { get; set; } = false;
 
     [Range(1, 16)]
-    [DefaultValue(4)]
-    public int SceneMetricsInterval { get; set; } = 4;
+    [DefaultValue(1)]
+    public int SceneMetricsInterval { get; set; } = 1;
 
     [Range(1, 12)]
     [DefaultValue(4)]

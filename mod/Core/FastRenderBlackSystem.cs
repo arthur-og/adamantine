@@ -7,6 +7,9 @@ using System.Runtime.InteropServices;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.GameContent.Liquid;
@@ -46,14 +49,19 @@ public sealed class FastRenderBlackSystem : ModSystem
     private static readonly int WaterGtQ = FindMinQuantizedGreater(WaterBrightnessThreshold);
     private static readonly int UnderworldLimitQ = FindMaxQuantizedUnder(0.2f);
 
-    private static Action<Main, bool>? _callDrawBlack;
-    private static Action<Main>? _callDrawWalls;
+    private static readonly MethodInfo? GetRenderBlackDssMethod =
+        typeof(FastRenderBlackSystem).GetMethod(nameof(GetRenderBlackDepthStencilState), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? GetRenderWallsDssMethod =
+        typeof(FastRenderBlackSystem).GetMethod(nameof(GetRenderWallsDepthStencilState), BindingFlags.Static | BindingFlags.Public);
+
     private static ModBiome? _sunkenSeaBiome;
     private static bool _sunkenSeaMissing;
     private static BlackSpan[] _spans = Array.Empty<BlackSpan>();
     private static int[] _rowSpanCounts = Array.Empty<int>();
     private static int[] _runStart = Array.Empty<int>();
 
+    internal static bool RenderBlackIlPatched { get; private set; }
+    internal static bool RenderWallsIlPatched { get; private set; }
     internal static long DrawBlackFrames { get; private set; }
     internal static long DrawBlackParallelFrames { get; private set; }
     internal static long DrawBlackSpans { get; private set; }
@@ -68,35 +76,13 @@ public sealed class FastRenderBlackSystem : ModSystem
             return;
 
         ResetStats();
+        RenderBlackIlPatched = false;
+        RenderWallsIlPatched = false;
         AdamantineConfig.RefreshCachedFlags();
         LightMapAccess.EnsureInitialized();
 
-        MethodInfo? drawBlackMethod = typeof(Main).GetMethod(
-            "DrawBlack",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        if (drawBlackMethod is not null)
-        {
-            _callDrawBlack = drawBlackMethod.CreateDelegate<Action<Main, bool>>();
-        }
-        else
-        {
-            Mod.Logger.Warn("[Adamantine] Could not bind Main.DrawBlack; RenderBlack DepthStencilState fix disabled.");
-        }
-
-        MethodInfo? drawWallsMethod = typeof(Main).GetMethod(
-            "DrawWalls",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        if (drawWallsMethod is not null)
-        {
-            _callDrawWalls = drawWallsMethod.CreateDelegate<Action<Main>>();
-        }
-        else
-        {
-            Mod.Logger.Warn("[Adamantine] Could not bind Main.DrawWalls; RenderWalls DepthStencilState fix disabled.");
-        }
-
-        On_Main.RenderBlack += OnRenderBlack;
-        On_Main.RenderWalls += OnRenderWalls;
+        IL_Main.RenderBlack += PatchRenderBlackDepthStencil;
+        IL_Main.RenderWalls += PatchRenderWallsDepthStencil;
         On_Main.DrawBlack += OnDrawBlack;
     }
 
@@ -121,16 +107,29 @@ public sealed class FastRenderBlackSystem : ModSystem
         }
     }
 
+    public override void OnWorldUnload()
+    {
+        if (Main.dedServ)
+            return;
+
+        if (_spans.Length > 8192)
+            _spans = Array.Empty<BlackSpan>();
+        if (_rowSpanCounts.Length > 512)
+            _rowSpanCounts = Array.Empty<int>();
+        if (_runStart.Length > 512)
+            _runStart = Array.Empty<int>();
+    }
+
     public override void Unload()
     {
         if (Main.dedServ)
             return;
 
-        On_Main.RenderBlack -= OnRenderBlack;
-        On_Main.RenderWalls -= OnRenderWalls;
+        IL_Main.RenderBlack -= PatchRenderBlackDepthStencil;
+        IL_Main.RenderWalls -= PatchRenderWallsDepthStencil;
         On_Main.DrawBlack -= OnDrawBlack;
-        _callDrawBlack = null;
-        _callDrawWalls = null;
+        RenderBlackIlPatched = false;
+        RenderWallsIlPatched = false;
         _sunkenSeaBiome = null;
         _sunkenSeaMissing = false;
         _spans = Array.Empty<BlackSpan>();
@@ -181,67 +180,67 @@ public sealed class FastRenderBlackSystem : ModSystem
         return 256;
     }
 
-    private static void OnRenderBlack(On_Main.orig_RenderBlack orig, Main self)
+    public static DepthStencilState GetRenderBlackDepthStencilState() =>
+        AdamantineConfig.FastRenderBlackEnabled
+            ? DepthStencilState.Default
+            : new DepthStencilState { DepthBufferEnable = true };
+
+    public static DepthStencilState GetRenderWallsDepthStencilState()
     {
-        if (!AdamantineConfig.FastRenderBlackEnabled || _callDrawBlack is null)
-        {
-            orig(self);
-            return;
-        }
+        if (!AdamantineConfig.FastRenderWallsEnabled)
+            return new DepthStencilState { DepthBufferEnable = true };
 
-        if (Main.drawToScreen)
-            return;
-
-        GraphicsDevice gd = self.GraphicsDevice;
-        gd.SetRenderTarget(self.blackTarget);
-        gd.DepthStencilState = DepthStencilState.Default;
-        gd.Clear(Color.Transparent);
-        Main.spriteBatch.Begin();
-        _callDrawBlack(self, false);
-        TimeLogger.DetailedDrawReset();
-        Main.spriteBatch.End();
-        TimeLogger.DetailedDrawTime(30);
-        gd.SetRenderTarget(null);
+        RenderWallsFrames++;
+        return DepthStencilState.Default;
     }
 
-    private static void OnRenderWalls(On_Main.orig_RenderWalls orig, Main self)
+    private static void PatchRenderBlackDepthStencil(ILContext il)
     {
-        if (!AdamantineConfig.FastRenderWallsEnabled || _callDrawWalls is null)
-        {
-            orig(self);
-            return;
-        }
+        if (GetRenderBlackDssMethod is not null)
+            RenderBlackIlPatched = PatchDepthStencilInPlace(il, GetRenderBlackDssMethod);
+    }
 
-        if (Main.drawToScreen)
-            return;
+    private static void PatchRenderWallsDepthStencil(ILContext il)
+    {
+        if (GetRenderWallsDssMethod is not null)
+            RenderWallsIlPatched = PatchDepthStencilInPlace(il, GetRenderWallsDssMethod);
+    }
 
-        GraphicsDevice gd = self.GraphicsDevice;
-        gd.SetRenderTarget(self.wallTarget);
-        gd.DepthStencilState = DepthStencilState.Default;
-        gd.Clear(Color.Transparent);
-        Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend);
-        Main.tileBatch.Begin();
-        if (Main.ignoreErrors)
+    /// <summary>
+    /// In-place 4-instruction swap (0 instructions added/removed):
+    ///   newobj DepthStencilState::.ctor()
+    ///   dup
+    ///   ldc.i4.1
+    ///   callvirt DepthStencilState::set_DepthBufferEnable(bool)
+    /// -> call replacementMethod; nop; nop; nop
+    /// Preserves all other mods' On_Main / IL_Main hooks on RenderBlack and RenderWalls.
+    /// </summary>
+    internal static bool PatchDepthStencilInPlace(ILContext il, MethodInfo replacement)
+    {
+        var instrs = il.Instrs;
+        for (int i = 0; i + 3 < instrs.Count; i++)
         {
-            try
+            if (instrs[i].OpCode == OpCodes.Newobj &&
+                instrs[i].Operand is MethodReference ctor &&
+                ctor.DeclaringType.FullName == "Microsoft.Xna.Framework.Graphics.DepthStencilState" &&
+                instrs[i + 1].OpCode == OpCodes.Dup &&
+                instrs[i + 2].OpCode == OpCodes.Ldc_I4_1 &&
+                instrs[i + 3].OpCode == OpCodes.Callvirt &&
+                instrs[i + 3].Operand is MethodReference setter &&
+                setter.Name == "set_DepthBufferEnable")
             {
-                _callDrawWalls(self);
-            }
-            catch (Exception ex)
-            {
-                TimeLogger.DrawException(ex);
+                instrs[i].OpCode = OpCodes.Call;
+                instrs[i].Operand = il.Import(replacement);
+                instrs[i + 1].OpCode = OpCodes.Nop;
+                instrs[i + 1].Operand = null;
+                instrs[i + 2].OpCode = OpCodes.Nop;
+                instrs[i + 2].Operand = null;
+                instrs[i + 3].OpCode = OpCodes.Nop;
+                instrs[i + 3].Operand = null;
+                return true;
             }
         }
-        else
-        {
-            _callDrawWalls(self);
-        }
-        TimeLogger.DetailedDrawReset();
-        Main.tileBatch.End();
-        Main.spriteBatch.End();
-        TimeLogger.DetailedDrawTime(32);
-        gd.SetRenderTarget(null);
-        RenderWallsFrames++;
+        return false;
     }
 
     private static void OnDrawBlack(On_Main.orig_DrawBlack orig, Main self, bool force)

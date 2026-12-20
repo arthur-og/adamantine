@@ -739,8 +739,8 @@ public sealed class FastScanSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetEffectiveMetricsInterval(AdamantineConfig? cfg)
     {
-        int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 4, 1, 16);
-        return LastMetricsMs > 3.0 ? Math.Min(interval * 2, 12) : interval;
+        int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 1, 1, 16);
+        return (interval > 1 && LastMetricsMs > 3.0) ? Math.Min(interval * 2, 12) : interval;
     }
 
     internal static bool ShouldDeferMiniMapForMetrics(

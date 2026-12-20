@@ -346,6 +346,9 @@ public sealed class FastAllocHooksSystem : ModSystem
 
     public static WeightedRandom<Color> GetClearedSandstormColors()
     {
+        if (!AdamantineConfig.MasterEnabled)
+            return new WeightedRandom<Color>(Main.rand);
+
         WeightedRandom<Color>? wr = _sandstormColors;
         if (wr is null)
         {
