@@ -128,9 +128,35 @@ internal static unsafe class NativeBridge
             Directory.CreateDirectory(outDir);
             string outPath = Path.Combine(outDir, fileName);
 
-            if (!File.Exists(outPath))
+            bool needsWrite = !File.Exists(outPath);
+            if (!needsWrite)
             {
-                File.WriteAllBytes(outPath, payload);
+                try
+                {
+                    needsWrite = new FileInfo(outPath).Length != payload.Length;
+                }
+                catch
+                {
+                    needsWrite = true;
+                }
+            }
+
+            if (needsWrite)
+            {
+                string tmpPath = Path.Combine(outDir, $"{fileName}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    File.WriteAllBytes(tmpPath, payload);
+                    File.Move(tmpPath, outPath, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(outPath))
+                {
+                    // Another concurrent tModLoader instance won the atomic rename race.
+                }
+                finally
+                {
+                    try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { /* ignore */ }
+                }
             }
 
             return TryLoadFromPath(outPath, fileName, out error);

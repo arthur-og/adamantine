@@ -103,6 +103,18 @@ public sealed class FastAllocHooksSystem : ModSystem
     internal static bool WallLoadFastActive { get; private set; }
     internal static long WallCulled { get; private set; }
 
+    public override void OnWorldUnload()
+    {
+        if (Main.dedServ)
+            return;
+
+        if (_wallLoaded is not null)
+            Array.Clear(_wallLoaded, 0, _wallLoaded.Length);
+        _sandstormColors = null;
+        _wallGridValid = false;
+        _wallColors = null;
+    }
+
     public override void Load()
     {
         if (Main.dedServ)
@@ -365,12 +377,26 @@ public sealed class FastAllocHooksSystem : ModSystem
 
         int lx = x - _wallAx;
         int ly = y - _wallAy;
-        if ((uint)lx >= (uint)_wallAw || (uint)ly >= (uint)_wallAh)
+        // Lighting.GetCornerColors blends the 3x3 neighborhood (x-1..x+1, y-1..y+1);
+        // only skip when all 9 cells are pitch-black so lit edges preserve smooth falloff.
+        if (lx < 1 || lx >= _wallAw - 1 || ly < 1 || ly >= _wallAh - 1)
             return false;
 
         ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
-        if (!LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _wallMapH, _wallGb))
+        int h = _wallMapH;
+        float gb = _wallGb;
+        if (!LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, h, gb) ||
+            !LightMapAccess.IsTilePitchBlack(ref cBase, lx - 1, ly - 1, h, gb) ||
+            !LightMapAccess.IsTilePitchBlack(ref cBase, lx - 1, ly, h, gb) ||
+            !LightMapAccess.IsTilePitchBlack(ref cBase, lx - 1, ly + 1, h, gb) ||
+            !LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly - 1, h, gb) ||
+            !LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly + 1, h, gb) ||
+            !LightMapAccess.IsTilePitchBlack(ref cBase, lx + 1, ly - 1, h, gb) ||
+            !LightMapAccess.IsTilePitchBlack(ref cBase, lx + 1, ly, h, gb) ||
+            !LightMapAccess.IsTilePitchBlack(ref cBase, lx + 1, ly + 1, h, gb))
+        {
             return false;
+        }
 
         WallCulled++;
         return true;
@@ -393,7 +419,7 @@ public sealed class FastAllocHooksSystem : ModSystem
             return false;
 
         Tile center = Main.tile[x, y];
-        if (!center.HasTile)
+        if (!center.HasTile || center.IsActuated || center.BlockType != BlockType.Solid)
             return false;
 
         ushort type = center.TileType;

@@ -58,6 +58,29 @@ public sealed class FastDustSystem : ModSystem
         _goreTick = 0;
     }
 
+    private static void ComputeExpandedViewBounds(
+        float pad,
+        out float minX,
+        out float minY,
+        out float maxX,
+        out float maxY)
+    {
+        float scrW = Main.screenWidth;
+        float scrH = Main.screenHeight;
+        float extraX = 0f;
+        float extraY = 0f;
+        Microsoft.Xna.Framework.Vector2 zoom = Main.GameViewMatrix.Zoom;
+        if (zoom.X > 0.05f && zoom.X < 1f)
+            extraX = scrW * 0.5f * (1f / zoom.X - 1f);
+        if (zoom.Y > 0.05f && zoom.Y < 1f)
+            extraY = scrH * 0.5f * (1f / zoom.Y - 1f);
+
+        minX = Main.screenPosition.X - pad - extraX;
+        minY = Main.screenPosition.Y - pad - extraY;
+        maxX = Main.screenPosition.X + scrW + pad + extraX;
+        maxY = Main.screenPosition.Y + scrH + pad + extraY;
+    }
+
     public override void PreUpdateGores()
     {
         if (Main.dedServ || !AdamantineConfig.FastGoreCullingEnabled)
@@ -68,11 +91,8 @@ public sealed class FastDustSystem : ModSystem
 
         var cfg = AdamantineConfig.Instance;
         float pad = (cfg?.DustCullPaddingPx ?? 240f) + GoreExtraPaddingPx;
-        CullOffScreenGore(
-            Main.screenPosition.X - pad,
-            Main.screenPosition.Y - pad,
-            Main.screenPosition.X + Main.screenWidth + pad,
-            Main.screenPosition.Y + Main.screenHeight + pad);
+        ComputeExpandedViewBounds(pad, out float minX, out float minY, out float maxX, out float maxY);
+        CullOffScreenGore(minX, minY, maxX, maxY);
     }
 
     public override void PreUpdateDusts()
@@ -85,11 +105,12 @@ public sealed class FastDustSystem : ModSystem
 
         var cfg = AdamantineConfig.Instance;
         float pad = cfg?.DustCullPaddingPx ?? 240f;
+        ComputeExpandedViewBounds(pad, out float minX, out float minY, out float maxX, out float maxY);
         CullAndCapDust(
-            Main.screenPosition.X - pad,
-            Main.screenPosition.Y - pad,
-            Main.screenPosition.X + Main.screenWidth + pad,
-            Main.screenPosition.Y + Main.screenHeight + pad,
+            minX,
+            minY,
+            maxX,
+            maxY,
             cfg?.MaxOnScreenCosmeticDust ?? 2400,
             _protectedBitset,
             _hasProtectedDust);

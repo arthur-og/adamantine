@@ -53,6 +53,26 @@ public sealed class ClientGpuBenchSystem : ModSystem
         }
     }
 
+    public override void OnWorldUnload()
+    {
+        if (Main.dedServ || !_active || _exitOnFinish)
+            return;
+
+        _active = false;
+        _samplesMs = null;
+        if (_hooked)
+        {
+            Main.QueueMainThreadAction(static () =>
+            {
+                if (_hooked && !_active)
+                {
+                    On_Main.DoDraw -= OnDoDraw;
+                    _hooked = false;
+                }
+            });
+        }
+    }
+
     public override void Unload()
     {
         if (_hooked)
@@ -197,8 +217,14 @@ public sealed class ClientGpuBenchSystem : ModSystem
         {
             if (_hooked)
             {
-                On_Main.DoDraw -= OnDoDraw;
-                _hooked = false;
+                Main.QueueMainThreadAction(static () =>
+                {
+                    if (_hooked && !_active)
+                    {
+                        On_Main.DoDraw -= OnDoDraw;
+                        _hooked = false;
+                    }
+                });
             }
             if (!Main.gameMenu)
             {
@@ -242,7 +268,11 @@ public sealed class ClientGpuBenchSystem : ModSystem
 
     private static (long RssMb, long SwapMb) ReadProcessMemoryMb()
     {
-        long rssMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
+        long rssMb;
+        using (var proc = Process.GetCurrentProcess())
+        {
+            rssMb = proc.WorkingSet64 / (1024 * 1024);
+        }
         long swapMb = 0;
 
         if (OperatingSystem.IsLinux())

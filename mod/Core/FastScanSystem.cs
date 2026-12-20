@@ -147,6 +147,8 @@ public sealed class FastScanSystem : ModSystem
     internal static double AvgMiniMapMs { get; private set; }
     internal static double PeakMiniMapMs { get; private set; }
 
+    private static int _exportInUse;
+
     // Throttle state
     private static int _metricsTick;
     private static int _metricsLastTileX = int.MinValue;
@@ -186,6 +188,7 @@ public sealed class FastScanSystem : ModSystem
         On_TileLightScanner.ExportTo += OnExportTo;
         On_SceneMetrics.ScanAndExportToMain += OnScanMetrics;
         On_SceneMetrics.ExportTileCountsToMain += OnExportTileCounts;
+        System.Threading.Volatile.Write(ref _exportInUse, 0);
 
         MethodInfo? exportMiniMap = typeof(LightingEngine).GetMethod(
             "ExportToMiniMap",
@@ -200,10 +203,47 @@ public sealed class FastScanSystem : ModSystem
         }
     }
 
+    public override void OnWorldLoad()
+    {
+        if (Main.dedServ)
+            return;
+
+        ResetWorldThrottleState();
+    }
+
+    public override void OnWorldUnload()
+    {
+        if (Main.dedServ)
+            return;
+
+        ResetWorldThrottleState();
+    }
+
+    private static void ResetWorldThrottleState()
+    {
+        _metricsTick = 0;
+        _metricsLastTileX = int.MinValue;
+        _metricsLastTileY = int.MinValue;
+        _metricsLastWorldId = int.MinValue;
+        _metricsLastPlayer = -1;
+        _metricsLastOreFinder = false;
+        _metricsDirty = true;
+
+        _miniMapTick = 0;
+        _miniMapDeferredForMetrics = false;
+        _miniMapLastTileX = int.MinValue;
+        _miniMapLastTileY = int.MinValue;
+        _miniMapLastWorldId = int.MinValue;
+        _miniMapDirty = true;
+    }
+
     public override void Unload()
     {
         if (Main.dedServ)
             return;
+
+        ResetWorldThrottleState();
+        System.Threading.Volatile.Write(ref _exportInUse, 0);
 
         _miniMapHook?.Dispose();
         _miniMapHook = null;
@@ -829,7 +869,7 @@ public sealed class FastScanSystem : ModSystem
             return false;
 
         MapTile[,]? mapTiles = _getWorldMapTiles!(worldMap);
-        if (mapTiles is null || !LightMapAccess.TryGetMapBuffers(map, out Vector3[] colors, out _, out _, out int mapH))
+        if (mapTiles is null || !LightMapAccess.TryGetMapBuffers(map, out Vector3[] colors, out _, out int mapW, out int mapH))
             return false;
 
         Rectangle area = new Rectangle(activeArea.X + 28, activeArea.Y + 28, activeArea.Width - 56, activeArea.Height - 56);
@@ -852,6 +892,10 @@ public sealed class FastScanSystem : ModSystem
         int ay = activeArea.Y;
         int maxX = mapTiles.GetLength(0);
         int maxY = mapTiles.GetLength(1);
+        if (area.Left < ax || area.Top < ay || area.Right > ax + mapW || area.Bottom > ay + mapH)
+            return false;
+        if ((long)mapW * mapH > colors.Length)
+            return false;
         if (area.Right > maxX || area.Bottom > maxY)
             return false;
 
@@ -935,58 +979,71 @@ public sealed class FastScanSystem : ModSystem
                 _setDrawInvisibleWalls!(self, options.DrawInvisibleWalls);
                 if (xStart < xEnd && yStart <= yEndInclusive)
                 {
-                    _ctxScanner = self;
-                    _ctxColors = colors;
-                    _ctxMask = mask;
-                    _ctxAreaX = area.X;
-                    _ctxAreaY = area.Y;
-                    _ctxYStart = yStart;
-                    _ctxYEndInclusive = yEndInclusive;
-                    _ctxMapHeight = mapH;
-                    _ctxMaxTilesX = Main.maxTilesX;
-                    _ctxMaxTilesY = Main.maxTilesY;
-                    _ctxDrawInvisWalls = options.DrawInvisibleWalls;
-                    _ctxSurfaceY = (int)Main.worldSurface;
-                    _ctxUnderworldY = Main.UnderworldLayer;
-                    _ctxTileLighted = Main.tileLighted;
-                    _ctxTileNoSunLight = Main.tileNoSunLight;
-                    _ctxTileBlockLight = Main.tileBlockLight;
-                    _ctxWallLight = Main.wallLight;
-                    _ctxAllowLightInWater = TileID.Sets.AllowLightInWater;
-                    _ctxNonEmissiveWall = _nonEmissiveWall;
-                    bool herosActive = _getHerosLightStrength is not null && _getHerosLightStrength() > 0;
-                    _ctxAllowZeroSkip = !_hasGlobalWallModifyLight && !herosActive && _nonEmissiveWall is not null;
-                    LastFrameZeroSkipActive = _ctxAllowZeroSkip;
-                    _ctxWaterEmitsLight = IsWaterStyleEmissive(Main.waterStyle);
-                    _ctxAllowSurfaceSkip = _ctxAllowZeroSkip &&
-                                           _ctxWallLight is not null &&
-                                           _ctxWallLight.Length > 0 &&
-                                           _ctxWallLight[0];
-                    float sMul = 1f - Main.shimmerDarken;
-                    _ctxSkyLight = new Vector3(
-                        MathF.Max(0f, (Main.tileColor.R / 255f) * sMul),
-                        MathF.Max(0f, (Main.tileColor.G / 255f) * sMul),
-                        MathF.Max(0f, (Main.tileColor.B / 255f) * sMul));
-                    float hell = 0.55f + (float)Math.Sin(Main.GlobalTimeWrappedHourly * 2f) * 0.08f;
-                    _ctxHellLight = new Vector3(hell, hell * 0.6f, hell * 0.2f);
-                    _scanZeroSkippedFrame = 0;
+                    if (System.Threading.Interlocked.CompareExchange(ref _exportInUse, 1, 0) != 0)
+                    {
+                        orig(self, area, outputMap!, options);
+                        return;
+                    }
+                    try
+                    {
+                        _ctxScanner = self;
+                        _ctxColors = colors;
+                        _ctxMask = mask;
+                        _ctxAreaX = area.X;
+                        _ctxAreaY = area.Y;
+                        _ctxYStart = yStart;
+                        _ctxYEndInclusive = yEndInclusive;
+                        _ctxMapHeight = mapH;
+                        _ctxMaxTilesX = Main.maxTilesX;
+                        _ctxMaxTilesY = Main.maxTilesY;
+                        _ctxDrawInvisWalls = options.DrawInvisibleWalls;
+                        _ctxSurfaceY = (int)Main.worldSurface;
+                        _ctxUnderworldY = Main.UnderworldLayer;
+                        _ctxTileLighted = Main.tileLighted;
+                        _ctxTileNoSunLight = Main.tileNoSunLight;
+                        _ctxTileBlockLight = Main.tileBlockLight;
+                        _ctxWallLight = Main.wallLight;
+                        _ctxAllowLightInWater = TileID.Sets.AllowLightInWater;
+                        _ctxNonEmissiveWall = _nonEmissiveWall;
+                        bool herosActive = _getHerosLightStrength is not null && _getHerosLightStrength() > 0;
+                        _ctxAllowZeroSkip = !_hasGlobalWallModifyLight && !herosActive && _nonEmissiveWall is not null;
+                        LastFrameZeroSkipActive = _ctxAllowZeroSkip;
+                        _ctxWaterEmitsLight = IsWaterStyleEmissive(Main.waterStyle);
+                        _ctxAllowSurfaceSkip = _ctxAllowZeroSkip &&
+                                               !Main.remixWorld &&
+                                               _ctxWallLight is not null &&
+                                               _ctxWallLight.Length > 0 &&
+                                               _ctxWallLight[0];
+                        float sMul = 1f - Main.shimmerDarken;
+                        _ctxSkyLight = new Vector3(
+                            MathF.Max(0f, (Main.tileColor.R / 255f) * sMul),
+                            MathF.Max(0f, (Main.tileColor.G / 255f) * sMul),
+                            MathF.Max(0f, (Main.tileColor.B / 255f) * sMul));
+                        float hell = 0.55f + (float)Math.Sin(Main.GlobalTimeWrappedHourly * 2f) * 0.08f;
+                        _ctxHellLight = new Vector3(hell, hell * 0.6f, hell * 0.2f);
+                        _scanZeroSkippedFrame = 0;
 
-                    if (singleThread || prev)
-                        ExportColumns(xStart, xEnd, null);
-                    else
-                        FastParallel.For(xStart, xEnd, ExportColumnsAction);
+                        if (singleThread || prev)
+                            ExportColumns(xStart, xEnd, null);
+                        else
+                            FastParallel.For(xStart, xEnd, ExportColumnsAction);
 
-                    ScanZeroSkipped += _scanZeroSkippedFrame;
-                    ScanTotalTiles += (long)(xEnd - xStart) * (yEndInclusive - yStart + 1);
-                    _ctxScanner = null;
-                    _ctxColors = null;
-                    _ctxMask = null;
-                    _ctxTileLighted = null;
-                    _ctxTileNoSunLight = null;
-                    _ctxTileBlockLight = null;
-                    _ctxWallLight = null;
-                    _ctxAllowLightInWater = null;
-                    _ctxNonEmissiveWall = null;
+                        ScanZeroSkipped += _scanZeroSkippedFrame;
+                        ScanTotalTiles += (long)(xEnd - xStart) * (yEndInclusive - yStart + 1);
+                    }
+                    finally
+                    {
+                        _ctxScanner = null;
+                        _ctxColors = null;
+                        _ctxMask = null;
+                        _ctxTileLighted = null;
+                        _ctxTileNoSunLight = null;
+                        _ctxTileBlockLight = null;
+                        _ctxWallLight = null;
+                        _ctxAllowLightInWater = null;
+                        _ctxNonEmissiveWall = null;
+                        System.Threading.Volatile.Write(ref _exportInUse, 0);
+                    }
                 }
                 ScanFastFrames++;
             }
@@ -1026,14 +1083,20 @@ public sealed class FastScanSystem : ModSystem
             int tt = tile.TileType;
             if ((uint)tt < (uint)tileBlockLight.Length && tileBlockLight[tt] &&
                 (!tile.IsTileInvisible || drawInvis) &&
-                tt != 131 && !tile.IsActuated && tile.Slope == SlopeType.Solid)
+                tt != 131 && !tile.IsActuated && !tile.IsHalfBlock && tile.Slope == SlopeType.Solid)
             {
                 return LightMaskMode.Solid;
             }
         }
 
-        if (tile.LiquidAmount > 128 && tile.LiquidType != LiquidID.Lava)
-            return tile.LiquidType == LiquidID.Honey ? LightMaskMode.Honey : LightMaskMode.Water;
+        if (tile.LiquidAmount > 128)
+        {
+            int lt = tile.LiquidType;
+            if (lt == LiquidID.Water)
+                return LightMaskMode.Water;
+            if (lt == LiquidID.Honey)
+                return LightMaskMode.Honey;
+        }
 
         return LightMaskMode.None;
     }
@@ -1081,7 +1144,7 @@ public sealed class FastScanSystem : ModSystem
         for (int x = xFromInclusive; x < xToExclusive; x++)
         {
             int colBase = (x - ax) * mapH - ay;
-            bool colAllInterior = (uint)(x - 1) < (uint)maxX2 && yStart >= 1 && yEndInclusive <= maxY2;
+            bool colAllInterior = maxX2 > 0 && maxY2 > 0 && (uint)(x - 1) < (uint)maxX2 && yStart >= 1 && yEndInclusive <= maxY2;
 
             // Band 1: Surface (y <= surfaceY)
             for (int y = yStart; y <= surfEnd; y++)
@@ -1113,8 +1176,8 @@ public sealed class FastScanSystem : ModSystem
                                 continue;
                             }
                         }
-                        else if ((tile.LiquidAmount == 0 || tile.LiquidType == LiquidID.Water) &&
-                                 tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && !tile.IsTileInvisible)
+                        else if ((tile.LiquidAmount == 0 || (tile.LiquidType == LiquidID.Water && !waterEmitsLight)) &&
+                                 !tile.IsActuated && tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && !tile.IsTileInvisible)
                         {
                             int tt = tile.TileType;
                             if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt] &&
@@ -1161,7 +1224,7 @@ public sealed class FastScanSystem : ModSystem
                                 continue;
                             }
                         }
-                        else if (tile.LiquidAmount == 0 || tile.LiquidType == LiquidID.Water)
+                        else if (tile.LiquidAmount == 0 || (tile.LiquidType == LiquidID.Water && !waterEmitsLight))
                         {
                             int tt = tile.TileType;
                             if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt])
@@ -1208,8 +1271,8 @@ public sealed class FastScanSystem : ModSystem
                                 continue;
                             }
                         }
-                        else if ((tile.LiquidAmount == 0 || tile.LiquidType == LiquidID.Water) &&
-                                 tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && tileNoSunLight is not null)
+                        else if ((tile.LiquidAmount == 0 || (tile.LiquidType == LiquidID.Water && !waterEmitsLight)) &&
+                                 !tile.IsActuated && tile.Slope == SlopeType.Solid && !tile.IsHalfBlock && !tile.IsTileInvisible && tileNoSunLight is not null)
                         {
                             int tt = tile.TileType;
                             if ((uint)tt < (uint)tileLightedLen && !tileLighted![tt] &&
@@ -1512,7 +1575,8 @@ public sealed class FastScanSystem : ModSystem
                                 for (int by = tile.TileFrameY; by >= 54; by -= 54)
                                     banner += 111;
                                 int itemId = Item.BannerToItem(banner);
-                                if (Utils.IndexInRange(bannerStrength, itemId) && bannerStrength[itemId].Enabled)
+                                if (Utils.IndexInRange(bannerStrength, itemId) && bannerStrength[itemId].Enabled &&
+                                    (uint)banner < (uint)npcBannerBuff.Length)
                                 {
                                     npcBannerBuff[banner] = true;
                                     self.hasBanner = true;
@@ -1638,6 +1702,12 @@ public sealed class FastScanSystem : ModSystem
 
     private static void OnExportTileCounts(On_SceneMetrics.orig_ExportTileCountsToMain orig, SceneMetrics self)
     {
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            orig(self);
+            return;
+        }
+
         long t0 = Stopwatch.GetTimestamp();
         orig(self);
         double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;

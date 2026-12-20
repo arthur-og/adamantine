@@ -158,8 +158,15 @@ public sealed class FastSlicedTileSystem : ModSystem
             }
 
             Vector3[] slices = drawData.colorSlices;
-            FastColorSliceSystem.FillColor9SliceVecFlat(
-                tileX, tileY, slices, ax, ay, aw, ah, awM2, ahM2, colors, mapH, Lighting.GlobalBrightness);
+            if (AdamantineConfig.FastColorSliceEnabled)
+            {
+                FastColorSliceSystem.FillColor9SliceVecFlat(
+                    tileX, tileY, slices, ax, ay, aw, ah, awM2, ahM2, colors, mapH, Lighting.GlobalBrightness);
+            }
+            else
+            {
+                Lighting.GetColor9Slice(tileX, tileY, ref slices);
+            }
 
             Color c0 = ComputeSlicedColor(slices[0], center, tint, hasTint, actuated, shines, type);
             Color c1 = ComputeSlicedColor(slices[1], center, tint, hasTint, actuated, shines, type);
@@ -212,8 +219,15 @@ public sealed class FastSlicedTileSystem : ModSystem
             }
 
             Vector3[] slices = drawData.colorSlices;
-            FastColorSliceSystem.FillColor4SliceVecFlat(
-                tileX, tileY, slices, ax, ay, aw, ah, awM2, ahM2, colors, mapH, Lighting.GlobalBrightness);
+            if (AdamantineConfig.FastColorSliceEnabled)
+            {
+                FastColorSliceSystem.FillColor4SliceVecFlat(
+                    tileX, tileY, slices, ax, ay, aw, ah, awM2, ahM2, colors, mapH, Lighting.GlobalBrightness);
+            }
+            else
+            {
+                Lighting.GetColor4Slice(tileX, tileY, ref slices);
+            }
 
             Color c0 = ComputeSlicedColor(slices[0], center, tint, hasTint, actuated, shines, type);
             Color c1 = ComputeSlicedColor(slices[1], center, tint, hasTint, actuated, shines, type);
@@ -270,9 +284,9 @@ public sealed class FastSlicedTileSystem : ModSystem
         else if (shines)
             Main.shine(ref v, typeCache);
 
-        int r = Math.Min((int)(v.X * 255f), 255);
-        int g = Math.Min((int)(v.Y * 255f), 255);
-        int b = Math.Min((int)(v.Z * 255f), 255);
+        int r = Math.Clamp((int)(v.X * 255f), 0, 255);
+        int g = Math.Clamp((int)(v.Y * 255f), 0, 255);
+        int b = Math.Clamp((int)(v.Z * 255f), 0, 255);
         return new Color
         {
             PackedValue = unchecked((uint)(r | (g << 8) | (b << 16) | -16777216)),

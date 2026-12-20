@@ -52,6 +52,14 @@ public sealed class FastLiquidSystem : ModSystem
     private static readonly MethodInfo? DrawTileInWaterFastMethod =
         typeof(FastLiquidSystem).GetMethod(nameof(DrawTileInWaterFast), BindingFlags.Static | BindingFlags.Public);
 
+    public override void OnWorldUnload()
+    {
+        if (Main.dedServ)
+            return;
+
+        ResetDedupState();
+    }
+
     public override void Load()
     {
         if (Main.dedServ)

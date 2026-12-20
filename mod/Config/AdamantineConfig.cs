@@ -103,6 +103,7 @@ public sealed class AdamantineConfig : ModConfig
         FastLiquidSystem.InvalidateDedup();
         LightMapAccess.InvalidateGridCache();
         PCoreAffinitySystem.SyncMasterState(enabled && (cfg?.EnableMainThreadPCorePin ?? true));
+        Adamantine.SyncLowLatencyGc(enabled && (cfg?.EnableLowLatencyGc ?? false));
     }
 
     internal static void SetShowToggleButton(bool show)
@@ -218,9 +219,10 @@ public sealed class AdamantineConfig : ModConfig
     {
         Instance = this;
         RefreshCachedFlags();
+        Adamantine.SyncLowLatencyGc(EnableAdamantine && EnableLowLatencyGc);
         if (NativeBridge.IsReady)
         {
-            EngineHost.ReconfigureWorkers((uint)WorkerThreads);
+            EngineHost.ReconfigureWorkers((uint)System.Math.Clamp(WorkerThreads, 1, 8));
         }
     }
 
@@ -229,10 +231,13 @@ public sealed class AdamantineConfig : ModConfig
         Instance = this;
         RefreshCachedFlags();
         FastScanSystem.InvalidateCaches();
+        FastLiquidSystem.InvalidateDedup();
+        LightMapAccess.InvalidateGridCache();
         PCoreAffinitySystem.SyncMasterState(EnableAdamantine && EnableMainThreadPCorePin);
+        Adamantine.SyncLowLatencyGc(EnableAdamantine && EnableLowLatencyGc);
         if (NativeBridge.IsReady)
         {
-            EngineHost.ReconfigureWorkers((uint)WorkerThreads);
+            EngineHost.ReconfigureWorkers((uint)System.Math.Clamp(WorkerThreads, 1, 8));
         }
     }
 }

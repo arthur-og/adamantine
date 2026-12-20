@@ -68,6 +68,14 @@ public sealed class FastWeatherSystem : ModSystem
             return;
         }
 
+        // Delegate to vanilla when zoomed out so expanded viewport edges are never clipped.
+        Vector2 zoom = Main.GameViewMatrix.Zoom;
+        if (zoom.X < 1f || zoom.Y < 1f)
+        {
+            orig(self);
+            return;
+        }
+
         // Skip 600-slot rain array scan on 15/16 frames during clear weather (periodic probe catches modded rain).
         if (!Main.raining && _lastActiveRain == 0 && (++_clearProbeTick & 15) != 0)
         {
@@ -75,7 +83,7 @@ public sealed class FastWeatherSystem : ModSystem
             return;
         }
 
-        bool shouldUpdate = self.IsActive || Main.netMode == NetmodeID.MultiplayerClient;
+        bool shouldUpdate = !Main.gamePaused && (self.IsActive || Main.netMode == NetmodeID.MultiplayerClient);
         bool gameMenu = Main.gameMenu;
         Texture2D? vanillaRainTex = TextureAssets.Rain?.Value;
         WaterStylesLoader? waterStyles = null;

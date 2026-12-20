@@ -44,6 +44,12 @@ public sealed class SteamPresenceSystem : ModSystem
             }
         }
         _lastLobbyId = 0;
+        _countdown = 0;
+    }
+
+    public override void OnWorldLoad()
+    {
+        _countdown = 0;
     }
 
     public override void OnWorldUnload()
@@ -69,7 +75,7 @@ public sealed class SteamPresenceSystem : ModSystem
             return;
 
         var cfg = AdamantineConfig.Instance;
-        if (cfg is not null && !cfg.EnableSteamPresenceFix)
+        if (!AdamantineConfig.MasterEnabled || (cfg is not null && !cfg.EnableSteamPresenceFix))
         {
             Status = "Disabled";
             return;

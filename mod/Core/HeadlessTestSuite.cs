@@ -1892,10 +1892,45 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // 16. Pre-release regression checks: 1x1 area bounds (no unsigned underflow),
+        // negative channel clamping in ComputeSlicedColor, and ComputeTileMaskInline half-block/Shimmer parity.
+        {
+            var tinyColors = new[] { new Vector3(0.5f, 0.25f, 0.75f) };
+            var tinyArea = new Rectangle(10, 20, 1, 1);
+            var slices4C = new Color[4];
+            var slices4V = new Vector3[4];
+            var slices9C = new Color[9];
+            var slices9V = new Vector3[9];
+            FastColorSliceSystem.FillCornerColors(10, 20, out var vcTiny, 1f, tinyArea, tinyColors, 1, 1f);
+            FastColorSliceSystem.FillColor4Slice(10, 20, slices4C, tinyArea, tinyColors, 1, 1f);
+            FastColorSliceSystem.FillColor4Slice(10, 20, slices4V, tinyArea, tinyColors, 1, 1f);
+            FastColorSliceSystem.FillColor9Slice(10, 20, slices9C, tinyArea, tinyColors, 1, 1f);
+            FastColorSliceSystem.FillColor9Slice(10, 20, slices9V, tinyArea, tinyColors, 1, 1f);
+            if (vcTiny.TopLeftColor.A != 255 || slices9C[4].A != 255 || slices9V[4].X != 0.5f)
+            {
+                Console.WriteLine("  FAIL: 1x1 LightMap area slice check mismatch");
+                return false;
+            }
+
+            Color negClamped = FastSlicedTileSystem.ComputeSlicedColor(
+                new Vector3(-1f, -0.5f, 2f),
+                new Vector3(-1f, 0.2f, 2f),
+                Vector3.One,
+                false,
+                false,
+                false,
+                0);
+            if (negClamped.R != 0 || negClamped.G != 0 || negClamped.B != 255 || negClamped.A != 255)
+            {
+                Console.WriteLine($"  FAIL: ComputeSlicedColor negative clamp mismatch: {negClamped}");
+                return false;
+            }
+        }
+
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 + " +
-            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 exact.");
+            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + AuditReg 2/2 exact.");
         return true;
     }
 

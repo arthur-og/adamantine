@@ -75,6 +75,11 @@ public sealed class FastLightSystem : ModSystem
         }
     }
 
+    public override void OnWorldUnload()
+    {
+        LightMapAccess.InvalidateGridCache();
+    }
+
     public override void Unload()
     {
         if (!Main.dedServ)

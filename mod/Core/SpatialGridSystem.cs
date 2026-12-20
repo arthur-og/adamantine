@@ -30,11 +30,17 @@ public sealed class SpatialGridSystem : ModSystem
     internal static int LastActiveNpcCount { get; private set; }
     internal static int CustomCollidingProjectileTypes { get; private set; }
 
+    private static bool _hasGlobalCollidingHook;
+
     public override void Load()
     {
+        if (Main.dedServ)
+            return;
+
         _npcScratch = new AdmNpcBounds[Main.maxNPCs];
         _bitsets = new ulong[GridW * GridH * WordsPerCell];
         _hasCustomColliding = null;
+        _hasGlobalCollidingHook = false;
         _hasValidGrid = false;
         RebuiltTicks = 0;
         LastActiveNpcCount = 0;
@@ -43,6 +49,9 @@ public sealed class SpatialGridSystem : ModSystem
 
     public override void PostSetupContent()
     {
+        if (Main.dedServ)
+            return;
+
         int count = ProjectileLoader.ProjectileCount;
         bool[] custom = new bool[count];
         int flagged = 0;
@@ -69,6 +78,32 @@ public sealed class SpatialGridSystem : ModSystem
 
         _hasCustomColliding = custom;
         CustomCollidingProjectileTypes = flagged;
+
+        // If any GlobalProjectile overrides Colliding, hitbox-only bounds culling is unsafe.
+        _hasGlobalCollidingHook = false;
+        FieldInfo? hookField = typeof(ProjectileLoader).GetField(
+            "HookColliding",
+            BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        if (hookField?.GetValue(null) is object hookList)
+        {
+            MethodInfo? enumerate = hookList.GetType().GetMethod("Enumerate", Type.EmptyTypes);
+            if (enumerate is not null)
+            {
+                object? enumerator = enumerate.Invoke(hookList, null);
+                if (enumerator is not null)
+                {
+                    MethodInfo? moveNext = enumerator.GetType().GetMethod("MoveNext", Type.EmptyTypes);
+                    if (moveNext is not null && moveNext.Invoke(enumerator, null) is true)
+                        _hasGlobalCollidingHook = true;
+                }
+            }
+        }
+    }
+
+    public override void OnWorldUnload()
+    {
+        _hasValidGrid = false;
+        LastActiveNpcCount = 0;
     }
 
     public override void Unload()
@@ -76,15 +111,19 @@ public sealed class SpatialGridSystem : ModSystem
         _npcScratch = null;
         _bitsets = null;
         _hasCustomColliding = null;
+        _hasGlobalCollidingHook = false;
         _hasValidGrid = false;
     }
 
     /// <summary>
     /// Returns true only for projectiles whose collision is strictly bounded by proj.Hitbox
-    /// (excludes modded lasers/whips overriding ModProjectile.Colliding).
+    /// (excludes modded lasers/whips overriding ModProjectile.Colliding or GlobalProjectile.Colliding).
     /// </summary>
     internal static bool CanUseFastBounds(Projectile proj)
     {
+        if (_hasGlobalCollidingHook)
+            return false;
+
         bool[]? custom = _hasCustomColliding;
         if (custom is null)
             return false;
@@ -96,17 +135,18 @@ public sealed class SpatialGridSystem : ModSystem
     public override unsafe void PreUpdateProjectiles()
     {
         _hasValidGrid = false;
+        if (Main.dedServ)
+            return;
+
         var cfg = AdamantineConfig.Instance;
-        if (!AdamantineConfig.MasterEnabled || (cfg is not null && !cfg.EnableSpatialGrid) || !EngineHost.IsInitialized)
+        if (!AdamantineConfig.MasterEnabled || cfg is null || !cfg.EnableSpatialGrid || !EngineHost.IsInitialized)
             return;
 
         if (_npcScratch is null || _bitsets is null)
             return;
 
-        // Anchor grid around current camera (or active player on client)
-        Vector2 center = Main.dedServ
-            ? Vector2.Zero
-            : Main.screenPosition + new Vector2(Main.screenWidth * 0.5f, Main.screenHeight * 0.5f);
+        // Anchor grid around current camera on client
+        Vector2 center = Main.screenPosition + new Vector2(Main.screenWidth * 0.5f, Main.screenHeight * 0.5f);
 
         _originX = center.X - (GridW * CellSize * 0.5f);
         _originY = center.Y - (GridH * CellSize * 0.5f);

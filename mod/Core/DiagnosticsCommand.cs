@@ -131,6 +131,7 @@ public sealed class DiagnosticsCommand : ModCommand
             case "liquid" when args.Length >= 2 && config is not null:
                 config.EnableFastLiquid = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
                 AdamantineConfig.RefreshCachedFlags();
+                FastLiquidSystem.InvalidateDedup();
                 FastLiquidSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastLiquid = {config.EnableFastLiquid} (stats reset)", Color.LightGreen);
                 break;

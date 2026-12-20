@@ -277,6 +277,37 @@ fn ffi_lifecycle_and_error_guards() {
             ),
             ADM_ERR_INVALID_DIM
         );
+        // Oversized dimension (> MAX_LIGHT_DIM) must fail safely instead of overflowing/aborting
+        assert_eq!(
+            adm_light_blur(
+                st,
+                colors.as_mut_ptr(),
+                mask.as_ptr(),
+                decays.as_ptr(),
+                100_000,
+                100_000,
+                1,
+                0.0
+            ),
+            ADM_ERR_INVALID_DIM
+        );
+        // Subnormal cell_size (1.0 / cell_size == inf) must fail safely
+        let mut dummy_bits = [0u64; 4];
+        assert_eq!(
+            adm_spatial_rebuild(
+                st,
+                std::ptr::null(),
+                0,
+                0.0,
+                0.0,
+                1.0e-42,
+                1,
+                1,
+                dummy_bits.as_mut_ptr(),
+                4
+            ),
+            ADM_ERR_INVALID_DIM
+        );
         // Valid call
         assert_eq!(
             adm_light_blur(st, colors.as_mut_ptr(), mask.as_ptr(), decays.as_ptr(), 4, 4, 2, 0.0185),

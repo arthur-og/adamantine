@@ -240,7 +240,7 @@ public sealed class FastColorSliceSystem : ModSystem
         Vector3[] colors,
         int mapHeight,
         float gb) =>
-        FillCornerColorsFlat(centerX, centerY, out vertices, scale, area.X, area.Y, area.Width, area.Height, area.Width - 2, area.Height - 2, colors, mapHeight, gb);
+        FillCornerColorsFlat(centerX, centerY, out vertices, scale, area.X, area.Y, area.Width, area.Height, Math.Max(0, area.Width - 2), Math.Max(0, area.Height - 2), colors, mapHeight, gb);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillCornerColorsFlat(
@@ -326,7 +326,7 @@ public sealed class FastColorSliceSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillColor4Slice(
         int x, int y, Color[] slices, Rectangle area, Vector3[] colors, int mapHeight, float gb) =>
-        FillColor4SliceFlat(x, y, slices, area.X, area.Y, area.Width, area.Height, area.Width - 2, area.Height - 2, colors, mapHeight, gb);
+        FillColor4SliceFlat(x, y, slices, area.X, area.Y, area.Width, area.Height, Math.Max(0, area.Width - 2), Math.Max(0, area.Height - 2), colors, mapHeight, gb);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillColor4SliceFlat(
@@ -379,7 +379,7 @@ public sealed class FastColorSliceSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillColor4Slice(
         int x, int y, Vector3[] slices, Rectangle area, Vector3[] colors, int mapHeight, float gb) =>
-        FillColor4SliceVecFlat(x, y, slices, area.X, area.Y, area.Width, area.Height, area.Width - 2, area.Height - 2, colors, mapHeight, gb);
+        FillColor4SliceVecFlat(x, y, slices, area.X, area.Y, area.Width, area.Height, Math.Max(0, area.Width - 2), Math.Max(0, area.Height - 2), colors, mapHeight, gb);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillColor4SliceVecFlat(
@@ -431,7 +431,7 @@ public sealed class FastColorSliceSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillColor9Slice(
         int x, int y, Color[] slices, Rectangle area, Vector3[] colors, int mapHeight, float gb) =>
-        FillColor9SliceFlat(x, y, slices, area.X, area.Y, area.Width, area.Height, area.Width - 2, area.Height - 2, colors, mapHeight, gb);
+        FillColor9SliceFlat(x, y, slices, area.X, area.Y, area.Width, area.Height, Math.Max(0, area.Width - 2), Math.Max(0, area.Height - 2), colors, mapHeight, gb);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillColor9SliceFlat(
@@ -524,7 +524,7 @@ public sealed class FastColorSliceSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillColor9Slice(
         int x, int y, Vector3[] slices, Rectangle area, Vector3[] colors, int mapHeight, float gb) =>
-        FillColor9SliceVecFlat(x, y, slices, area.X, area.Y, area.Width, area.Height, area.Width - 2, area.Height - 2, colors, mapHeight, gb);
+        FillColor9SliceVecFlat(x, y, slices, area.X, area.Y, area.Width, area.Height, Math.Max(0, area.Width - 2), Math.Max(0, area.Height - 2), colors, mapHeight, gb);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void FillColor9SliceVecFlat(

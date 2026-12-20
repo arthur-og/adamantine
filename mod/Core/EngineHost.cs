@@ -35,6 +35,7 @@ internal static unsafe class EngineHost
             {
                 NativeBridge.adm_engine_destroy(_engine);
                 _engine = IntPtr.Zero;
+                _workerThreads = 0;
             }
 
             uint clamped = Math.Clamp(workerThreads, 1u, 8u);
@@ -82,7 +83,9 @@ internal static unsafe class EngineHost
         if (!NativeBridge.IsReady)
             return false;
 
-        StateLock.EnterReadLock();
+        // adm_light_blur mutates EngineState's persistent scratch buffers (&mut EngineState),
+        // so it requires exclusive access via write lock to uphold Rust aliasing guarantees.
+        StateLock.EnterWriteLock();
         try
         {
             if (_engine == IntPtr.Zero)
@@ -101,7 +104,7 @@ internal static unsafe class EngineHost
         }
         finally
         {
-            StateLock.ExitReadLock();
+            StateLock.ExitWriteLock();
         }
     }
 
@@ -195,6 +198,7 @@ internal static unsafe class EngineHost
             {
                 NativeBridge.adm_engine_destroy(_engine);
                 _engine = IntPtr.Zero;
+                _workerThreads = 0;
             }
             _workerThreads = 0;
         }

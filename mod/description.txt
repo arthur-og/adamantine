@@ -1,2 +1,2 @@
-Adamantine is a surgical Rust + SIMD + Rayon native accelerator for tModLoader (.NET 8).
-It accelerates profiler-verified CPU hot paths (starting with LightMap.Blur) with zero-copy FFI batching, built-in numerical parity validation, and automatic vanilla fallback.
+Adamantine is a surgical client-side Rust + SIMD + C# performance accelerator for tModLoader (.NET 8).
+It speeds up profiler-verified lighting, tile/wall/background/liquid rendering, weather, and dust hot paths with bit-exact parity, instant ON/OFF A/B toggle, and automatic vanilla fallback.

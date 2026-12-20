@@ -171,10 +171,16 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
             FieldInfo? preField = typeof(TileLoader).GetField("HookPreDraw", flags);
             FieldInfo? postField = typeof(TileLoader).GetField("HookPostDraw", flags);
+            FieldInfo? drawFxField = typeof(TileLoader).GetField("HookDrawEffects", flags);
+            FieldInfo? emitField = typeof(TileLoader).GetField("HookEmitParticles", flags);
             if (preField?.GetValue(null) is not Array pre || postField?.GetValue(null) is not Array post)
                 return false;
 
             if (pre.Length != 0)
+                return false;
+            if (drawFxField?.GetValue(null) is Array drawFx && drawFx.Length != 0)
+                return false;
+            if (emitField?.GetValue(null) is Array emit && emit.Length != 0)
                 return false;
 
             if (post.Length == 0)

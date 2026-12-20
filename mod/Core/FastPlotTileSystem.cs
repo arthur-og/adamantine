@@ -24,7 +24,7 @@ public sealed class FastPlotTileSystem : ModSystem
     private static int[] _stamps = Array.Empty<int>();
     private static int _currentStamp;
     private static int _visitedCount;
-    private static bool _inUse;
+    private static int _inUse;
 
     internal static long PlotCalls { get; private set; }
     internal static long PlotTilesVisited { get; private set; }
@@ -36,8 +36,33 @@ public sealed class FastPlotTileSystem : ModSystem
 
         EnsureAllocated();
         ResetStats();
-        _inUse = false;
+        System.Threading.Volatile.Write(ref _inUse, 0);
         On_Utils.PlotTileArea += OnPlotTileArea;
+    }
+
+    public override void OnWorldUnload()
+    {
+        if (Main.dedServ)
+            return;
+
+        if (System.Threading.Interlocked.CompareExchange(ref _inUse, 1, 0) == 0)
+        {
+            try
+            {
+                if (_queue.Length > InitialQueueCapacity * 16)
+                    _queue = new long[InitialQueueCapacity];
+                if (_keys.Length > InitialTableCapacity * 16)
+                {
+                    _keys = new long[InitialTableCapacity];
+                    _stamps = new int[InitialTableCapacity];
+                    _currentStamp = 0;
+                }
+            }
+            finally
+            {
+                System.Threading.Volatile.Write(ref _inUse, 0);
+            }
+        }
     }
 
     public override void Unload()
@@ -46,7 +71,7 @@ public sealed class FastPlotTileSystem : ModSystem
             return;
 
         On_Utils.PlotTileArea -= OnPlotTileArea;
-        _inUse = false;
+        System.Threading.Volatile.Write(ref _inUse, 0);
         _queue = Array.Empty<long>();
         _keys = Array.Empty<long>();
         _stamps = Array.Empty<int>();
@@ -78,13 +103,43 @@ public sealed class FastPlotTileSystem : ModSystem
         int y,
         Utils.TileActionAttempt plot)
     {
-        if (!AdamantineConfig.FastPlotTileEnabled || plot is null || _inUse)
+        if (!AdamantineConfig.FastPlotTileEnabled || plot is null || System.Threading.Volatile.Read(ref _inUse) != 0)
             return orig(x, y, plot);
 
-        return PlotTileAreaCore(x, y, plot, Main.maxTilesX, Main.maxTilesY);
+        if (System.Threading.Interlocked.CompareExchange(ref _inUse, 1, 0) != 0)
+            return orig(x, y, plot);
+
+        try
+        {
+            return PlotTileAreaCoreUnlocked(x, y, plot, Main.maxTilesX, Main.maxTilesY);
+        }
+        finally
+        {
+            System.Threading.Volatile.Write(ref _inUse, 0);
+        }
     }
 
     internal static bool PlotTileAreaCore(
+        int startX,
+        int startY,
+        Utils.TileActionAttempt plot,
+        int maxTilesX,
+        int maxTilesY)
+    {
+        if (System.Threading.Interlocked.CompareExchange(ref _inUse, 1, 0) != 0)
+            return false;
+
+        try
+        {
+            return PlotTileAreaCoreUnlocked(startX, startY, plot, maxTilesX, maxTilesY);
+        }
+        finally
+        {
+            System.Threading.Volatile.Write(ref _inUse, 0);
+        }
+    }
+
+    private static bool PlotTileAreaCoreUnlocked(
         int startX,
         int startY,
         Utils.TileActionAttempt plot,
@@ -98,8 +153,6 @@ public sealed class FastPlotTileSystem : ModSystem
         int maxX1 = maxTilesX - 1;
         int maxY1 = maxTilesY - 1;
 
-        _inUse = true;
-        try
         {
             EnsureAllocated();
             BeginVisitSet();
@@ -141,10 +194,6 @@ public sealed class FastPlotTileSystem : ModSystem
             PlotCalls++;
             PlotTilesVisited += visitedThisCall;
             return true;
-        }
-        finally
-        {
-            _inUse = false;
         }
     }
 

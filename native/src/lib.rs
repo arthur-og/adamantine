@@ -3,9 +3,14 @@ pub mod light;
 pub mod spatial;
 pub mod state;
 
+use std::mem::size_of;
 use std::slice;
 
 pub use state::EngineState;
+
+/// Maximum single LightMap axis accepted at the FFI boundary (Terraria screens are ~160x100;
+/// 8192x8192 is far beyond any display while preventing integer overflow / OOM aborts).
+const MAX_LIGHT_DIM: usize = 8192;
 
 /// ABI version checked by C# NativeBridge on load.
 /// Bump together with `NativeBridge.ExpectedAbiVersion` and `docs/FFI_CONTRACT.md`.
@@ -88,14 +93,26 @@ pub unsafe extern "C" fn adm_light_blur(
     if state.is_null() || colors_ptr.is_null() || mask_ptr.is_null() || decays_ptr.is_null() {
         return ADM_ERR_NULL_PTR;
     }
+    if !state.is_aligned() || !colors_ptr.is_aligned() || !decays_ptr.is_aligned() {
+        return ADM_ERR_INVALID_DIM;
+    }
     if width <= 0 || height <= 0 || !zero_cutoff.is_finite() || zero_cutoff < 0.0 {
         return ADM_ERR_INVALID_DIM;
     }
     let w = width as usize;
     let h = height as usize;
+    if w > MAX_LIGHT_DIM || h > MAX_LIGHT_DIM {
+        return ADM_ERR_INVALID_DIM;
+    }
     let Some(len) = w.checked_mul(h) else {
         return ADM_ERR_INVALID_DIM;
     };
+    if len
+        .checked_mul(size_of::<Vec3>())
+        .is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
+        return ADM_ERR_INVALID_DIM;
+    }
 
     let st = &mut *state;
     let colors = slice::from_raw_parts_mut(colors_ptr, len);
@@ -134,10 +151,14 @@ pub unsafe extern "C" fn adm_spatial_rebuild(
     if out_bitsets_ptr.is_null() || (npc_count > 0 && npcs_ptr.is_null()) {
         return ADM_ERR_NULL_PTR;
     }
+    if !out_bitsets_ptr.is_aligned() || (npc_count > 0 && !npcs_ptr.is_aligned()) {
+        return ADM_ERR_INVALID_DIM;
+    }
     if grid_w == 0
         || grid_h == 0
         || !cell_size.is_finite()
         || cell_size <= 0.0
+        || !(1.0f32 / cell_size).is_finite()
         || !origin_x.is_finite()
         || !origin_y.is_finite()
     {
@@ -153,7 +174,14 @@ pub unsafe extern "C" fn adm_spatial_rebuild(
         return ADM_ERR_INVALID_DIM;
     };
 
-    if (out_u64_len as usize) < needed_words {
+    if (out_u64_len as usize) < needed_words
+        || needed_words
+            .checked_mul(size_of::<u64>())
+            .is_none_or(|bytes| bytes > isize::MAX as usize)
+        || (npc_count as usize)
+            .checked_mul(size_of::<NpcBounds>())
+            .is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
         return ADM_ERR_INVALID_DIM;
     }
 
@@ -194,6 +222,11 @@ pub unsafe extern "C" fn adm_dust_cull_batch(
     {
         return ADM_ERR_NULL_PTR;
     }
+    if !samples_ptr.is_aligned()
+        || (bitset_words > 0 && !protected_types_bitset_ptr.is_aligned())
+    {
+        return ADM_ERR_INVALID_DIM;
+    }
     if !view_min_x.is_finite()
         || !view_min_y.is_finite()
         || !view_max_x.is_finite()
@@ -203,6 +236,14 @@ pub unsafe extern "C" fn adm_dust_cull_batch(
     }
 
     let n = count as usize;
+    if n.checked_mul(size_of::<DustSample>())
+        .is_none_or(|bytes| bytes > isize::MAX as usize)
+        || (bitset_words as usize)
+            .checked_mul(size_of::<u64>())
+            .is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
+        return ADM_ERR_INVALID_DIM;
+    }
     let samples = slice::from_raw_parts(samples_ptr, n);
     let out = slice::from_raw_parts_mut(out_should_cull_ptr, n);
     let protected = if bitset_words == 0 {

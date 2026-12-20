@@ -63,6 +63,11 @@ public sealed class AdamantineToggleUiSystem : ModSystem
         }
     }
 
+    public override void OnWorldUnload()
+    {
+        _dragging = false;
+    }
+
     private static Texture2D? EnsureLogoTexture()
     {
         if (_logoTexture is not null && !_logoTexture.IsDisposed)
@@ -70,12 +75,15 @@ public sealed class AdamantineToggleUiSystem : ModSystem
         if (_logoLoadAttempted)
             return null;
 
-        _logoLoadAttempted = true;
         try
         {
             GraphicsDevice? gd = Main.graphics?.GraphicsDevice;
             Mod? mod = Adamantine.Instance;
-            if (gd is null || mod is null || !mod.FileExists("icon.png"))
+            if (gd is null || mod is null)
+                return null;
+
+            _logoLoadAttempted = true;
+            if (!mod.FileExists("icon.png"))
                 return null;
 
             using var stream = mod.GetFileStream("icon.png");
@@ -117,8 +125,11 @@ public sealed class AdamantineToggleUiSystem : ModSystem
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
-        if (Main.dedServ || Main.gameMenu || Main.hideUI || !AdamantineConfig.ShowToggleButtonEnabled)
+        if (Main.dedServ || Main.gameMenu || Main.hideUI || Main.mapFullscreen || !AdamantineConfig.ShowToggleButtonEnabled)
+        {
+            _dragging = false;
             return;
+        }
 
         int idx = layers.FindIndex(static l => l.Name == "Vanilla: Mouse Text");
         if (idx >= 0)
@@ -143,8 +154,11 @@ public sealed class AdamantineToggleUiSystem : ModSystem
 
     private static bool DrawToggleButton()
     {
-        if (!AdamantineConfig.ShowToggleButtonEnabled || Main.gameMenu || Main.hideUI || Main.spriteBatch is null)
+        if (!AdamantineConfig.ShowToggleButtonEnabled || Main.gameMenu || Main.hideUI || Main.mapFullscreen || Main.spriteBatch is null)
+        {
+            _dragging = false;
             return true;
+        }
 
         int sw = Main.screenWidth;
         int sh = Main.screenHeight;

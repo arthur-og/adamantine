@@ -116,7 +116,10 @@ internal static class LightMapAccess
         out int height)
     {
         Vector3[]? cached = _cachedColors;
-        if (_gridCacheValid && Lighting.Mode == _cachedMode && cached is not null)
+        if (_gridCacheValid
+            && Lighting.Mode == _cachedMode
+            && cached is not null
+            && ReferenceEquals(_getActiveEngine!(), _cachedEngine))
         {
             ax = _cachedAreaX;
             ay = _cachedAreaY;
@@ -208,8 +211,8 @@ internal static class LightMapAccess
         _cachedAreaY = rect.Y;
         _cachedAreaW = rect.Width;
         _cachedAreaH = rect.Height;
-        _cachedAreaWMinus2 = rect.Width - 2;
-        _cachedAreaHMinus2 = rect.Height - 2;
+        _cachedAreaWMinus2 = Math.Max(0, rect.Width - 2);
+        _cachedAreaHMinus2 = Math.Max(0, rect.Height - 2);
         _cachedMode = Lighting.Mode;
         _cachedColors = buf;
         _cachedHeight = h;

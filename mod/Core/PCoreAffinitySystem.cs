@@ -24,12 +24,13 @@ public sealed class PCoreAffinitySystem : ModSystem
     private const int ReclaimBaseTicks = 300; // ~5s at 60 TPS
     private const int ReclaimMaxTicks = 3600; // ~60s backoff when stable
 
+    private static readonly object AffinityLock = new();
     private static volatile bool _loaded;
     private static bool _attempted;
-    private static bool _pinned;
+    private static volatile bool _pinned;
     private static int _mainTid;
     private static int _reclaimCountdown;
-    private static int _reclaimBackoffTicks = ReclaimBaseTicks;
+    private static volatile int _reclaimBackoffTicks = ReclaimBaseTicks;
     private static int _reclaimRunning;
     private static byte[]? _originalMask;
     private static byte[]? _pCoreMask;
@@ -123,27 +124,31 @@ public sealed class PCoreAffinitySystem : ModSystem
     public override void Unload()
     {
         _loaded = false;
-        if (_pinned && _originalMask is not null && OperatingSystem.IsLinux())
+        lock (AffinityLock)
         {
-            try
+            if (_pinned && _originalMask is not null && OperatingSystem.IsLinux())
             {
-                _ = sched_setaffinity(0, CpuSetBytes, _originalMask);
-                RestoreSiblingThreads();
+                try
+                {
+                    if (_mainTid != 0)
+                        _ = sched_setaffinity(_mainTid, CpuSetBytes, _originalMask);
+                    RestoreSiblingThreads();
+                }
+                catch
+                {
+                    // Ignore teardown errors
+                }
             }
-            catch
-            {
-                // Ignore teardown errors
-            }
+            _attempted = false;
+            _pinned = false;
+            _mainTid = 0;
+            _originalMask = null;
+            _pCoreMask = null;
+            _workerMask = null;
+            _probeMask = null;
+            _reclaimProbeMask = null;
+            _status = "Unloaded";
         }
-        _attempted = false;
-        _pinned = false;
-        _mainTid = 0;
-        _originalMask = null;
-        _pCoreMask = null;
-        _workerMask = null;
-        _probeMask = null;
-        _reclaimProbeMask = null;
-        _status = "Unloaded";
     }
 
     internal static void SyncMasterState(bool shouldPin)
@@ -274,72 +279,81 @@ public sealed class PCoreAffinitySystem : ModSystem
     /// </summary>
     private static int ReclaimInheritedWorkerAffinities()
     {
-        byte[]? workerTarget = _workerMask ?? _originalMask;
-        byte[]? orig = _originalMask;
-        byte[]? pMask = _pCoreMask;
-        byte[]? probe = _reclaimProbeMask;
-        int mainTid = _mainTid;
-        if (workerTarget is null || orig is null || pMask is null || probe is null || mainTid == 0)
-            return 0;
-
-        bool isolateWorkers = _workerMask is not null && !workerTarget.AsSpan().SequenceEqual(orig);
-        int moved = 0;
-
-        try
+        lock (AffinityLock)
         {
+            if (!_loaded || !_pinned)
+                return 0;
+
+            byte[]? workerTarget = _workerMask ?? _originalMask;
+            byte[]? orig = _originalMask;
+            byte[]? pMask = _pCoreMask;
+            byte[]? probe = _reclaimProbeMask;
+            int mainTid = _mainTid;
+            if (workerTarget is null || orig is null || pMask is null || probe is null || mainTid == 0)
+                return 0;
+
+            bool isolateWorkers = _workerMask is not null && !workerTarget.AsSpan().SequenceEqual(orig);
+            int moved = 0;
+
+            try
+            {
+                foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
+                {
+                    if (!_loaded || !_pinned)
+                        break;
+
+                    int slash = entry.LastIndexOf('/');
+                    ReadOnlySpan<char> tidSpan = slash >= 0 ? entry.AsSpan(slash + 1) : entry.AsSpan();
+                    if (!int.TryParse(tidSpan, out int tid) || tid == mainTid)
+                        continue;
+
+                    if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
+                        continue;
+
+                    bool onPCoresOnly = probe.AsSpan().SequenceEqual(pMask);
+                    bool onUnrestrictedOrig = isolateWorkers && probe.AsSpan().SequenceEqual(orig);
+                    if ((onPCoresOnly || onUnrestrictedOrig) &&
+                        sched_setaffinity(tid, CpuSetBytes, workerTarget) == 0)
+                    {
+                        ReleasedWorkers++;
+                        moved++;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore transient thread exit races
+            }
+
+            return moved;
+        }
+    }
+
+    private static void RestoreSiblingThreads()
+    {
+        lock (AffinityLock)
+        {
+            byte[]? orig = _originalMask;
+            byte[]? probe = _probeMask;
+            byte[]? wMask = _workerMask;
+            byte[]? pMask = _pCoreMask;
+            if (orig is null || probe is null || _mainTid == 0)
+                return;
+
             foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
             {
-                if (!_loaded || !_pinned)
-                    break;
-
-                int slash = entry.LastIndexOf('/');
-                ReadOnlySpan<char> tidSpan = slash >= 0 ? entry.AsSpan(slash + 1) : entry.AsSpan();
-                if (!int.TryParse(tidSpan, out int tid) || tid == mainTid)
+                string name = Path.GetFileName(entry);
+                if (!int.TryParse(name, out int tid) || tid == _mainTid)
                     continue;
 
                 if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
                     continue;
 
-                bool onPCoresOnly = probe.AsSpan().SequenceEqual(pMask);
-                bool onUnrestrictedOrig = isolateWorkers && probe.AsSpan().SequenceEqual(orig);
-                if ((onPCoresOnly || onUnrestrictedOrig) &&
-                    sched_setaffinity(tid, CpuSetBytes, workerTarget) == 0)
+                if ((wMask is not null && probe.AsSpan().SequenceEqual(wMask)) ||
+                    (pMask is not null && probe.AsSpan().SequenceEqual(pMask)))
                 {
-                    ReleasedWorkers++;
-                    moved++;
+                    _ = sched_setaffinity(tid, CpuSetBytes, orig);
                 }
-            }
-        }
-        catch
-        {
-            // Ignore transient thread exit races
-        }
-
-        return moved;
-    }
-
-    private static void RestoreSiblingThreads()
-    {
-        byte[]? orig = _originalMask;
-        byte[]? probe = _probeMask;
-        byte[]? wMask = _workerMask;
-        byte[]? pMask = _pCoreMask;
-        if (orig is null || probe is null || _mainTid == 0)
-            return;
-
-        foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
-        {
-            string name = Path.GetFileName(entry);
-            if (!int.TryParse(name, out int tid) || tid == _mainTid)
-                continue;
-
-            if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
-                continue;
-
-            if ((wMask is not null && probe.AsSpan().SequenceEqual(wMask)) ||
-                (pMask is not null && probe.AsSpan().SequenceEqual(pMask)))
-            {
-                _ = sched_setaffinity(tid, CpuSetBytes, orig);
             }
         }
     }
@@ -469,11 +483,7 @@ public sealed class PCoreAffinitySystem : ModSystem
         {
             string path = $"/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq";
             if (!File.Exists(path))
-            {
-                if (cpu > 0 && freqs.Count > 0)
-                    break;
                 continue;
-            }
 
             if (long.TryParse(File.ReadAllText(path).Trim(), out long khz) && khz > 0)
             {

@@ -17,45 +17,66 @@ public sealed class Adamantine : Mod
     {
         Instance = this;
 
-        if (!NativeBridge.TryInit(this, out string reason))
+        bool runHeadlessTests = Environment.GetEnvironmentVariable("ADAMANTINE_RUN_HEADLESS_TESTS") == "1";
+        if (!Terraria.Main.dedServ || runHeadlessTests)
         {
-            Logger.Warn($"[Adamantine] Native acceleration disabled (fallback to vanilla C#): {reason}");
-            return;
-        }
-
-        int requestedThreads = Math.Clamp(AdamantineConfig.Instance?.WorkerThreads ?? 1, 1, 8);
-        if (!EngineHost.Initialize((uint)requestedThreads, out string hostError))
-        {
-            Logger.Warn($"[Adamantine] Failed to initialize native EngineState: {hostError}");
-            NativeBridge.Shutdown();
-            return;
-        }
-
-        Logger.Info(
-            $"[Adamantine] Native engine ready (ABI v{NativeBridge.LoadedAbiVersion}, workers={requestedThreads}).");
-
-        bool useLowLatencyGc = AdamantineConfig.Instance?.EnableLowLatencyGc ?? false;
-        if (useLowLatencyGc && GCSettings.IsServerGC == false)
-        {
-            try
+            if (!NativeBridge.TryInit(this, out string reason))
             {
-                _previousGcMode = GCSettings.LatencyMode;
-                GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
-                _gcModeModified = true;
-                Logger.Info($"[Adamantine] GC latency mode set to SustainedLowLatency (was {_previousGcMode}).");
+                Logger.Warn($"[Adamantine] Native acceleration disabled (fallback to vanilla C#): {reason}");
             }
-            catch (Exception ex)
+            else
             {
-                Logger.Warn($"[Adamantine] Could not set SustainedLowLatency GC mode: {ex.Message}");
+                int requestedThreads = Math.Clamp(AdamantineConfig.Instance?.WorkerThreads ?? 1, 1, 8);
+                if (!EngineHost.Initialize((uint)requestedThreads, out string hostError))
+                {
+                    Logger.Warn($"[Adamantine] Failed to initialize native EngineState: {hostError}");
+                    NativeBridge.Shutdown();
+                }
+                else
+                {
+                    Logger.Info(
+                        $"[Adamantine] Native engine ready (ABI v{NativeBridge.LoadedAbiVersion}, workers={requestedThreads}).");
+                }
             }
+
+            if (!Terraria.Main.dedServ)
+                SyncLowLatencyGc(AdamantineConfig.MasterEnabled && (AdamantineConfig.Instance?.EnableLowLatencyGc ?? false));
         }
 
-        if (Environment.GetEnvironmentVariable("ADAMANTINE_RUN_HEADLESS_TESTS") == "1")
+        if (runHeadlessTests)
         {
             int exitCode = HeadlessTestSuite.RunAll();
             EngineHost.Shutdown();
             NativeBridge.Shutdown();
             Environment.Exit(exitCode);
+        }
+    }
+
+    internal static void SyncLowLatencyGc(bool enable)
+    {
+        if (GCSettings.IsServerGC)
+            return;
+
+        if (enable)
+        {
+            if (_gcModeModified)
+                return;
+            try
+            {
+                _previousGcMode = GCSettings.LatencyMode;
+                GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
+                _gcModeModified = true;
+                Instance?.Logger.Info($"[Adamantine] GC latency mode set to SustainedLowLatency (was {_previousGcMode}).");
+            }
+            catch (Exception ex)
+            {
+                Instance?.Logger.Warn($"[Adamantine] Could not set SustainedLowLatency GC mode: {ex.Message}");
+            }
+        }
+        else if (_gcModeModified)
+        {
+            try { GCSettings.LatencyMode = _previousGcMode; } catch { /* ignore */ }
+            _gcModeModified = false;
         }
     }
 
@@ -69,11 +90,7 @@ public sealed class Adamantine : Mod
         NativeBridge.Shutdown();
         LightMapAccess.Clear();
         AdamantineConfig.ClearInstance();
-        if (_gcModeModified)
-        {
-            try { GCSettings.LatencyMode = _previousGcMode; } catch { /* ignore */ }
-            _gcModeModified = false;
-        }
+        SyncLowLatencyGc(false);
         Instance = null;
     }
 }

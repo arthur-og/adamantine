@@ -181,6 +181,8 @@ public sealed class FastBackgroundCullSystem : ModSystem
 
     public static Color[] GetBgSliceBuffer() => _bgSliceBuffer ??= new Color[9];
 
+    private static bool _bgShimmerZero = true;
+
     public static Stopwatch RestartBgStopwatch()
     {
         _bgEnabled = AdamantineConfig.FastBackgroundCullEnabled;
@@ -190,6 +192,7 @@ public sealed class FastBackgroundCullSystem : ModSystem
         _bgMaxX2 = Main.maxTilesX - 2;
         _bgMaxY2 = Main.maxTilesY - 2;
         _bgWorldSurfacePlus3 = (int)Main.worldSurface + 3;
+        _bgShimmerZero = Main.shimmerAlpha == 0f;
         _bgGridValid = LightMapAccess.TryGetActiveGridFast(
             out _bgAx, out _bgAy, out _bgAw, out _bgAh, out _bgAwM2, out _bgAhM2,
             out Vector3[] colors, out _bgMapH);
@@ -216,9 +219,10 @@ public sealed class FastBackgroundCullSystem : ModSystem
 
         BgChecked++;
 
-        // LightMap-FIRST check: pitch-black tiles skip all Main.tile reads immediately.
+        // LightMap-FIRST check: pitch-black tiles skip all Main.tile reads immediately
+        // (only when shimmerAlpha == 0 so Aether shimmer backdrop never bleeds through).
         Vector3[]? colors = _bgColors;
-        if (_bgGridValid && colors is not null)
+        if (_bgShimmerZero && _bgGridValid && colors is not null)
         {
             int lx = i - _bgAx;
             int ly = j - _bgAy;

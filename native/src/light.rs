@@ -601,8 +601,8 @@ unsafe fn blur_strip_rgb_avx2<const USE_CUTOFF: bool>(
     cutoff: f32,
 ) {
     use core::arch::x86_64::*;
-    let n = steps * 8;
-    debug_assert!(sr.len() >= n && sg.len() >= n && sb.len() >= n && sm.len() >= n);
+    let n = steps.checked_mul(8).expect("strip size overflow");
+    assert!(sr.len() >= n && sg.len() >= n && sb.len() >= n && sm.len() >= n);
 
     let lut_r = _mm256_loadu_ps(lut.r.as_ptr());
     let lut_g = _mm256_loadu_ps(lut.g.as_ptr());

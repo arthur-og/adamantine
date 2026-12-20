@@ -3,14 +3,19 @@ name: Build Adamantine Native Libraries
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
   native-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path native/Cargo.toml
       - run: ./scripts/build-native.sh --portable
       - uses: actions/upload-artifact@v4
