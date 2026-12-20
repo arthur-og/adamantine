@@ -26,6 +26,7 @@ It replaces only verified CPU hot paths while preserving 100% compatibility with
 | `docs/FFI_CONTRACT.md` | Exact C ABI signatures, `#[repr(C)]` layouts, lifecycle & error codes |
 | `docs/ROADMAP.md` | Phase 0 → Phase 4 plan with explicit acceptance gates |
 | `docs/PROFILING.md` | `dotnet-trace` + Speedscope + `criterion` runbook |
+| `docs/SCENARIO_MATRIX.md` | **Master checklist of all scenarios, L0–L5 optimization levels, mod conflicts & agent fast-start commands** |
 | `docs/COMPATIBILITY.md` | Modpack compatibility matrix & detour safety rules |
 | `scripts/` | Build, profiling, and verification automation |
 
