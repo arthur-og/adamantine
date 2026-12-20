@@ -20,6 +20,10 @@ pub struct EngineState {
     pub(crate) h_g: Vec<f32>,
     pub(crate) h_b: Vec<f32>,
     pub(crate) h_m: Vec<u8>,
+
+    // Per-strip chromatic mask flags (0 = only Air/Solid, 1 = contains Water/Honey/CrackedBricks)
+    pub(crate) v_chrom: Vec<u8>,
+    pub(crate) h_chrom: Vec<u8>,
 }
 
 impl EngineState {
@@ -48,6 +52,8 @@ impl EngineState {
             h_g: Vec::new(),
             h_b: Vec::new(),
             h_m: Vec::new(),
+            v_chrom: Vec::new(),
+            h_chrom: Vec::new(),
         })
     }
 
@@ -56,7 +62,13 @@ impl EngineState {
         self.worker_threads
     }
 
-    pub(crate) fn ensure_light_capacity(&mut self, v_len: usize, h_len: usize) {
+    pub(crate) fn ensure_light_capacity(
+        &mut self,
+        v_len: usize,
+        h_len: usize,
+        strips_x: usize,
+        strips_y: usize,
+    ) {
         if self.v_r.len() < v_len {
             self.v_r.resize(v_len, 0.0);
             self.v_g.resize(v_len, 0.0);
@@ -68,6 +80,12 @@ impl EngineState {
             self.h_g.resize(h_len, 0.0);
             self.h_b.resize(h_len, 0.0);
             self.h_m.resize(h_len, 0);
+        }
+        if self.v_chrom.len() < strips_x {
+            self.v_chrom.resize(strips_x, 0);
+        }
+        if self.h_chrom.len() < strips_y {
+            self.h_chrom.resize(strips_y, 0);
         }
     }
 }

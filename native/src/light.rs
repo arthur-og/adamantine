@@ -19,21 +19,22 @@ fn transpose_8x8_f32(src: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
     dst
 }
 
-/// True in-register AVX2 8x8 f32 matrix transpose (24 vector shuffle/unpack/permute ops).
+/// In-register AVX2 8x8 f32 matrix transpose (24 vector shuffle/unpack/permute ops).
 /// Used both on compile-time AVX2 builds and via runtime `is_x86_feature_detected!("avx2")`
 /// dispatch on portable `x86-64` builds.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn transpose_8x8_f32_avx2(src: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
+unsafe fn transpose_8x8_regs_avx2(
+    r0: core::arch::x86_64::__m256,
+    r1: core::arch::x86_64::__m256,
+    r2: core::arch::x86_64::__m256,
+    r3: core::arch::x86_64::__m256,
+    r4: core::arch::x86_64::__m256,
+    r5: core::arch::x86_64::__m256,
+    r6: core::arch::x86_64::__m256,
+    r7: core::arch::x86_64::__m256,
+) -> [core::arch::x86_64::__m256; 8] {
     use core::arch::x86_64::*;
-    let r0 = _mm256_loadu_ps(src[0].as_ptr());
-    let r1 = _mm256_loadu_ps(src[1].as_ptr());
-    let r2 = _mm256_loadu_ps(src[2].as_ptr());
-    let r3 = _mm256_loadu_ps(src[3].as_ptr());
-    let r4 = _mm256_loadu_ps(src[4].as_ptr());
-    let r5 = _mm256_loadu_ps(src[5].as_ptr());
-    let r6 = _mm256_loadu_ps(src[6].as_ptr());
-    let r7 = _mm256_loadu_ps(src[7].as_ptr());
 
     let t0 = _mm256_unpacklo_ps(r0, r1);
     let t1 = _mm256_unpackhi_ps(r0, r1);
@@ -53,22 +54,16 @@ unsafe fn transpose_8x8_f32_avx2(src: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
     let tt6 = _mm256_shuffle_ps::<0x44>(t5, t7);
     let tt7 = _mm256_shuffle_ps::<0xEE>(t5, t7);
 
-    let mut dst = [[0.0f32; 8]; 8];
-    _mm256_storeu_ps(dst[0].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt0, tt4));
-    _mm256_storeu_ps(dst[1].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt1, tt5));
-    _mm256_storeu_ps(dst[2].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt2, tt6));
-    _mm256_storeu_ps(dst[3].as_mut_ptr(), _mm256_permute2f128_ps::<0x20>(tt3, tt7));
-    _mm256_storeu_ps(dst[4].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt0, tt4));
-    _mm256_storeu_ps(dst[5].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt1, tt5));
-    _mm256_storeu_ps(dst[6].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt2, tt6));
-    _mm256_storeu_ps(dst[7].as_mut_ptr(), _mm256_permute2f128_ps::<0x31>(tt3, tt7));
-    dst
-}
-
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-#[inline(always)]
-fn transpose_8x8_f32(src: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
-    unsafe { transpose_8x8_f32_avx2(src) }
+    [
+        _mm256_permute2f128_ps::<0x20>(tt0, tt4),
+        _mm256_permute2f128_ps::<0x20>(tt1, tt5),
+        _mm256_permute2f128_ps::<0x20>(tt2, tt6),
+        _mm256_permute2f128_ps::<0x20>(tt3, tt7),
+        _mm256_permute2f128_ps::<0x31>(tt0, tt4),
+        _mm256_permute2f128_ps::<0x31>(tt1, tt5),
+        _mm256_permute2f128_ps::<0x31>(tt2, tt6),
+        _mm256_permute2f128_ps::<0x31>(tt3, tt7),
+    ]
 }
 
 /// Portable fallback 8x8 byte transpose (used for packed LightMaskMode indices).
@@ -129,6 +124,7 @@ fn transpose_8x8_u8(src: &[[u8; 8]; 8]) -> [[u8; 8]; 8] {
 
 /// Copies an 8-row strip from vertical AoSoA (`v`) into horizontal AoSoA (`dst_strip`)
 /// using contiguous 8x8 block reads and writes (L1-friendly, no strided writes).
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 #[inline(always)]
 fn transpose_v_to_h_strip_f32_with<F: Fn(&[[f32; 8]; 8]) -> [[f32; 8]; 8]>(
     v: &[f32],
@@ -194,7 +190,8 @@ fn transpose_v_to_h_strip_f32_with<F: Fn(&[[f32; 8]; 8]) -> [[f32; 8]; 8]>(
     }
 }
 
-#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+/// Pointer-direct AVX2 V->H strip transpose (zero stack block copies).
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn transpose_v_to_h_strip_f32_avx2(
     v: &[f32],
@@ -204,9 +201,95 @@ unsafe fn transpose_v_to_h_strip_f32_avx2(
     v_strip: usize,
     sy: usize,
 ) {
-    transpose_v_to_h_strip_f32_with(v, dst_strip, w, h, v_strip, sy, |b| {
-        transpose_8x8_f32_avx2(b)
-    });
+    use core::arch::x86_64::*;
+
+    let y_base = sy * 8;
+    if w == 0 || h == 0 || y_base >= h {
+        return;
+    }
+    let y_lanes = (h - y_base).min(8);
+    let strips_x = w.div_ceil(8);
+    let v_req = (strips_x - 1)
+        .checked_mul(v_strip)
+        .and_then(|o| o.checked_add((y_base + y_lanes).checked_mul(8)?))
+        .expect("v transpose index overflow");
+    let h_req = w.checked_mul(8).expect("h transpose index overflow");
+    assert!(v.len() >= v_req && dst_strip.len() >= h_req);
+
+    let vp = v.as_ptr();
+    let dp = dst_strip.as_mut_ptr();
+
+    if y_lanes == 8 {
+        let full_sx = w / 8;
+        for sx in 0..full_sx {
+            let vb = vp.add(sx * v_strip + y_base * 8);
+            let cols = transpose_8x8_regs_avx2(
+                _mm256_loadu_ps(vb),
+                _mm256_loadu_ps(vb.add(8)),
+                _mm256_loadu_ps(vb.add(16)),
+                _mm256_loadu_ps(vb.add(24)),
+                _mm256_loadu_ps(vb.add(32)),
+                _mm256_loadu_ps(vb.add(40)),
+                _mm256_loadu_ps(vb.add(48)),
+                _mm256_loadu_ps(vb.add(56)),
+            );
+            let db = dp.add(sx * 64);
+            _mm256_storeu_ps(db, cols[0]);
+            _mm256_storeu_ps(db.add(8), cols[1]);
+            _mm256_storeu_ps(db.add(16), cols[2]);
+            _mm256_storeu_ps(db.add(24), cols[3]);
+            _mm256_storeu_ps(db.add(32), cols[4]);
+            _mm256_storeu_ps(db.add(40), cols[5]);
+            _mm256_storeu_ps(db.add(48), cols[6]);
+            _mm256_storeu_ps(db.add(56), cols[7]);
+        }
+        if full_sx < strips_x {
+            let sx = full_sx;
+            let vb = vp.add(sx * v_strip + y_base * 8);
+            let cols = transpose_8x8_regs_avx2(
+                _mm256_loadu_ps(vb),
+                _mm256_loadu_ps(vb.add(8)),
+                _mm256_loadu_ps(vb.add(16)),
+                _mm256_loadu_ps(vb.add(24)),
+                _mm256_loadu_ps(vb.add(32)),
+                _mm256_loadu_ps(vb.add(40)),
+                _mm256_loadu_ps(vb.add(48)),
+                _mm256_loadu_ps(vb.add(56)),
+            );
+            let db = dp.add(sx * 64);
+            let x_lanes = w - sx * 8;
+            for (c, &col) in cols.iter().enumerate().take(x_lanes) {
+                _mm256_storeu_ps(db.add(c * 8), col);
+            }
+        }
+    } else {
+        let zero = _mm256_setzero_ps();
+        for sx in 0..strips_x {
+            let vb = vp.add(sx * v_strip + y_base * 8);
+            let load_row = |r: usize| {
+                if r < y_lanes {
+                    _mm256_loadu_ps(vb.add(r * 8))
+                } else {
+                    zero
+                }
+            };
+            let cols = transpose_8x8_regs_avx2(
+                load_row(0),
+                load_row(1),
+                load_row(2),
+                load_row(3),
+                load_row(4),
+                load_row(5),
+                load_row(6),
+                load_row(7),
+            );
+            let db = dp.add(sx * 64);
+            let x_lanes = (w - sx * 8).min(8);
+            for (c, &col) in cols.iter().enumerate().take(x_lanes) {
+                _mm256_storeu_ps(db.add(c * 8), col);
+            }
+        }
+    }
 }
 
 #[inline(always)]
@@ -219,18 +302,20 @@ fn transpose_v_to_h_strip_f32(
     sy: usize,
     use_avx2: bool,
 ) {
-    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    {
-        if use_avx2 {
-            unsafe { transpose_v_to_h_strip_f32_avx2(v, dst_strip, w, h, v_strip, sy) };
-            return;
-        }
+    #[cfg(target_arch = "x86_64")]
+    if use_avx2 {
+        unsafe { transpose_v_to_h_strip_f32_avx2(v, dst_strip, w, h, v_strip, sy) };
+        return;
     }
-    let _ = use_avx2;
-    transpose_v_to_h_strip_f32_with(v, dst_strip, w, h, v_strip, sy, transpose_8x8_f32);
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    {
+        let _ = use_avx2;
+        transpose_v_to_h_strip_f32_with(v, dst_strip, w, h, v_strip, sy, transpose_8x8_f32);
+    }
 }
 
 /// Copies an 8-column strip from horizontal AoSoA (`h_buf`) into vertical AoSoA (`dst_strip`).
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 #[inline(always)]
 fn transpose_h_to_v_strip_f32_with<F: Fn(&[[f32; 8]; 8]) -> [[f32; 8]; 8]>(
     h_buf: &[f32],
@@ -296,7 +381,8 @@ fn transpose_h_to_v_strip_f32_with<F: Fn(&[[f32; 8]; 8]) -> [[f32; 8]; 8]>(
     }
 }
 
-#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+/// Pointer-direct AVX2 H->V strip transpose (zero stack block copies).
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn transpose_h_to_v_strip_f32_avx2(
     h_buf: &[f32],
@@ -306,9 +392,95 @@ unsafe fn transpose_h_to_v_strip_f32_avx2(
     h_strip: usize,
     sx: usize,
 ) {
-    transpose_h_to_v_strip_f32_with(h_buf, dst_strip, w, h, h_strip, sx, |b| {
-        transpose_8x8_f32_avx2(b)
-    });
+    use core::arch::x86_64::*;
+
+    let x_base = sx * 8;
+    if w == 0 || h == 0 || x_base >= w {
+        return;
+    }
+    let x_lanes = (w - x_base).min(8);
+    let strips_y = h.div_ceil(8);
+    let h_req = (strips_y - 1)
+        .checked_mul(h_strip)
+        .and_then(|o| o.checked_add((x_base + x_lanes).checked_mul(8)?))
+        .expect("h transpose index overflow");
+    let v_req = h.checked_mul(8).expect("v transpose index overflow");
+    assert!(h_buf.len() >= h_req && dst_strip.len() >= v_req);
+
+    let hp = h_buf.as_ptr();
+    let dp = dst_strip.as_mut_ptr();
+
+    if x_lanes == 8 {
+        let full_sy = h / 8;
+        for sy in 0..full_sy {
+            let hb = hp.add(sy * h_strip + x_base * 8);
+            let cols = transpose_8x8_regs_avx2(
+                _mm256_loadu_ps(hb),
+                _mm256_loadu_ps(hb.add(8)),
+                _mm256_loadu_ps(hb.add(16)),
+                _mm256_loadu_ps(hb.add(24)),
+                _mm256_loadu_ps(hb.add(32)),
+                _mm256_loadu_ps(hb.add(40)),
+                _mm256_loadu_ps(hb.add(48)),
+                _mm256_loadu_ps(hb.add(56)),
+            );
+            let db = dp.add(sy * 64);
+            _mm256_storeu_ps(db, cols[0]);
+            _mm256_storeu_ps(db.add(8), cols[1]);
+            _mm256_storeu_ps(db.add(16), cols[2]);
+            _mm256_storeu_ps(db.add(24), cols[3]);
+            _mm256_storeu_ps(db.add(32), cols[4]);
+            _mm256_storeu_ps(db.add(40), cols[5]);
+            _mm256_storeu_ps(db.add(48), cols[6]);
+            _mm256_storeu_ps(db.add(56), cols[7]);
+        }
+        if full_sy < strips_y {
+            let sy = full_sy;
+            let hb = hp.add(sy * h_strip + x_base * 8);
+            let cols = transpose_8x8_regs_avx2(
+                _mm256_loadu_ps(hb),
+                _mm256_loadu_ps(hb.add(8)),
+                _mm256_loadu_ps(hb.add(16)),
+                _mm256_loadu_ps(hb.add(24)),
+                _mm256_loadu_ps(hb.add(32)),
+                _mm256_loadu_ps(hb.add(40)),
+                _mm256_loadu_ps(hb.add(48)),
+                _mm256_loadu_ps(hb.add(56)),
+            );
+            let db = dp.add(sy * 64);
+            let y_lanes = h - sy * 8;
+            for (c, &col) in cols.iter().enumerate().take(y_lanes) {
+                _mm256_storeu_ps(db.add(c * 8), col);
+            }
+        }
+    } else {
+        let zero = _mm256_setzero_ps();
+        for sy in 0..strips_y {
+            let hb = hp.add(sy * h_strip + x_base * 8);
+            let load_row = |r: usize| {
+                if r < x_lanes {
+                    _mm256_loadu_ps(hb.add(r * 8))
+                } else {
+                    zero
+                }
+            };
+            let cols = transpose_8x8_regs_avx2(
+                load_row(0),
+                load_row(1),
+                load_row(2),
+                load_row(3),
+                load_row(4),
+                load_row(5),
+                load_row(6),
+                load_row(7),
+            );
+            let db = dp.add(sy * 64);
+            let y_lanes = (h - sy * 8).min(8);
+            for (c, &col) in cols.iter().enumerate().take(y_lanes) {
+                _mm256_storeu_ps(db.add(c * 8), col);
+            }
+        }
+    }
 }
 
 #[inline(always)]
@@ -321,18 +493,20 @@ fn transpose_h_to_v_strip_f32(
     sx: usize,
     use_avx2: bool,
 ) {
-    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    {
-        if use_avx2 {
-            unsafe { transpose_h_to_v_strip_f32_avx2(h_buf, dst_strip, w, h, h_strip, sx) };
-            return;
-        }
+    #[cfg(target_arch = "x86_64")]
+    if use_avx2 {
+        unsafe { transpose_h_to_v_strip_f32_avx2(h_buf, dst_strip, w, h, h_strip, sx) };
+        return;
     }
-    let _ = use_avx2;
-    transpose_h_to_v_strip_f32_with(h_buf, dst_strip, w, h, h_strip, sx, transpose_8x8_f32);
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    {
+        let _ = use_avx2;
+        transpose_h_to_v_strip_f32_with(h_buf, dst_strip, w, h, h_strip, sx, transpose_8x8_f32);
+    }
 }
 
 /// Copies an 8-row strip of packed `u8` mask indices from vertical to horizontal AoSoA.
+/// Returns `true` iff any valid tile in the strip has mode >= 2 (Water=2, Honey=3, CrackedBricks=4).
 #[inline(always)]
 fn transpose_v_to_h_strip_u8(
     v: &[u8],
@@ -341,10 +515,11 @@ fn transpose_v_to_h_strip_u8(
     h: usize,
     v_strip: usize,
     sy: usize,
-) {
+) -> bool {
     let y_base = sy * 8;
     let y_lanes = (h - y_base).min(8);
     let strips_x = w.div_ceil(8);
+    let mut or_u64 = 0u64;
 
     for sx in 0..strips_x {
         let v_block_base = sx * v_strip + y_base * 8;
@@ -352,6 +527,7 @@ fn transpose_v_to_h_strip_u8(
         for r in 0..y_lanes {
             let off = v_block_base + r * 8;
             block[r].copy_from_slice(&v[off..off + 8]);
+            or_u64 |= u64::from_ne_bytes(block[r]);
         }
         let t = transpose_8x8_u8(&block);
         let x_base = sx * 8;
@@ -361,6 +537,8 @@ fn transpose_v_to_h_strip_u8(
             dst_strip[h_off..h_off + 8].copy_from_slice(&t[c]);
         }
     }
+    // Packed masks are clamped to 0..=4; any bit above bit 0 means Water(2), Honey(3), or CrackedBricks(4).
+    (or_u64 & 0xFEFE_FEFE_FEFE_FEFE) != 0
 }
 
 #[derive(Clone, Copy)]
@@ -507,18 +685,101 @@ unsafe fn blur_strip_rgb_avx2<const USE_CUTOFF: bool>(
     }
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-#[inline(always)]
-fn blur_strip_rgb_in_place<const USE_CUTOFF: bool>(
+/// Fast-path RGB forward + backward propagation for achromatic strips (only Air=0 and Solid=1).
+/// Computes a single decay vector via sign-bit blend (`vpslld` + `vblendvps`) instead of 3x `vpermps`
+/// while preserving bit-exact semantics with `blur_strip_rgb_avx2`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn blur_strip_achromatic_avx2<const USE_CUTOFF: bool>(
     sr: &mut [f32],
     sg: &mut [f32],
     sb: &mut [f32],
     sm: &[u8],
     steps: usize,
-    lut: DecayLut,
+    air_decay: f32,
+    solid_decay: f32,
     cutoff: f32,
 ) {
-    unsafe { blur_strip_rgb_avx2::<USE_CUTOFF>(sr, sg, sb, sm, steps, lut, cutoff) }
+    use core::arch::x86_64::*;
+    let n = steps.checked_mul(8).expect("strip len overflow");
+    assert!(sr.len() >= n && sg.len() >= n && sb.len() >= n && sm.len() >= n);
+
+    let air_v = _mm256_set1_ps(air_decay);
+    let solid_v = _mm256_set1_ps(solid_decay);
+    let cutoff_v = _mm256_set1_ps(cutoff);
+
+    let pr = sr.as_mut_ptr();
+    let pg = sg.as_mut_ptr();
+    let pb = sb.as_mut_ptr();
+    let pm = sm.as_ptr();
+
+    // Forward sweep: 0 .. steps
+    let mut cr = _mm256_setzero_ps();
+    let mut cg = _mm256_setzero_ps();
+    let mut cb = _mm256_setzero_ps();
+    let mut off = 0usize;
+    while off < n {
+        let m_i32 = _mm256_cvtepu8_epi32(_mm_loadl_epi64(pm.add(off) as *const __m128i));
+        let sign = _mm256_slli_epi32::<31>(m_i32);
+        let d = _mm256_blendv_ps(air_v, solid_v, _mm256_castsi256_ps(sign));
+
+        let mut br = _mm256_max_ps(_mm256_loadu_ps(pr.add(off)), cr);
+        let mut bg = _mm256_max_ps(_mm256_loadu_ps(pg.add(off)), cg);
+        let mut bb = _mm256_max_ps(_mm256_loadu_ps(pb.add(off)), cb);
+
+        if USE_CUTOFF {
+            // Bit-exact equivalent of `if b < cutoff { b = 0.0; }` (NaN stays NaN, -0.0 -> +0.0)
+            let mr = _mm256_cmp_ps::<_CMP_LT_OQ>(br, cutoff_v);
+            let mg = _mm256_cmp_ps::<_CMP_LT_OQ>(bg, cutoff_v);
+            let mb = _mm256_cmp_ps::<_CMP_LT_OQ>(bb, cutoff_v);
+            br = _mm256_andnot_ps(mr, br);
+            bg = _mm256_andnot_ps(mg, bg);
+            bb = _mm256_andnot_ps(mb, bb);
+        }
+
+        _mm256_storeu_ps(pr.add(off), br);
+        _mm256_storeu_ps(pg.add(off), bg);
+        _mm256_storeu_ps(pb.add(off), bb);
+
+        cr = _mm256_mul_ps(br, d);
+        cg = _mm256_mul_ps(bg, d);
+        cb = _mm256_mul_ps(bb, d);
+        off += 8;
+    }
+
+    // Backward sweep: steps - 1 ..= 0
+    cr = _mm256_setzero_ps();
+    cg = _mm256_setzero_ps();
+    cb = _mm256_setzero_ps();
+    let mut s = steps;
+    while s > 0 {
+        s -= 1;
+        let off = s * 8;
+        let m_i32 = _mm256_cvtepu8_epi32(_mm_loadl_epi64(pm.add(off) as *const __m128i));
+        let sign = _mm256_slli_epi32::<31>(m_i32);
+        let d = _mm256_blendv_ps(air_v, solid_v, _mm256_castsi256_ps(sign));
+
+        let mut br = _mm256_max_ps(_mm256_loadu_ps(pr.add(off)), cr);
+        let mut bg = _mm256_max_ps(_mm256_loadu_ps(pg.add(off)), cg);
+        let mut bb = _mm256_max_ps(_mm256_loadu_ps(pb.add(off)), cb);
+
+        if USE_CUTOFF {
+            let mr = _mm256_cmp_ps::<_CMP_LT_OQ>(br, cutoff_v);
+            let mg = _mm256_cmp_ps::<_CMP_LT_OQ>(bg, cutoff_v);
+            let mb = _mm256_cmp_ps::<_CMP_LT_OQ>(bb, cutoff_v);
+            br = _mm256_andnot_ps(mr, br);
+            bg = _mm256_andnot_ps(mg, bg);
+            bb = _mm256_andnot_ps(mb, bb);
+        }
+
+        _mm256_storeu_ps(pr.add(off), br);
+        _mm256_storeu_ps(pg.add(off), bg);
+        _mm256_storeu_ps(pb.add(off), bb);
+
+        cr = _mm256_mul_ps(br, d);
+        cg = _mm256_mul_ps(bg, d);
+        cb = _mm256_mul_ps(bb, d);
+    }
 }
 
 /// Portable SIMD fallback for non-AVX2 targets.
@@ -605,6 +866,7 @@ fn blur_strip_rgb_in_place<const USE_CUTOFF: bool>(
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn dispatch_blur_strip(
     sr: &mut [f32],
     sg: &mut [f32],
@@ -612,32 +874,42 @@ fn dispatch_blur_strip(
     sm: &[u8],
     steps: usize,
     lut: DecayLut,
+    use_achromatic: bool,
     use_cutoff: bool,
     cutoff: f32,
     use_avx2: bool,
 ) {
-    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    {
-        if use_avx2 {
-            unsafe {
-                if use_cutoff {
-                    blur_strip_rgb_avx2::<true>(sr, sg, sb, sm, steps, lut, cutoff);
-                } else {
-                    blur_strip_rgb_avx2::<false>(sr, sg, sb, sm, steps, lut, cutoff);
-                }
+    #[cfg(target_arch = "x86_64")]
+    if use_avx2 {
+        unsafe {
+            match (use_achromatic, use_cutoff) {
+                (true, true) => blur_strip_achromatic_avx2::<true>(
+                    sr, sg, sb, sm, steps, lut.r[0], lut.r[1], cutoff,
+                ),
+                (true, false) => blur_strip_achromatic_avx2::<false>(
+                    sr, sg, sb, sm, steps, lut.r[0], lut.r[1], cutoff,
+                ),
+                (false, true) => blur_strip_rgb_avx2::<true>(sr, sg, sb, sm, steps, lut, cutoff),
+                (false, false) => blur_strip_rgb_avx2::<false>(sr, sg, sb, sm, steps, lut, cutoff),
             }
-            return;
         }
+        return;
     }
-    let _ = use_avx2;
-    if use_cutoff {
-        blur_strip_rgb_in_place::<true>(sr, sg, sb, sm, steps, lut, cutoff);
-    } else {
-        blur_strip_rgb_in_place::<false>(sr, sg, sb, sm, steps, lut, cutoff);
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    {
+        let _ = (use_avx2, use_achromatic);
+        if use_cutoff {
+            blur_strip_rgb_in_place::<true>(sr, sg, sb, sm, steps, lut, cutoff);
+        } else {
+            blur_strip_rgb_in_place::<false>(sr, sg, sb, sm, steps, lut, cutoff);
+        }
     }
 }
 
+/// Packs an 8-column AoS strip into vertical AoSoA, tracks whether any tile uses mode >= 2,
+/// and immediately runs the pass-0 vertical blur. Returns `has_chromatic`.
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn pack_and_blur_v_strip(
     sx: usize,
     colors: &[Vec3],
@@ -649,48 +921,221 @@ fn pack_and_blur_v_strip(
     sb: &mut [f32],
     sm: &mut [u8],
     lut: DecayLut,
+    achromatic_decay: bool,
     use_cutoff: bool,
     cutoff: f32,
     use_avx2: bool,
-) {
+) -> bool {
     let x_base = sx * 8;
     let lanes = (w - x_base).min(8);
-    if lanes == 8 {
-        for y in 0..h {
-            let row_off = y * 8;
-            for lane in 0..8 {
-                let src = (x_base + lane) * h + y;
-                let c = colors[src];
-                sr[row_off + lane] = c.x;
-                sg[row_off + lane] = c.y;
-                sb[row_off + lane] = c.z;
-                sm[row_off + lane] = mask[src].min(4);
+    let src_end = (x_base + lanes).checked_mul(h).expect("pack src overflow");
+    let dst_end = h.checked_mul(8).expect("pack dst overflow");
+    assert!(
+        colors.len() >= src_end
+            && mask.len() >= src_end
+            && sr.len() >= dst_end
+            && sg.len() >= dst_end
+            && sb.len() >= dst_end
+            && sm.len() >= dst_end
+    );
+
+    let mut mask_or = 0u8;
+    unsafe {
+        let cp = colors.as_ptr();
+        let mp = mask.as_ptr();
+        let pr = sr.as_mut_ptr();
+        let pg = sg.as_mut_ptr();
+        let pb = sb.as_mut_ptr();
+        let pm = sm.as_mut_ptr();
+
+        if lanes == 8 {
+            let base = x_base * h;
+            for y in 0..h {
+                let row_off = y * 8;
+                let col_y = base + y;
+                for lane in 0..8 {
+                    let src = col_y + lane * h;
+                    let c = *cp.add(src);
+                    let m = (*mp.add(src)).min(4);
+                    mask_or |= m;
+                    *pr.add(row_off + lane) = c.x;
+                    *pg.add(row_off + lane) = c.y;
+                    *pb.add(row_off + lane) = c.z;
+                    *pm.add(row_off + lane) = m;
+                }
             }
-        }
-    } else {
-        for y in 0..h {
-            let row_off = y * 8;
-            for lane in 0..lanes {
-                let src = (x_base + lane) * h + y;
-                let c = colors[src];
-                sr[row_off + lane] = c.x;
-                sg[row_off + lane] = c.y;
-                sb[row_off + lane] = c.z;
-                sm[row_off + lane] = mask[src].min(4);
-            }
-            for lane in lanes..8 {
-                sr[row_off + lane] = 0.0;
-                sg[row_off + lane] = 0.0;
-                sb[row_off + lane] = 0.0;
-                sm[row_off + lane] = 0;
+        } else {
+            let base = x_base * h;
+            for y in 0..h {
+                let row_off = y * 8;
+                let col_y = base + y;
+                for lane in 0..lanes {
+                    let src = col_y + lane * h;
+                    let c = *cp.add(src);
+                    let m = (*mp.add(src)).min(4);
+                    mask_or |= m;
+                    *pr.add(row_off + lane) = c.x;
+                    *pg.add(row_off + lane) = c.y;
+                    *pb.add(row_off + lane) = c.z;
+                    *pm.add(row_off + lane) = m;
+                }
+                for lane in lanes..8 {
+                    *pr.add(row_off + lane) = 0.0;
+                    *pg.add(row_off + lane) = 0.0;
+                    *pb.add(row_off + lane) = 0.0;
+                    *pm.add(row_off + lane) = 0;
+                }
             }
         }
     }
-    dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, cutoff, use_avx2);
+
+    // Packed masks are clamped to 0..=4; any bit above bit 0 means Water(2), Honey(3), or CrackedBricks(4).
+    let has_chromatic = (mask_or & !1u8) != 0;
+    dispatch_blur_strip(
+        sr,
+        sg,
+        sb,
+        sm,
+        h,
+        lut,
+        achromatic_decay && !has_chromatic,
+        use_cutoff,
+        cutoff,
+        use_avx2,
+    );
+    has_chromatic
 }
 
+/// Direct AVX2 AoS3 unpack from horizontal AoSoA planes into column-major `Vec3[]`,
+/// eliminating the redundant `br`/`bg`/`bb` stack copy buffers.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn unpack_h_to_col_strip_avx2(
+    sx: usize,
+    out_cols: &mut [Vec3],
+    h_r: &[f32],
+    h_g: &[f32],
+    h_b: &[f32],
+    w: usize,
+    h: usize,
+    h_strip: usize,
+) {
+    use core::arch::x86_64::*;
+    const _: () = assert!(core::mem::size_of::<Vec3>() == 12);
+
+    let x_base = sx * 8;
+    if w == 0 || h == 0 || x_base >= w {
+        return;
+    }
+    let x_lanes = (w - x_base).min(8);
+    let strips_y = h.div_ceil(8);
+    let h_req = (strips_y - 1)
+        .checked_mul(h_strip)
+        .and_then(|o| o.checked_add((x_base + x_lanes).checked_mul(8)?))
+        .expect("unpack h index overflow");
+    let out_req = x_lanes.checked_mul(h).expect("unpack out index overflow");
+    assert!(
+        h_r.len() >= h_req && h_g.len() >= h_req && h_b.len() >= h_req && out_cols.len() >= out_req
+    );
+
+    let pr = h_r.as_ptr();
+    let pg = h_g.as_ptr();
+    let pb = h_b.as_ptr();
+    let pout = out_cols.as_mut_ptr();
+
+    if x_lanes == 8 {
+        let ir0 = _mm256_setr_epi32(0, 0, 0, 1, 0, 0, 2, 0);
+        let ig0 = _mm256_setr_epi32(0, 0, 0, 0, 1, 0, 0, 2);
+        let ib0 = _mm256_setr_epi32(0, 0, 0, 0, 0, 1, 0, 0);
+
+        let ir1 = _mm256_setr_epi32(0, 3, 0, 0, 4, 0, 0, 5);
+        let ig1 = _mm256_setr_epi32(0, 0, 3, 0, 0, 4, 0, 0);
+        let ib1 = _mm256_setr_epi32(2, 0, 0, 3, 0, 0, 4, 0);
+
+        let ir2 = _mm256_setr_epi32(0, 0, 6, 0, 0, 7, 0, 0);
+        let ig2 = _mm256_setr_epi32(5, 0, 0, 6, 0, 0, 7, 0);
+        let ib2 = _mm256_setr_epi32(0, 5, 0, 0, 6, 0, 0, 7);
+
+        let full_sy = h / 8;
+        for sy in 0..full_sy {
+            let h_block_base = sy * h_strip + x_base * 8;
+            let y_base = sy * 8;
+            for r in 0..8 {
+                let off = h_block_base + r * 8;
+                let vr = _mm256_loadu_ps(pr.add(off));
+                let vg = _mm256_loadu_ps(pg.add(off));
+                let vb = _mm256_loadu_ps(pb.add(off));
+
+                let o0 = _mm256_blend_ps::<0x24>(
+                    _mm256_blend_ps::<0x92>(
+                        _mm256_permutevar8x32_ps(vr, ir0),
+                        _mm256_permutevar8x32_ps(vg, ig0),
+                    ),
+                    _mm256_permutevar8x32_ps(vb, ib0),
+                );
+                let o1 = _mm256_blend_ps::<0x49>(
+                    _mm256_blend_ps::<0x24>(
+                        _mm256_permutevar8x32_ps(vr, ir1),
+                        _mm256_permutevar8x32_ps(vg, ig1),
+                    ),
+                    _mm256_permutevar8x32_ps(vb, ib1),
+                );
+                let o2 = _mm256_blend_ps::<0x92>(
+                    _mm256_blend_ps::<0x49>(
+                        _mm256_permutevar8x32_ps(vr, ir2),
+                        _mm256_permutevar8x32_ps(vg, ig2),
+                    ),
+                    _mm256_permutevar8x32_ps(vb, ib2),
+                );
+
+                let dst = pout.add(r * h + y_base) as *mut f32;
+                _mm256_storeu_ps(dst, o0);
+                _mm256_storeu_ps(dst.add(8), o1);
+                _mm256_storeu_ps(dst.add(16), o2);
+            }
+        }
+        if full_sy < strips_y {
+            let sy = full_sy;
+            let y_base = sy * 8;
+            let y_lanes = h - y_base;
+            let h_block_base = sy * h_strip + x_base * 8;
+            for r in 0..8 {
+                let off = h_block_base + r * 8;
+                let col_off = r * h + y_base;
+                for c in 0..y_lanes {
+                    *pout.add(col_off + c) = Vec3 {
+                        x: *pr.add(off + c),
+                        y: *pg.add(off + c),
+                        z: *pb.add(off + c),
+                    };
+                }
+            }
+        }
+    } else {
+        for sy in 0..strips_y {
+            let y_base = sy * 8;
+            let y_lanes = (h - y_base).min(8);
+            let h_block_base = sy * h_strip + x_base * 8;
+            for r in 0..x_lanes {
+                let off = h_block_base + r * 8;
+                let col_off = r * h + y_base;
+                for c in 0..y_lanes {
+                    *pout.add(col_off + c) = Vec3 {
+                        x: *pr.add(off + c),
+                        y: *pg.add(off + c),
+                        z: *pb.add(off + c),
+                    };
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 #[inline(always)]
-fn unpack_h_to_col_strip(
+#[allow(clippy::too_many_arguments)]
+fn unpack_h_to_col_strip_scalar(
     sx: usize,
     out_cols: &mut [Vec3],
     h_r: &[f32],
@@ -766,6 +1211,31 @@ fn unpack_h_to_col_strip(
     }
 }
 
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn unpack_h_to_col_strip(
+    sx: usize,
+    out_cols: &mut [Vec3],
+    h_r: &[f32],
+    h_g: &[f32],
+    h_b: &[f32],
+    w: usize,
+    h: usize,
+    h_strip: usize,
+    use_avx2: bool,
+) {
+    #[cfg(target_arch = "x86_64")]
+    if use_avx2 {
+        unsafe { unpack_h_to_col_strip_avx2(sx, out_cols, h_r, h_g, h_b, w, h, h_strip) };
+        return;
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    {
+        let _ = use_avx2;
+        unpack_h_to_col_strip_scalar(sx, out_cols, h_r, h_g, h_b, w, h, h_strip);
+    }
+}
+
 /// AoSoA SIMD + Rayon implementation of LightMap.Blur (v4: fused RGB ILP,
 /// in-register AVX2 8x8 transpose, 1-byte mask with `vpermps` decay LUT).
 pub fn blur_aosoa_simd(
@@ -788,10 +1258,15 @@ pub fn blur_aosoa_simd(
     let h_strip = w * 8;
     let v_len = strips_x * v_strip;
     let h_len = strips_y * h_strip;
-    st.ensure_light_capacity(v_len, h_len);
+    st.ensure_light_capacity(v_len, h_len, strips_x, strips_y);
 
     let use_cutoff = zero_cutoff > 0.0;
     let lut = DecayLut::from_decays(decays);
+    // Guard achromatic fast-path with bitwise equality so asymmetric or signed-zero decays stay bit-exact.
+    let achromatic_decay = decays[0].x.to_bits() == decays[0].y.to_bits()
+        && decays[0].x.to_bits() == decays[0].z.to_bits()
+        && decays[1].x.to_bits() == decays[1].y.to_bits()
+        && decays[1].x.to_bits() == decays[1].z.to_bits();
     // Checked once per frame on portable x86-64 builds; folded away on compile-time AVX2 builds.
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
     let use_avx2 = true;
@@ -814,6 +1289,8 @@ pub fn blur_aosoa_simd(
         h_g,
         h_b,
         h_m,
+        v_chrom,
+        h_chrom,
         ..
     } = st;
 
@@ -827,11 +1304,14 @@ pub fn blur_aosoa_simd(
     let h_b = &mut h_b[..h_len];
     let h_m = &mut h_m[..h_len];
 
+    let v_chrom = &mut v_chrom[..strips_x];
+    let h_chrom = &mut h_chrom[..strips_y];
+
     if single_threaded || pool.is_none() {
         // Zero Rayon fork-join overhead on 1-worker config
         for sx in 0..strips_x {
             let off = sx * v_strip;
-            pack_and_blur_v_strip(
+            v_chrom[sx] = pack_and_blur_v_strip(
                 sx,
                 colors,
                 mask,
@@ -842,10 +1322,11 @@ pub fn blur_aosoa_simd(
                 &mut v_b[off..off + v_strip],
                 &mut v_m[off..off + v_strip],
                 lut,
+                achromatic_decay,
                 use_cutoff,
                 zero_cutoff,
                 use_avx2,
-            );
+            ) as u8;
         }
 
         for sy in 0..strips_y {
@@ -857,8 +1338,20 @@ pub fn blur_aosoa_simd(
             transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy, use_avx2);
             transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy, use_avx2);
             transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy, use_avx2);
-            transpose_v_to_h_strip_u8(v_m, sm, w, h, v_strip, sy);
-            dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff, use_avx2);
+            let has_chrom = transpose_v_to_h_strip_u8(v_m, sm, w, h, v_strip, sy);
+            h_chrom[sy] = has_chrom as u8;
+            dispatch_blur_strip(
+                sr,
+                sg,
+                sb,
+                sm,
+                w,
+                lut,
+                achromatic_decay && !has_chrom,
+                use_cutoff,
+                zero_cutoff,
+                use_avx2,
+            );
         }
 
         for _ in 1..passes {
@@ -871,7 +1364,18 @@ pub fn blur_aosoa_simd(
                 transpose_h_to_v_strip_f32(h_r, sr, w, h, h_strip, sx, use_avx2);
                 transpose_h_to_v_strip_f32(h_g, sg, w, h, h_strip, sx, use_avx2);
                 transpose_h_to_v_strip_f32(h_b, sb, w, h, h_strip, sx, use_avx2);
-                dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, zero_cutoff, use_avx2);
+                dispatch_blur_strip(
+                    sr,
+                    sg,
+                    sb,
+                    sm,
+                    h,
+                    lut,
+                    achromatic_decay && v_chrom[sx] == 0,
+                    use_cutoff,
+                    zero_cutoff,
+                    use_avx2,
+                );
             }
 
             for sy in 0..strips_y {
@@ -883,26 +1387,38 @@ pub fn blur_aosoa_simd(
                 transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy, use_avx2);
                 transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy, use_avx2);
                 transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy, use_avx2);
-                dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff, use_avx2);
+                dispatch_blur_strip(
+                    sr,
+                    sg,
+                    sb,
+                    sm,
+                    w,
+                    lut,
+                    achromatic_decay && h_chrom[sy] == 0,
+                    use_cutoff,
+                    zero_cutoff,
+                    use_avx2,
+                );
             }
         }
 
         let col_strip_elems = h * 8;
         for (sx, col_chunk) in colors.chunks_mut(col_strip_elems).enumerate() {
-            unpack_h_to_col_strip(sx, col_chunk, h_r, h_g, h_b, w, h, h_strip);
+            unpack_h_to_col_strip(sx, col_chunk, h_r, h_g, h_b, w, h, h_strip, use_avx2);
         }
         return;
     }
 
     pool.as_ref().unwrap().install(|| {
-        // Stage 1 (FUSED): Pack AoS -> vertical AoSoA + Pass-0 Vertical Blur (RGB ILP + vpermps)
+        // Stage 1 (FUSED): Pack AoS -> vertical AoSoA + Pass-0 Vertical Blur (RGB ILP + achromatic/vpermps)
         v_r.par_chunks_mut(v_strip)
             .zip(v_g.par_chunks_mut(v_strip))
             .zip(v_b.par_chunks_mut(v_strip))
             .zip(v_m.par_chunks_mut(v_strip))
+            .zip(v_chrom.par_iter_mut())
             .enumerate()
-            .for_each(|(sx, (((sr, sg), sb), sm))| {
-                pack_and_blur_v_strip(
+            .for_each(|(sx, ((((sr, sg), sb), sm), vc))| {
+                *vc = pack_and_blur_v_strip(
                     sx,
                     colors,
                     mask,
@@ -913,10 +1429,11 @@ pub fn blur_aosoa_simd(
                     sb,
                     sm,
                     lut,
+                    achromatic_decay,
                     use_cutoff,
                     zero_cutoff,
                     use_avx2,
-                );
+                ) as u8;
             });
 
         // Stage 2 (FUSED): AVX2 8x8 V->H transpose (colors + 1-byte mask) + Pass-0 Horizontal Blur
@@ -924,39 +1441,76 @@ pub fn blur_aosoa_simd(
             .zip(h_g.par_chunks_mut(h_strip))
             .zip(h_b.par_chunks_mut(h_strip))
             .zip(h_m.par_chunks_mut(h_strip))
+            .zip(h_chrom.par_iter_mut())
             .enumerate()
-            .for_each(|(sy, (((sr, sg), sb), sm))| {
+            .for_each(|(sy, ((((sr, sg), sb), sm), hc))| {
                 transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy, use_avx2);
                 transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy, use_avx2);
                 transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy, use_avx2);
-                transpose_v_to_h_strip_u8(v_m, sm, w, h, v_strip, sy);
-                dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff, use_avx2);
+                let has_chrom = transpose_v_to_h_strip_u8(v_m, sm, w, h, v_strip, sy);
+                *hc = has_chrom as u8;
+                dispatch_blur_strip(
+                    sr,
+                    sg,
+                    sb,
+                    sm,
+                    w,
+                    lut,
+                    achromatic_decay && !has_chrom,
+                    use_cutoff,
+                    zero_cutoff,
+                    use_avx2,
+                );
             });
 
-        // Subsequent passes: mask stays resident in v_m / h_m (zero mask re-transpose)
+        // Subsequent passes: mask and chromatic flags stay resident in v_m/v_chrom and h_m/h_chrom
         for _ in 1..passes {
             v_r.par_chunks_mut(v_strip)
                 .zip(v_g.par_chunks_mut(v_strip))
                 .zip(v_b.par_chunks_mut(v_strip))
                 .zip(v_m.par_chunks(v_strip))
+                .zip(v_chrom.par_iter())
                 .enumerate()
-                .for_each(|(sx, (((sr, sg), sb), sm))| {
+                .for_each(|(sx, ((((sr, sg), sb), sm), &vc))| {
                     transpose_h_to_v_strip_f32(h_r, sr, w, h, h_strip, sx, use_avx2);
                     transpose_h_to_v_strip_f32(h_g, sg, w, h, h_strip, sx, use_avx2);
                     transpose_h_to_v_strip_f32(h_b, sb, w, h, h_strip, sx, use_avx2);
-                    dispatch_blur_strip(sr, sg, sb, sm, h, lut, use_cutoff, zero_cutoff, use_avx2);
+                    dispatch_blur_strip(
+                        sr,
+                        sg,
+                        sb,
+                        sm,
+                        h,
+                        lut,
+                        achromatic_decay && vc == 0,
+                        use_cutoff,
+                        zero_cutoff,
+                        use_avx2,
+                    );
                 });
 
             h_r.par_chunks_mut(h_strip)
                 .zip(h_g.par_chunks_mut(h_strip))
                 .zip(h_b.par_chunks_mut(h_strip))
                 .zip(h_m.par_chunks(h_strip))
+                .zip(h_chrom.par_iter())
                 .enumerate()
-                .for_each(|(sy, (((sr, sg), sb), sm))| {
+                .for_each(|(sy, ((((sr, sg), sb), sm), &hc))| {
                     transpose_v_to_h_strip_f32(v_r, sr, w, h, v_strip, sy, use_avx2);
                     transpose_v_to_h_strip_f32(v_g, sg, w, h, v_strip, sy, use_avx2);
                     transpose_v_to_h_strip_f32(v_b, sb, w, h, v_strip, sy, use_avx2);
-                    dispatch_blur_strip(sr, sg, sb, sm, w, lut, use_cutoff, zero_cutoff, use_avx2);
+                    dispatch_blur_strip(
+                        sr,
+                        sg,
+                        sb,
+                        sm,
+                        w,
+                        lut,
+                        achromatic_decay && hc == 0,
+                        use_cutoff,
+                        zero_cutoff,
+                        use_avx2,
+                    );
                 });
         }
 
@@ -966,7 +1520,7 @@ pub fn blur_aosoa_simd(
             .par_chunks_mut(col_strip_elems)
             .enumerate()
             .for_each(|(sx, col_chunk)| {
-                unpack_h_to_col_strip(sx, col_chunk, h_r, h_g, h_b, w, h, h_strip);
+                unpack_h_to_col_strip(sx, col_chunk, h_r, h_g, h_b, w, h, h_strip, use_avx2);
             });
     });
 }
