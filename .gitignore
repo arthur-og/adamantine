@@ -18,6 +18,7 @@ native/Cargo.lock
 /profiles/*.nettrace
 /profiles/*.speedscope.json
 /profiles/*.json
+/profiles/autotest-*/
 
 # OS / Editor
 .DS_Store
