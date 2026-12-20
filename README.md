@@ -9,11 +9,11 @@ Instead of rewriting game subsystems, Adamantine targets only verified CPU/syste
 | Component | File | Status | Measured Result |
 | --- | --- | --- | --- |
 | **Kernel 1: `LightMap.Blur` (v4)** | [native/src/light.rs](native/src/light.rs), [mod/Core/FastLightSystem.cs](mod/Core/FastLightSystem.cs) | Live (default ON) | **`96.3 µs`** (`160×100` Criterion, **7.39×** vs Rust scalar); **`0.121 ms` / `0.192 ms`** (`160×100` / `240×140` real `tML`, **14.72× / 13.83×**, **`0.000E+000`** bit-exact); live `Phase #4` = **`0.18–0.26 ms`** |
-| **Kernel 2: `SpatialGrid`** | [native/src/spatial.rs](native/src/spatial.rs), [mod/Core/SpatialGridSystem.cs](mod/Core/SpatialGridSystem.cs) | Verified headless, default OFF (`ModProjectile.Colliding` guard ready) | **`2.77 µs`** rebuild (200 NPCs); **`12.1 µs`** vs `182.1 µs` brute-force (**14.99×**) |
-| **Kernel 3: `DustCull`** | [mod/Core/FastDustSystem.cs](mod/Core/FastDustSystem.cs), [native/src/dust.rs](native/src/dust.rs) | Live inline zero-copy (default ON) | Single-pass C# loop, protects `customData != null` + 2048-bit type mask (`DustCullPaddingPx=240`, **`9.2 µs`** batch parity) |
-| **3-Tier Hybrid CPU Isolation** | [mod/Core/PCoreAffinitySystem.cs](mod/Core/PCoreAffinitySystem.cs) | Live (Linux hybrid CPUs) | Main Thread on P-cores `[0-3]` (`4.3 GHz`); sibling workers on fast E-cores `[4-11]` (`3.6 GHz`), excluding both P-cores and LP-E `[12-13]` (`2.1 GHz`) |
-| **Phase #1/#2/#3 Scan & Throttle** | [mod/Core/FastScanSystem.cs](mod/Core/FastScanSystem.cs) | Installed (`Adamantine.tmod`) | Smart interval throttle on `ExportToMiniMap` (`P1`, default `2`) & `SceneMetrics` (`P2`, default `2`, instant invalidation on move); `P3` `/adamantine scan-st on\|off` |
-| **Steam Lobby Presence Fix** | [mod/Core/SteamPresenceSystem.cs](mod/Core/SteamPresenceSystem.cs) | Installed (`Adamantine.tmod`) | Keeps Steamworks `"connect"` (`+connect_lobby <id>`) & `"status"` fresh every ~15s in lobbies to mitigate Linux/Family Sharing join glitches |
+| **Kernel 2: `SpatialGrid`** | [native/src/spatial.rs](native/src/spatial.rs), [mod/Core/SpatialGridSystem.cs](mod/Core/SpatialGridSystem.cs) | Live (`IL_Projectile.Damage`, default ON) | **`22.95×`** headless vs brute-force; O(1) empty-cell skip + 256-bit bitset filter, `netOffset + 16px` multiplayer pad, full vanilla/modded `Colliding` exclusion |
+| **Kernel 3: `DustCull` & Entity Draw Culling** | [mod/Core/FastDustSystem.cs](mod/Core/FastDustSystem.cs), [native/src/dust.rs](native/src/dust.rs) | Live inline + zoom-aware ILHooks (default ON) | Single-pass cosmetic dust cap (preserves `customData != null` + 2048-bit type mask) + zoom-aware `±128px` off-screen culling for `DrawDust`, `DrawGore`, and `CombatText` |
+| **Hybrid CPU Isolation (Linux & Windows)** | [mod/Core/PCoreAffinitySystem.cs](mod/Core/PCoreAffinitySystem.cs) | Live (Linux 3-tier + Windows P-core) | Main Thread pinned to P-cores; Linux workers/GL threads isolated onto fast E-cores (excluding LP-E cores) |
+| **Phase #1/#2/#3 Scan & Render Kernels** | [mod/Core/FastScanSystem.cs](mod/Core/FastScanSystem.cs), [mod/Core/FastSlicedTileSystem.cs](mod/Core/FastSlicedTileSystem.cs), [mod/Core/FastBlackSolidCullSystem.cs](mod/Core/FastBlackSolidCullSystem.cs), [mod/Core/FastBackgroundCullSystem.cs](mod/Core/FastBackgroundCullSystem.cs), [mod/Core/FastLiquidSystem.cs](mod/Core/FastLiquidSystem.cs) | Live (default ON, bit-exact) | `Solid Tiles` `4.33 → 1.81 ms` (`2.4×`), `P2 Metrics` `1.02 → 0.52 ms`, `SlicedTile` `-77%` draws, `PlotTileArea` `322×` (`0 B` alloc), `ColorSlice` `2.8–13.3×` |
+| **Steam Lobby Presence Fix & Boss Auto-Boost** | [mod/Core/SteamPresenceSystem.cs](mod/Core/SteamPresenceSystem.cs), [mod/Core/InGameProfilerSystem.cs](mod/Core/InGameProfilerSystem.cs) | Live (`side = Client`) | Steamworks lobby `"connect"` refresh, opt-in Boss Auto-Boost, live `/adamantine profile` & `/adamantine top` inspectors, Linux `.so` + Windows `.dll` bundled |
 | **Graphics & Low-Jitter GC Launcher** | [scripts/configure-graphics.sh](scripts/configure-graphics.sh) | Applied (`opengl` profile) | `mesa_glthread=true` + `DOTNET_GCConserveMemory=1` (reduced from `3` to curb Gen2 spikes) + `DOTNET_GCRetainVM=0` |
 
 ## Quickstart & Commands
@@ -40,12 +40,12 @@ RUSTFLAGS="-C target-cpu=native" cargo bench --manifest-path native/Cargo.toml -
 
 ## In-Game Commands
 
-- `/adamantine status` — Native bridge, `Blur(WxH)`, `P1 MiniMap` / `P2 Metrics` / `P3 Scan`, `DustCull`, `Affinity`, `Steam`
+- `/adamantine status` — Native bridge, `Blur(WxH)`, `P1/P2/P3`, `Slices`, `SolidCull`, `WallCull`, `BgCull`, `SlicedTile`, `Liquid`, `SpatialGrid`, `DustCull`, `Affinity`, `BossBoost`, `Steam`
+- `/adamantine profile [frames]` — Zero-overhead-when-off live `Update` (`Projs`/`NPCs`/`Dust`/`Players`/`Gore`/`Items`) & `Draw` breakdown
+- `/adamantine top` — Live snapshot of top active NPCs, Projectiles, Dust, Gore, and CombatText by type
 - `/adamantine bench [frames]` — Live in-world frametime benchmark (default `300`, appends CSV to `<SavePath>/adamantine-bench.csv`)
-- `/adamantine light on|off` — Live A/B toggle for `FastLightSystem`
-- `/adamantine scan-st on|off` — Live A/B toggle for single-thread `P1`/`P3` scanning
-- `/adamantine metrics-interval 1-6` — Set `SceneMetrics` refresh interval (default `2`)
-- `/adamantine minimap-interval 1-6` — Set `ExportToMiniMap` refresh interval (default `2`)
+- `/adamantine on|off|toggle` — Live Master Switch (zero reload) & `/adamantine button on|off` for the draggable HUD toggle
+- `/adamantine light|spatial|cull|bg|sliced|liquid|slices|plot|black|dust|gore|rain|scan-st on|off` — Per-kernel live A/B toggles
 - `/adamantine parity on|off|reset` — Frame-by-frame numerical check vs vanilla `LightMap.Blur`
 
 ## Documentation

@@ -27,7 +27,7 @@
 - `FastScanSystem`: hooks & measures **Phase #1 (`ExportToMiniMap`)**, **Phase #2 (`SceneMetrics`)**, and **Phase #3 (`TileLightScanner.ExportTo`)**; adds zero-visual-loss interval throttling for Phase #1 (`MiniMapUpdateInterval = 2`, instant refresh on >=3 tile move or fullscreen map) and Phase #2 (`SceneMetricsInterval = 2`, instant refresh on >=2 tile move, world/player change, or ore finder toggle); scopes `FastParallel.ForceTasksOnCallingThread` for Phase #1 & #3 when `SingleThreadLightScan = true`.
 - `SteamPresenceSystem`: refreshes Steamworks `"connect"` (`+connect_lobby <id>`) and `"status"` RichPresence keys every ~15s while in a Steam lobby, helping Linux/Family Sharing friends see *Join Game* without opening Terraria first.
 - Launcher tuning (`./scripts/configure-graphics.sh opengl`): `mesa_glthread=true`, `DOTNET_GCConserveMemory=1` (reduced from `3` to stop Gen2 compaction spikes while keeping automatic LOH compaction), `DOTNET_GCRetainVM=0`, `EnableLowLatencyGc=false`.
-- Noctalia screenshot timeout fixed live via `hyprctl eval 'hl.config({ render = { direct_scanout = 0 } })'` and patched persistently in `/home/arthur/nixos-config/home/dotfiles/hyprland.lua` (also added `dotnet` to the Steam games `window_rule`).
+- Noctalia screenshot timeout fixed live via `hyprctl eval 'hl.config({ render = { direct_scanout = 0 } })'` and documented for persistent Hyprland config (`docs/TROUBLESHOOTING.md`).
 - Underground `F7` check (still on pre-restart `13:26` build, with live worker isolation `E[4-11]` + `direct_scanout = 0`): Noctalia screenshot clean, `Render #0/#1/#3` peaks dropped **`37.7→13.5` / `61.4→10.7` / `49.0→8.3 ms`**, `Update` peak **`25.4→8.6 ms`**, `VmSwap = 278 MB`, FPS `44→51`, and caught `Fargowiltas::ExportTileCountsToMain()` driving `Phase #2 = 2.83 ms` (targeted by `SceneMetricsInterval = 2` on next restart).
 
 ### Phase 3.5 — Pure-.NET 8 Tile/Lighting/BFS Kernels (Not Quite Nitrate-Inspired) ✅
@@ -116,16 +116,26 @@
   - **Master Live A/B Toggle & HUD Logo Button (`AdamantineToggleUiSystem`):** added `EnableAdamantine` and `ShowToggleButton` in Mod Configuration (plus `/adamantine on|off|toggle` and `/adamantine button on|off`) backed by a draggable `mod/icon.png` HUD button, instantly toggling all 13 kernel flags + `PCoreAffinitySystem` CPU masks to 100% vanilla pass-through with zero reload (`MasterToggle 14/14 + UiClamp 4/4`).
 - Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS including `HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + HellAir 9/9`, `0` errors / `0` warnings).
 
+### Phase 3.15 — Pre-Release Hardening, Live Profiler, Boss Auto-Boost, `SpatialGrid` & Portable Windows DLL ✅
+- **3-front pre-release audit** (`7e6d96e`, `a7ce410`, `e1c160b`, `849e6c5`):
+  - Fixed Rust FFI alignment/overflow/subnormal guards and switched default native build to portable `x86-64` with runtime AVX2 dispatch.
+  - Added `WriteLock` protection around `EngineHost.TryLightBlur`, fixed `1×1` underflow in `LightMapAccess`/`FastColorSlice`, fixed `MovedFar` `long` overflow in `FastScanSystem`, converted `RenderBlack`/`RenderWalls` to in-place ILHooks, restored `_mainTid` on `PCoreAffinitySystem.Unload()`, and expanded `.github/workflows/build.yml` to build Linux + Windows (`+crt-static`) + macOS.
+- **Windows Hybrid P-Core Affinity, Opt-In Boss Auto-Boost & Live Inspectors** (`983a10c`, `ed14603`):
+  - Win32 `GetLogicalProcessorInformationEx` + `SetThreadAffinityMask` P-core pinning on hybrid Windows CPUs.
+  - Opt-in `EnableBossAutoBoost` / `BossCosmeticDustCap`, `/adamantine top` hot-entity inspector, and zero-overhead-when-off `/adamantine profile [frames]` live Update/Draw breakdown.
+- **Zoom-Aware Entity Draw Culling & `SceneMetrics` Speedup** (`2926f02`, `c1f7e66`, `a1adb84`, `35f0aef`):
+  - Tightened `Main.DrawDust`, `Main.DrawGore`, and `Main.DoDraw(CombatText)` off-screen culling to zoom-aware `±128px`.
+  - Restored zero-trampoline `SolidCull(IL=True)` (`Solid Tiles` `4.33 → 1.81 ms`, `2.4×` faster) and filtered `UnCalamityModMusic.Common.WorkshopDetection` to `Main.tileFrameImportant[type]` (`P2 Metrics` `1.02 → 0.52 ms`).
+- **Kernel 2 (`SpatialGrid`) Wired into `Projectile.Damage` + Portable Windows `adamantine.dll`** (`495e102`):
+  - Live 1,800-frame boss-fight profile identified `Projs = 6.35 ms` (67% of `Update`) as the #1 remaining CPU bottleneck.
+  - Wired `SpatialGridSystem` (Rust 256-bit bitset, `22.95×` headless) into `Terraria.Projectile.Damage()` via `IL_Projectile.Damage` (`ProjDmgIL OK`), unioning `npc.position + npc.netOffset + 16px` safety pad and excluding all special vanilla/modded `Colliding` projectiles.
+  - Cross-compiled portable Windows x86-64 `mod/Native/adamantine.dll` (`1.2 MB`) and bundled both Linux + Windows native libraries inside `Adamantine.tmod`.
+
 ## Next High-Value Levers (Zero/Low Risk)
 
-1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:
-   - Restart tModLoader (picks up launcher `GC=1` + new `Adamantine.tmod`) and record `/adamantine status` + `F7` + `F10`:
-     - Verify `Affinity: Main=P[0-3] Workers=E[4-11]` and `P1/P2` skip counts + reduced `Render #1/#3` peaks.
-     - Test `/adamantine scan-st on` vs `off` to compare `P3 Scan` avg/peak (single P-core vs 8 fast E-cores).
-2. **Optional persistent Hyprland fix**:
-   - Apply `direct_scanout = 0` and add `dotnet` to the Steam game window rule in `/home/arthur/nixos-config/home/dotfiles/hyprland.lua` (see `docs/TROUBLESHOOTING.md`).
-3. **`SpatialGrid` (`Projectile.Damage` bullet-hell fights)**:
-   - `SpatialGridSystem.CanUseFastBounds(proj)` already flags custom `ModProjectile.Colliding` types (`433` types in the current modpack); headless benchmark is **`12.1 µs` vs `182.1 µs` (`14.99×`)**. Enable only after a boss-fight `dotnet-trace` trace confirms `Projectile.Damage` is a hotspot (Core Principle #1).
-4. **Phase 4 — Comparative Boss-Fight Profile & Reproducible Builds**:
-   - Capture `./scripts/profile-tml.sh` during a heavy Calamity boss fight once in hardmode/post-ML.
-   - Optional: cross-compile `adamantine.dll` for Windows friends (though `side = Client` means friends don't need it).
+1. **Live Boss-Fight Re-Profile (`495e102`)**:
+   - Reload mods and run `/adamantine profile 300` + `/adamantine status` in the same multi-boss scene to verify live `Projs` ms drop and `SpatialGrid(IL=True)` skip/filter ratios.
+2. **Optional Persistent Hyprland Fix**:
+   - Apply `direct_scanout = 0` and add `dotnet` to the Steam game window rule in your Hyprland config (see `docs/TROUBLESHOOTING.md`).
+3. **Phase 4 — Further Profiler-Driven Targets**:
+   - Only if still significant after `495e102`: inspect `DrawProjectiles` (`2.06 ms`), `Players` (`1.78 ms`), and `DrawUI` (`1.52 ms`) before touching them.

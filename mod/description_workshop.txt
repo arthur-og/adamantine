@@ -11,7 +11,8 @@ Surgical CPU & rendering accelerator for tModLoader (.NET 8) designed for [b]zer
 [*][b]Liquid Rendering & PrepareDraw Dedup[/b] — deduplicates redundant LiquidRenderer.PrepareDraw passes and accelerates corner lighting inside DrawNormalLiquids.
 [*][b]Background, Wall & Pitch-Black Solid Tile Culling[/b] — zero-alloc Main.DrawBackground() ILHook, 3×3-safe pitch-black wall culling, Fast FullTile & Wall Outline passes, and 4-side-occluded vanilla/modded solid terrain culling (preserves glow masks, surface seams, and Aether Shimmer).
 [*][b]Utils.PlotTileArea & RenderBlack/RenderWalls[/b] — zero-allocation O(V) BFS (300–390× faster, 0 B allocated), static DepthStencilState reuse, and parallel DrawBlack span calculation (delegates to vanilla inside Calamity Sunken Sea).
-[*][b]Rain, Dust & Gore Guards[/b] — zoom-aware off-screen Rain/Gore/Dust culling and exact single-pass cosmetic dust cap (preserves 100% of customData boss telegraphs and pauses cleanly).
+[*][b]SpatialGrid Projectile Collision Filter (Rust 256-bit Bitset)[/b] — accelerates [code]Projectile.Damage[/code] NPC scans in bullet-hell boss fights (O(1) empty-cell skip + bitmask filter, multiplayer [code]netOffset[/code]-safe, automatically excludes all special vanilla/modded [code]Colliding[/code] projectiles).
+[*][b]Rain, Dust, Gore & CombatText Guards[/b] — zoom-aware [code]±128px[/code] off-screen Rain/Gore/Dust/CombatText draw culling and exact single-pass cosmetic dust cap (preserves 100% of customData boss telegraphs and pauses cleanly).
 [*][b]Hybrid CPU P/E-Core Isolation (Linux & Windows) & Steam Presence Fix[/b] — pins the Main Thread to P-cores on hybrid CPUs (Linux & Windows), isolates Linux workers/GL threads onto fast E-cores, and fixes Steam co-op join presence.
 [*][b]Optional Boss Fight Auto-Boost & Live Diagnostics[/b] — opt-in boss-only cosmetic dust cap & rain suppression (preserves 100% of customData boss telegraphs), plus [code]/adamantine top[/code], [code]/adamantine status[/code], and [code]/adamantine bench[/code].
 [*][b]Live A/B Toggle & HUD Logo Button[/b] — toggle the entire mod ON/OFF in real time with zero reload via Mod Config, [code]/adamantine toggle[/code], or the optional draggable Adamantine logo HUD button ([code]/adamantine button on[/code]).
@@ -20,8 +21,9 @@ Surgical CPU & rendering accelerator for tModLoader (.NET 8) designed for [b]zer
 [h2]Multiplayer & Platform Support[/h2]
 [list]
 [*][b]side = Client[/b] — only your machine needs Adamantine installed to play co-op or join servers.
-[*][b]Linux x86-64[/b] — full Rust AVX2 + C# kernels + P/E-core affinity.
-[*][b]Windows / macOS[/b] — all pure-C# kernels work out of the box; if adamantine.dll / libadamantine.dylib is not bundled, LightMap.Blur falls back cleanly to vanilla C#.
+[*][b]Linux x86-64 & Windows x86-64[/b] — both portable native libraries ([code]libadamantine.so[/code] and [code]adamantine.dll[/code], runtime AVX2 dispatch) are bundled for full Rust + C# acceleration + hybrid P-core affinity.
+[*][b]macOS[/b] — all pure-C# kernels work out of the box; if [code]libadamantine.dylib[/code] is not bundled, [code]LightMap.Blur[/code] and [code]SpatialGrid[/code] fall back cleanly to vanilla C#.
+[*][b]Open Source[/b] — https://github.com/arthur-og/adamantine
 [/list]
 
 [h2]Compatibility Notes[/h2]

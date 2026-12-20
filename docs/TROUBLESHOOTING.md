@@ -3,13 +3,13 @@
 ## 1. Noctalia `Screenshot failed: screencopy frame timed out`
 
 - **Symptom**: Pressing `Print` (`noctalia msg screenshot-fullscreen`) shows `screencopy frame timed out` while tModLoader is fullscreen/borderless (`class=dotnet`, `xwayland=True`, `fs=2`).
-- **Verified cause**: Hyprland has `render.direct_scanout = 1` and `misc.vrr = 2` in `/home/arthur/nixos-config/home/dotfiles/hyprland.lua`. Fullscreen XWayland buffers bypass the compositor during direct scanout, causing `wlr-screencopy` to time out waiting for a composited frame.
+- **Verified cause**: Hyprland has `render.direct_scanout = 1` and `misc.vrr = 2` in its Hyprland configuration. Fullscreen XWayland buffers bypass the compositor during direct scanout, causing `wlr-screencopy` to time out waiting for a composited frame.
 - **Live fix (immediate, no restart)**:
   ```bash
   hyprctl eval 'hl.config({ render = { direct_scanout = 0 } })'
   ```
-- **Persistent fix (Home Manager / NixOS — applied in source, run rebuild to activate)**:
-  In `/home/arthur/nixos-config/home/dotfiles/hyprland.lua`:
+- **Persistent fix (Hyprland config)**:
+  In your Hyprland configuration (e.g., `~/.config/hypr/hyprland.conf`):
   - `direct_scanout = 0` (under `render = { ... }`) so `wlr-screencopy` never times out on fullscreen XWayland games.
   - Extended the Steam games window rule to `^(steam_app_\\d+|gamescope|dotnet)$` so borderless tModLoader gets `no_shadow`, `no_blur`, `no_anim`, `rounding = 0`, and `idle_inhibit = "focus"`.
   - Workaround without changing Hyprland: `Super+Print` (`screenshot-region` via `grim` + `slurp`).
