@@ -131,6 +131,27 @@
   - Wired `SpatialGridSystem` (Rust 256-bit bitset, `22.95×` headless) into `Terraria.Projectile.Damage()` via `IL_Projectile.Damage` (`ProjDmgIL OK`), unioning `npc.position + npc.netOffset + 16px` safety pad and excluding all special vanilla/modded `Colliding` projectiles.
   - Cross-compiled portable Windows x86-64 `mod/Native/adamantine.dll` (`1.2 MB`) and bundled both Linux + Windows native libraries inside `Adamantine.tmod`.
 
+### Phase 3.16 — Automated Headless GPU A/B Pipeline + 27-Mod Speedscope Wins (`FastModCompatSystem`) ✅
+- **Silent, isolated real-GPU headless pipeline (`scripts/autotest-client.sh` + `AutoTestHarnessSystem.cs`, `5279251`):**
+  - Runs inside `gamescope --backend headless` + `steam-run` on real `Intel(R) Graphics (MTL)` (`1920×1200`), completely silent (`Volume*: 0.0` + in-process mute + `"Language": "en-US"` + first-launch flags), saving reports to `profiles/autotest-<ts>/report.{csv,json}` without ever touching user saves or Steam Cloud.
+  - Supports **42 scenarios** across 6 presets (`--quick`, `--render`, `--combat`, `--events`, `--stability`, `--full`), `--modpack` (links all 27 installed mods), optional PNG visual diff capture (`ADAMANTINE_AUTOTEST_SAVE_PNG=1`), and `trap` cleanup.
+  - **Vanilla A/B (all presets passed, zero crashes, `1.45×–3.81×`):** `surface_forest 3.81×`, `rain_storm 3.75×`, `boss_3 3.58×`, `mushroom_glow 3.32×`, `worm_boss_cluster 3.18×` (`Update 4.84×`), `lighting_modes 2.92×`, `proj_barrage 2.62×`, `mp_netoffset_sim 2.09×`, `camera_pan_fast 2.00×`, `blood_moon_50x 1.91×`, `torch_god 1.75×` (`0→0` spikes).
+  - **Visual PNG parity confirmed:** inspected `underworld`, `mushroom_glow`, and `evil_biome` A/B/diff PNGs (pixel-identical; diffs were animated lava/Life Crystal pulse and residual *On Fire* debuff, now prevented via `plr.lavaImmune = true` + buff clearing).
+- **27-Mod Modpack A/B + Speedscope (`DOTNET_DiagnosticPorts`) Discovery (`FastModCompatSystem.cs`):**
+  - Captured a real 62 MB `.NET` Speedscope trace of `worm_boss_cluster` inside the full 27-mod modpack, uncovering **two external hotspots**:
+    1. `CalValEX.AprilFools.CalPaintOverride.get_TexturesActive()` (**`62.0%` of `NPC.UpdateNPC_Inner`!**): called `DateTime.Now` up to 5× per NPC per tick (~30,000 syscalls/s). Fixed with a 1-second TTL cache hook.
+    2. `Terraria.ModLoader.SceneEffectLoader.UpdateSceneEffect(Player)` (**`27.6%` of `Player.Update`**, `14.2%` in `List<AtmosWeight>.AddWithResize`): fixed via zero-removal in-place `ILHook` reusing a `[ThreadStatic]` pre-sized list.
+  - Hardened `PCoreAffinitySystem.RestoreSiblingThreads()` with `try/catch` against transient thread-exit races.
+  - **Verified 27-mod modpack A/B (`1920×1200`, `180f` each):**
+    - `cave_dark`: `7.67 → 3.44 ms` (**`2.23×`**, `67.9 → 100.6 FPS`, spikes `3 → 0`)
+    - `proj_barrage`: `18.59 → 7.90 ms` (**`2.35×`**, `40.5 → 65.2 FPS`, spikes `86 → 4`)
+    - `worm_boss_cluster`: `21.95 → 10.22 ms` (**`2.15×`**, `42.0 → 58.7 FPS`, spikes `48 → 12`)
+    - `ocean_water`: `6.96 → 3.64 ms` (**`1.91×`**, `74.9 → 96.4 FPS`, spikes `1 → 0`)
+    - `boss_3`: `8.04 → 4.22 ms` (**`1.91×`**, `67.3 → 85.0 FPS`, spikes `3 → 0`)
+    - `surface_forest`: `11.08 → 4.19 ms` (**`2.65×`**, `51.6 → 82.8 FPS`, spikes `33 → 1`)
+    - `underworld`: `9.15 → 5.15 ms` (**`1.78×`**, `60.0 → 76.9 FPS`, spikes `9 → 2`)
+    - `blood_moon_50x`: `10.43 → 6.04 ms` (**`1.73×`**, `59.0 → 69.8 FPS`, spikes `7 → 2`)
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **Live Boss-Fight Re-Profile (`495e102`)**:

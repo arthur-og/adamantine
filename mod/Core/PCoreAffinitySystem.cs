@@ -429,20 +429,27 @@ public sealed class PCoreAffinitySystem : ModSystem
             if (orig is null || probe is null || _mainTid == 0)
                 return;
 
-            foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
+            try
             {
-                string name = Path.GetFileName(entry);
-                if (!int.TryParse(name, out int tid) || tid == _mainTid)
-                    continue;
-
-                if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
-                    continue;
-
-                if ((wMask is not null && probe.AsSpan().SequenceEqual(wMask)) ||
-                    (pMask is not null && probe.AsSpan().SequenceEqual(pMask)))
+                foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
                 {
-                    _ = sched_setaffinity(tid, CpuSetBytes, orig);
+                    string name = Path.GetFileName(entry);
+                    if (!int.TryParse(name, out int tid) || tid == _mainTid)
+                        continue;
+
+                    if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
+                        continue;
+
+                    if ((wMask is not null && probe.AsSpan().SequenceEqual(wMask)) ||
+                        (pMask is not null && probe.AsSpan().SequenceEqual(pMask)))
+                    {
+                        _ = sched_setaffinity(tid, CpuSetBytes, orig);
+                    }
                 }
+            }
+            catch
+            {
+                // Ignore transient thread exit races
             }
         }
     }

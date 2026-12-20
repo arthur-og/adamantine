@@ -51,7 +51,7 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore} | Rain(d/s/c): {FastWeatherSystem.RainDrawn}/{FastWeatherSystem.RainSkippedDraw}/{FastWeatherSystem.RainCulled}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | Steam: {SteamPresenceSystem.Status}",
+                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | Compat(calVal={FastModCompatSystem.CalValExCacheActive}/{FastModCompatSystem.CalValExCacheHits},scene={FastModCompatSystem.SceneEffectReuseActive}/{FastModCompatSystem.SceneEffectListReuses}) | Steam: {SteamPresenceSystem.Status}",
                 Color.LightGray);
             return;
         }

@@ -106,9 +106,12 @@ else
     echo '["Adamantine"]' > "$ISO_SAVE/Mods/enabled.json"
 fi
 
-# Always write a complete, muted config.json so tModLoader never resets volumes to 1.0 or pops first-launch dialogs
+# Always write a complete, muted config.json so tModLoader skips Language Select / first-launch dialogs
+# and never resets volumes to 1.0.
 cat > "$ISO_SAVE/config.json" <<EOF
 {
+  "Language": "en-US",
+  "ResetDefaultUIScale": false,
   "Fullscreen": false,
   "WindowMaximized": false,
   "WindowBorderless": true,
@@ -121,11 +124,16 @@ cat > "$ISO_SAVE/config.json" <<EOF
   "VolumeAmbient": 0.0,
   "VolumeMusic": 0.0,
   "ThrottleWhenInactive": false,
+  "QuickLaunch": false,
   "SeenFirstLaunchModderWelcomeMessage": true,
+  "ShowNewUpdatedModsInfo": false,
+  "ShowModMenuNotifications": false,
   "BetaUpgradeWelcomed144": true,
   "WarnedFamilyShareDontShowAgain": true,
+  "LastPreviewFreezeNotificationSeen": "2026.10",
   "LastLaunchedVersion": 279,
-  "LastLaunchedTModLoaderVersion": "2026.10.3.1"
+  "LastLaunchedTModLoaderVersion": "2026.10.3.1",
+  "ResourcePacks": []
 }
 EOF
 

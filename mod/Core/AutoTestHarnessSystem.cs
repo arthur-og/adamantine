@@ -694,7 +694,13 @@ public sealed class AutoTestHarnessSystem : ModSystem
         plr.statMana = plr.statManaMax2;
         plr.immune = true;
         plr.immuneTime = 600;
+        plr.lavaImmune = true;
         plr.creativeGodMode = true;
+        for (int b = 0; b < Player.MaxBuffs; b++)
+        {
+            plr.buffType[b] = 0;
+            plr.buffTime[b] = 0;
+        }
 
         // Lock time, weather, events
         Main.dayTime = !spec.IsNight;
@@ -825,6 +831,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
         plr.statLife = plr.statLifeMax2;
         plr.immune = true;
         plr.immuneTime = 60;
+        plr.lavaImmune = true;
         plr.velocity = Vector2.Zero;
         Point tilePos = _biomeCoords.TryGetValue(spec.BiomeKey, out Point p) ? p : _biomeCoords["surface_forest"];
         float panOffsetPx = spec.CameraPanFast ? MathF.Sin(_projWaveCounter * 0.05f) * 2400f : 0f;
@@ -1084,6 +1091,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
                 _vanillaBackbuffer = buf;
                 _vanillaBbW = w;
                 _vanillaBbH = h;
+                if (Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_SAVE_PNG") == "1")
+                    SaveBackbufferPng(gd, buf, w, h, Path.Combine(_outDir, $"{spec.Id}_vanilla.png"));
                 return;
             }
 
@@ -1092,7 +1101,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
 
             int maxDiff = 0;
             int diffPixels = 0;
-            // Ignore top/bottom HUD margins slightly? No, full frame exact check (tolerance 2/255 for animated clouds/water shimmer)
+            bool savePng = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_SAVE_PNG") == "1";
+            Color[]? diffBuf = savePng ? new Color[buf.Length] : null;
             for (int i = 0; i < buf.Length; i++)
             {
                 Color a = _vanillaBackbuffer[i];
@@ -1103,6 +1113,15 @@ public sealed class AutoTestHarnessSystem : ModSystem
                 int d = Math.Max(dr, Math.Max(dg, db));
                 if (d > maxDiff) maxDiff = d;
                 if (d > 2) diffPixels++;
+                if (diffBuf is not null)
+                    diffBuf[i] = d > 2 ? new Color(Math.Min(255, d * 4), 0, 255 - Math.Min(255, d * 4), 255) : new Color(b.R / 4, b.G / 4, b.B / 4, 255);
+            }
+
+            if (savePng && diffBuf is not null)
+            {
+                SaveBackbufferPng(gd, buf, w, h, Path.Combine(_outDir, $"{spec.Id}_adamantine.png"));
+                if (diffPixels > 0)
+                    SaveBackbufferPng(gd, diffBuf, w, h, Path.Combine(_outDir, $"{spec.Id}_diff.png"));
             }
 
             _currentResult!.HasVisualDiff = true;
@@ -1112,6 +1131,22 @@ public sealed class AutoTestHarnessSystem : ModSystem
         catch (Exception ex)
         {
             Console.WriteLine($"[Adamantine AutoTest] Visual diff capture skipped for {spec.Id}: {ex.Message}");
+        }
+    }
+
+    private static void SaveBackbufferPng(GraphicsDevice gd, Color[] pixels, int w, int h, string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(_outDir);
+            using var tex = new Texture2D(gd, w, h);
+            tex.SetData(pixels);
+            using var fs = File.Create(path);
+            tex.SaveAsPng(fs, w, h);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Adamantine AutoTest] PNG save failed for {path}: {ex.Message}");
         }
     }
 
