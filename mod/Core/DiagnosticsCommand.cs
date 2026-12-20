@@ -47,7 +47,7 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms | RenderWalls: {FastRenderBlackSystem.RenderWallsFrames}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] SpatialGrid: ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, customColliding={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
+                $"[Adamantine] SpatialGrid(IL={SpatialGridSystem.DamageIlPatched}): ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, skip={SpatialGridSystem.DamageEmptySkips}, filt={SpatialGridSystem.DamageFilteredScans}, fb={SpatialGridSystem.DamageFallbacks}, custom={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
                 $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore} | Rain(d/s/c): {FastWeatherSystem.RainDrawn}/{FastWeatherSystem.RainSkippedDraw}/{FastWeatherSystem.RainCulled}",
                 Color.LightGray);
             caller.Reply(
@@ -113,6 +113,13 @@ public sealed class DiagnosticsCommand : ModCommand
                 config.EnableBossAutoBoost = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
                 AdamantineConfig.RefreshCachedFlags();
                 caller.Reply($"[Adamantine] Boss Fight Auto-Boost = {(config.EnableBossAutoBoost ? "ON" : "OFF")} (bossDustCap={config.BossCosmeticDustCap})", Color.LightGreen);
+                break;
+
+            case "spatial" when args.Length >= 2 && config is not null:
+                config.EnableSpatialGrid = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
+                SpatialGridSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableSpatialGrid = {config.EnableSpatialGrid} (stats reset)", Color.LightGreen);
                 break;
 
             case "profile":

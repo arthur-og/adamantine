@@ -28,6 +28,7 @@ public sealed class AdamantineConfig : ModConfig
     internal static bool FastGoreCullingEnabled = true;
     internal static bool FastDustCullingEnabled = true;
     internal static bool FastWeatherEnabled = true;
+    internal static bool SpatialGridEnabled = true;
     internal static bool BossAutoBoostEnabled;
 
     internal static void ClearInstance()
@@ -48,6 +49,7 @@ public sealed class AdamantineConfig : ModConfig
         FastGoreCullingEnabled = true;
         FastDustCullingEnabled = true;
         FastWeatherEnabled = true;
+        SpatialGridEnabled = true;
         BossAutoBoostEnabled = false;
     }
 
@@ -73,6 +75,7 @@ public sealed class AdamantineConfig : ModConfig
         FastGoreCullingEnabled = master && cfg.EnableFastGoreCulling;
         FastDustCullingEnabled = master && cfg.EnableFastDustCulling;
         FastWeatherEnabled = master && cfg.EnableFastWeather;
+        SpatialGridEnabled = master && cfg.EnableSpatialGrid;
         BossAutoBoostEnabled = master && cfg.EnableBossAutoBoost;
     }
 
@@ -100,6 +103,7 @@ public sealed class AdamantineConfig : ModConfig
             FastGoreCullingEnabled = enabled;
             FastDustCullingEnabled = enabled;
             FastWeatherEnabled = enabled;
+            SpatialGridEnabled = enabled;
             if (!enabled)
                 BossAutoBoostEnabled = false;
         }
@@ -177,8 +181,8 @@ public sealed class AdamantineConfig : ModConfig
     [DefaultValue(800)]
     public int BossCosmeticDustCap { get; set; } = 800;
 
-    [DefaultValue(false)]
-    public bool EnableSpatialGrid { get; set; } = false;
+    [DefaultValue(true)]
+    public bool EnableSpatialGrid { get; set; } = true;
 
     [DefaultValue(true)]
     public bool EnableFastDustCulling { get; set; } = true;

@@ -2027,13 +2027,25 @@ internal static unsafe class HeadlessTestSuite
                 Console.WriteLine($"  FAIL: EntityDraw ILHook/rect mismatch (dust={dustIlOk}, gore={goreIlOk}, ct={ctIlOk}, norm={rNorm}, zoom={rZoom})");
                 return false;
             }
+            // 20. Projectile.Damage SpatialGrid ILHook verification under real CLR
+            bool projDmgIlOk = false;
+            var projDmgMethod = typeof(Projectile).GetMethod("Damage", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (projDmgMethod is not null)
+            {
+                using var ph = new MonoMod.RuntimeDetour.ILHook(projDmgMethod, il => projDmgIlOk = SpatialGridSystem.PatchProjectileDamage(il));
+            }
+            if (!projDmgIlOk)
+            {
+                Console.WriteLine("  FAIL: SpatialGridSystem.PatchProjectileDamage ILHook failed");
+                return false;
+            }
         }
 
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 + " +
             "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + " +
-            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct) OK exact.");
+            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct) OK + ProjDmgIL OK exact.");
         return true;
     }
 

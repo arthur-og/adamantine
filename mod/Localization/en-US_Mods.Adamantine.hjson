@@ -95,8 +95,8 @@ Configs: {
 		}
 
 		EnableSpatialGrid: {
-			Label: Spatial Grid Rebuild (Experimental)
-			Tooltip: Rebuilds the 256-bit NPC spatial bitset each tick. Keep Off until a Projectile.Damage hook is enabled after boss profiling.
+			Label: Spatial Grid Projectile Collision (Rust Bitset)
+			Tooltip: Rebuilds a 256-bit NPC spatial bitset each tick and skips distant NPCs inside Projectile.Damage (preserves all custom Colliding projectiles, whips, flails, and multiplayer netOffset).
 		}
 
 		EnableFastDustCulling: {
