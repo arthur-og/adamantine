@@ -53,6 +53,11 @@ Configs: {
 			Tooltip: Deactivates gore chunks far outside the viewport so 50x Blood Moon fights do not fill all 600 gore slots with hidden tile collisions.
 		}
 
+		EnableFastWeather: {
+			Label: Fast Weather (Rain/Storm Culling)
+			Tooltip: Hoists rain textures and culls far off-screen or pitch-black raindrops before Lighting.GetColor, SolidCollision, and splash Dust.NewDust.
+		}
+
 		MaxOnScreenCosmeticDust: {
 			Label: Max On-Screen Cosmetic Dust
 			Tooltip: Soft cap for purely cosmetic on-screen dust during extreme spawns (0 = disabled, default = 2400). Never touches customData boss telegraphs.

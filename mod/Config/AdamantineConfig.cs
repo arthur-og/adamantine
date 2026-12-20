@@ -42,6 +42,9 @@ public sealed class AdamantineConfig : ModConfig
     [DefaultValue(true)]
     public bool EnableFastGoreCulling { get; set; } = true;
 
+    [DefaultValue(true)]
+    public bool EnableFastWeather { get; set; } = true;
+
     [Range(0, 6000)]
     [Increment(200)]
     [DefaultValue(2400)]

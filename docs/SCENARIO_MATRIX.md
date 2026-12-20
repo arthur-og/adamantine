@@ -19,7 +19,7 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 
 ---
 
-## Master Scenario Matrix (Current HEAD: `2590b2f`)
+## Master Scenario Matrix (Current HEAD: `FastWeatherSystem + Workshop Prep`)
 
 | ID | Scenario / Biome / Effect | Level | Live Evidence | Primary Files / Hooks | Mod Conflict Surface |
 | --- | --- | --- | --- | --- | --- |
@@ -39,10 +39,10 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 | **S14** | **Graphics API / Launcher / Compositor / RAM** | **L4** | OpenGL + `mesa_glthread=true` + `DOTNET_GCConserveMemory=1` beats Vulkan (`+11–14 FPS`, `-986 MB` RAM); `direct_scanout = 0` fixed Noctalia; `Lights` removed; **external RAM pressure (`13/15 GiB`, `222–621 MB` swap) causes `P99/max` spikes** | `scripts/configure-graphics.sh`, `start-tModLoader.sh`, Hyprland config | Keep `Lights` disabled for cool laptop |
 | **S15** | **Packaging, Icons & Cross-OS Sharing** | **L3** | Portable `x86-64` `.so` (`664K`) w/ runtime AVX2 dispatch (`7e35f01`), `icon.png` + `icon_small.png` (`a26243b`, zero WARN), `scripts/build-windows.sh` + `.github/workflows/build.yml` (`dc41a0b`) | `native/src/light.rs`, `scripts/build-native.sh`, `scripts/build-windows.sh`, `.github/workflows/build.yml` | Windows/macOS safely fall back to C# kernels if native lib absent |
 | **S16** | **Hardmode / Bullet-Hell Bosses (DoG, Exo Mechs, SCal, Astrum Deus)** | **L2** | `SpatialGridSystem` ready (`8.51–12.43×` headless), **no `Projectile.Damage` consumer wired** | `mod/Core/SpatialGridSystem.cs` | `CalamityMod` has `2× ILHook` on `Projectile::Damage`; **`433` custom `Colliding` projectile types** |
-| **S17** | **Weather Events (Rain, Storm, Blizzard, Sandstorm)** | **L0** | Not yet inspected in IL or benchmarked live | Candidate: `Main.UpdateRain`, `Main.DrawRain`, `Sandstorm` | Unknown — run hook census + `Mono.Cecil` before touching |
-| **S18** | **Water / Oceans / Sulphurous Sea / Abyss / Waterfalls** | **L1** | Live `Water Tiles=0.74–1.42 ms`; `InternalPrepareDraw` (`5.37 KB`, `1959` instr) mapped | Candidate: `LiquidRenderer`, `WaterfallManager` | **`CalamityMod` has `2× ILHook` on `DrawNormalLiquids`, `ILHook` on `InternalPrepareDraw`, `Hook` on `DrawWaterfall`** |
+| **S17** | **Weather Events (Rain, Storm, Blizzard, Sandstorm)** | **L3** | `FastWeatherSystem` (`Main.DrawRain` + `Rain.Update` culling, `Weather 5/5 exact`); `Sandstorm.EmitDust` (`1.6 KB`, `new WeightedRandom<Color>`) mapped at `L1` | `mod/Core/FastWeatherSystem.cs`, `AdamantineConfig.EnableFastWeather` | None on `DrawRain`/`Rain.Update`; `CalamityMod` only has `ILHook` on `Sandstorm::HasSufficientWind()` |
+| **S18** | **Water / Oceans / Sulphurous Sea / Abyss / Waterfalls** | **L1** | Live `Water Tiles=0.74–1.42 ms`; `InternalPrepareDraw` (`5.37 KB`, `1959` instr) mapped | Candidate: `LiquidRenderer`, `WaterfallManager` | **`CalamityMod` has `2× ILHook` on `DrawNormalLiquids`, `ILHook` on `InternalPrepareDraw`, `2× Hook` on `DrawWaterfall`, `Hook` on `StylizeColor`/`AddLight`** |
 | **S19** | **Multiplayer Co-op & Steam Lobby Presence** | **L2** | `side = Client` works without forcing friends to install; `SteamPresenceSystem` implemented | `mod/Core/SteamPresenceSystem.cs`, `mod/build.txt` | Needs live co-op stress test (invasions/bosses) |
-| **S20** | **Steam Workshop Public Release** | **L1** | Name `Adamantine` free on web search; clean original crimson icon | `mod/build.txt`, `mod/description.txt`, missing `icon_workshop.png` / `description_workshop.txt` | Moderation requires transparent source for embedded native binaries |
+| **S20** | **Steam Workshop Public Release** | **L3** | Name `Adamantine` free on web search; `icon_workshop.png` (`512×512`) + `description_workshop.txt` ready (`buildIgnore` keeps `.tmod` clean under `-server`) | `mod/build.txt`, `mod/icon_workshop.png`, `mod/description_workshop.txt` | Confirm name in Mod Browser + add GitHub `homepage` & `adamantine.dll` before public release |
 | **S21** | **Non-Standard Lighting (`Retro` / `Trippy` / Third-Party Mods)** | **L2** | Clean fallback in `LightMapAccess`, `FastColorSlice`, `FastBlackSolidCull` | All `LightMapAccess` callers | Needs quick in-game smoke check switching lighting modes |
 
 ---
@@ -63,6 +63,8 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 - [x] **S11 [L3]** IL-verified `ApplyHellLight` solid-opaque fast-path (`dc41a0b`)
 - [x] **S14 [L4]** OpenGL + `mesa_glthread=true` + `GCConserveMemory=1` + `direct_scanout = 0` + `Lights` removed
 - [x] **S15 [L3]** Portable `x86-64` `.so`, crimson `icon.png`/`icon_small.png` (`a26243b`, zero WARN), `scripts/build-windows.sh` + `.github/workflows/build.yml`
+- [x] **S17 [L3]** `FastWeatherSystem` (`Main.DrawRain` + `Rain.Update` culling, hoisted `TextureAssets.Rain.Value`, `Weather 5/5 exact`, `/adamantine weather on|off`)
+- [x] **S20 [L3]** `mod/icon_workshop.png` (`512×512`) + `mod/description_workshop.txt` (`buildIgnore` configured for clean `-server` packaging)
 
 ### B. Immediate Live Verification Queue (Do Next on `>= 2590b2f`)
 - [ ] **S08 → L4** Confirm `bg0=True` in `/adamantine status` and **zero** `[WARN] InvalidProgramException` in `client.log`.
@@ -76,8 +78,8 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 - [ ] **S14** Re-check `free -h` / `VmSwap` after external RAM cleanup to verify `P99/max` spikes collapse.
 
 ### C. New Optimization Research & Implementation Queue
-- [ ] **S17 [L0 → L1 → L3]** Inspect `Main.UpdateRain`, `Main.DrawRain`, `Terraria.GameContent.Events.Sandstorm` via `Mono.Cecil` + hook census; optimize only if >`0.5 ms` or allocating per frame.
-- [ ] **S13 [L1 → L3]** After live `SolidCull` hit rate check: inspect `Main.DrawBackground` remaining `18× Math.IEEERemainder` & `31× Asset.get_Value` (verify whether inside inner tile loops) and `TileDrawing.DrawSingleTile` (`CalamityMod` hook compatibility).
+- [ ] **S17 → L4** Validate `FastWeatherSystem` live during Rain/Storm/Blizzard (`Rain(d/s/c)` in `/adamantine status`); evaluate `Sandstorm.EmitDust` (`new WeightedRandom<Color>`) only if Sandstorm FPS dips.
+- [ ] **S13 [L1 → L3]** `DrawBackground` `IEEERemainder` verified **not** hot (`2/18` in loops; skip rewrite). After live `SolidCull` hit rate check: inspect `TileDrawing.DrawSingleTile` (`CalamityMod` hook compatibility).
 - [ ] **S16 [L2 → L4]** Capture real `dotnet-trace` (`./scripts/profile-tml.sh`) during Hardmode / Calamity bullet-hell boss fight (`DoG` / `Exo Mechs` / `SCal`).
   - *Gate:* Wire `SpatialGridSystem` into `Projectile.Damage` **only** if `Projectile.Damage` is a verified hotspot, skipping all `433` custom `Colliding` types (`CanUseFastBounds(proj)`).
 - [ ] **S18 [L1 → L2]** Only optimize `LiquidRenderer` / `WaterfallManager` if live Sulphurous Sea / Abyss `F7` shows `Water Tiles > 2.0 ms`; respect all 3 `CalamityMod` hooks.
@@ -87,7 +89,8 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 ### D. Publishing / Cross-Platform Queue
 - [ ] **S15 → L4** Run `.github/workflows/build.yml` (or `./scripts/build-windows.sh` on a `mingw-w64` host) to produce portable `mod/Native/adamantine.dll` and test on Windows.
 - [ ] **S20** Confirm `Adamantine` name is free inside tModLoader's in-game Mod Browser.
-- [ ] **S20** Add `mod/icon_workshop.png` (`512×512`), `mod/description_workshop.txt`, and `homepage = <github-url>` in `mod/build.txt` before public Workshop release.
+- [x] **S20** Add `mod/icon_workshop.png` (`512×512`) and `mod/description_workshop.txt`
+- [ ] **S20** Add `homepage = <github-url>` in `mod/build.txt` before public Workshop release.
 
 ---
 

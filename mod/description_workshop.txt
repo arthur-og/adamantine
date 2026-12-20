@@ -1,0 +1,30 @@
+[h1]Adamantine — Native Performance Accelerator (Client-Side)[/h1]
+
+Surgical CPU & rendering accelerator for tModLoader (.NET 8) designed for [b]zero visual change[/b], [b]zero gameplay change[/b], and full compatibility with Calamity, Fargo's, Catalyst, Luminance, and HighFPSSupport.
+
+[h2]What It Accelerates[/h2]
+[list]
+[*][b]LightMap.Blur (Rust AoSoA AVX2)[/b] — bit-exact SIMD replacement (10–16× faster headless, ~0.47 ms live) with portable runtime AVX2 dispatch (no SIGILL on older x86-64 CPUs). Automatically falls back to vanilla C# if a native binary is unavailable for your OS.
+[*][b]TileLightScanner.ExportTo (Zero-Alloc + IL-Verified Fast-Paths)[/b] — static delegate reuse + direct LightMap writes + bit-exact zero-light/sky fast-paths across surface, underground caves, and Underworld (preserves Calamity liquid lighting and auto-disables if any GlobalWall overrides ModifyLight).
+[*][b]GetColor4Slice / GetColor9Slice / GetCornerColors[/b] — direct column-major LightMap reads with cached active grid (2.8–16× faster, bit-exact).
+[*][b]Utils.PlotTileArea[/b] — zero-allocation O(V) BFS (300–390× faster, 0 B allocated).
+[*][b]RenderBlack / RenderWalls / DrawBlack[/b] — reuses static DepthStencilState.Default, removes per-frame Stopwatch allocation, parallel span calculation (delegates to vanilla inside Calamity Sunken Sea).
+[*][b]Background & Occluded Pitch-Black Solid Tile Culling[/b] — inlined WallLightAt, zero-alloc Main.DrawBackground() ILHook, and 4-side-occluded vanilla RGB=0 solid tile skipping.
+[*][b]Extreme Blood Moon / Spam Guards[/b] — exact single-pass cosmetic dust cap (preserves 100% of customData boss telegraphs) and off-screen Gore culling (never hooks Gore.NewGore).
+[*][b]Hybrid CPU P/E-Core Isolation (Linux)[/b] — pins the Main Thread to P-cores and moves workers/GL threads onto fast E-cores while excluding slow LP-E straggler cores in both balanced and power-saver modes.
+[*][b]Staggered Phase #1 / #2 Throttling[/b] — staggers ExportToMiniMap away from SceneMetrics so refreshes never stack into a single frame spike, with instant refresh on >=6 tile movement.
+[/list]
+
+[h2]Multiplayer & Platform Support[/h2]
+[list]
+[*][b]side = Client[/b] — only your machine needs Adamantine installed to play co-op or join servers.
+[*][b]Linux x86-64[/b] — full Rust AVX2 + C# kernels + P/E-core affinity.
+[*][b]Windows / macOS[/b] — all pure-C# kernels work out of the box; if adamantine.dll / libadamantine.dylib is not bundled, LightMap.Blur falls back cleanly to vanilla C#.
+[/list]
+
+[h2]Compatibility Notes[/h2]
+[list]
+[*]Do [b]not[/b] install [i]Not Quite Nitrate[/i] alongside Adamantine (Adamantine already supersedes its active optimizations with toggleable, Calamity-safe equivalents).
+[*]All kernels are individually toggleable in Mod Config and via [code]/adamantine status[/code].
+[*]Read-only /proc/self/ and /sys/devices/system/cpu/ queries on Linux are used solely for in-process thread affinity and RSS/Swap benchmark reporting.
+[/list]

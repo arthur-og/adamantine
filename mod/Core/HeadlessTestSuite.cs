@@ -1146,8 +1146,19 @@ internal static unsafe class HeadlessTestSuite
             }
         }
 
+        // Weather rain culling/draw classification invariants (S17)
+        if (FastWeatherSystem.ClassifyRainDropTest(500, 300, 0, 0, 1920, 1200, false) != 0 ||     // visible
+            FastWeatherSystem.ClassifyRainDropTest(500, -120, 0, 0, 1920, 1200, false) != 1 ||    // approaching top (update only)
+            FastWeatherSystem.ClassifyRainDropTest(500, -500, 0, 0, 1920, 1200, false) != 2 ||    // far above -> cull
+            FastWeatherSystem.ClassifyRainDropTest(500, 1400, 0, 0, 1920, 1200, false) != 2 ||    // far below -> cull
+            FastWeatherSystem.ClassifyRainDropTest(500, -500, 0, 0, 1920, 1200, true) != 1)       // menu never culls
+        {
+            Console.WriteLine("  FAIL: Weather rain classification invariant mismatch");
+            return false;
+        }
+
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + BgILHook OK + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + BgILHook OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }
