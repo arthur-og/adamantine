@@ -1925,12 +1925,20 @@ internal static unsafe class HeadlessTestSuite
                 Console.WriteLine($"  FAIL: ComputeSlicedColor negative clamp mismatch: {negClamped}");
                 return false;
             }
+
+            if (!FastScanSystem.MovedFar(0, 0, int.MinValue, int.MinValue, 12) ||
+                !FastScanSystem.MovedFar(int.MaxValue, 0, int.MinValue, 0, 12) ||
+                FastScanSystem.MovedFar(100, 200, 105, 195, 12))
+            {
+                Console.WriteLine("  FAIL: FastScanSystem.MovedFar overflow/threshold check mismatch");
+                return false;
+            }
         }
 
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 + " +
-            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + AuditReg 2/2 exact.");
+            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + AuditReg 3/3 exact.");
         return true;
     }
 

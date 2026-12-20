@@ -757,6 +757,10 @@ public sealed class FastScanSystem : ModSystem
                !worldChanged;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool MovedFar(int x, int y, int lastX, int lastY, int threshold) =>
+        Math.Abs((long)x - lastX) >= threshold || Math.Abs((long)y - lastY) >= threshold;
+
     private static void OnExportToMiniMap(OrigExportToMiniMap orig, LightingEngine self)
     {
         if (!AdamantineConfig.MasterEnabled)
@@ -781,10 +785,10 @@ public sealed class FastScanSystem : ModSystem
             int ty = (int)(player.Center.Y * (1f / 16f));
             int worldId = Main.worldID;
 
-            bool movedFar = Math.Abs(tx - _miniMapLastTileX) >= 12 || Math.Abs(ty - _miniMapLastTileY) >= 12;
+            bool movedFar = MovedFar(tx, ty, _miniMapLastTileX, _miniMapLastTileY, 12);
             bool worldChanged = worldId != _miniMapLastWorldId;
 
-            bool metricsMoved = Math.Abs(tx - _metricsLastTileX) >= 12 || Math.Abs(ty - _metricsLastTileY) >= 12;
+            bool metricsMoved = MovedFar(tx, ty, _metricsLastTileX, _metricsLastTileY, 12);
             bool metricsDue = _metricsDirty ||
                               metricsMoved ||
                               worldId != _metricsLastWorldId ||
@@ -1422,7 +1426,7 @@ public sealed class FastScanSystem : ModSystem
             int myPlayer = Main.myPlayer;
             bool oreFinder = settings.ScanOreFinderData;
 
-            bool moved = Math.Abs(tx - _metricsLastTileX) >= 12 || Math.Abs(ty - _metricsLastTileY) >= 12;
+            bool moved = MovedFar(tx, ty, _metricsLastTileX, _metricsLastTileY, 12);
             bool stateChanged = worldId != _metricsLastWorldId ||
                                 myPlayer != _metricsLastPlayer ||
                                 oreFinder != _metricsLastOreFinder;
