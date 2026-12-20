@@ -19,8 +19,8 @@ using Terraria.ModLoader;
 namespace Adamantine.Core;
 
 /// <summary>
-/// Culls strictly vanilla, pitch-black (RGB=0), 4-side-occluded solid tiles during the solid pass
-/// of TileDrawing.Draw.
+/// Culls strictly pitch-black (RGB=0), 4-side-occluded solid vanilla and safe modded opaque terrain
+/// tiles during the solid pass of TileDrawing.Draw.
 ///
 /// Primary path (zero trampoline): in-place ILHook right after TileDrawing.IsTileDrawLayerSolid
 /// inside TileDrawing.Draw checks LightMap._colors FIRST (3 cycles on lit tiles, zero TileData
@@ -44,7 +44,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
 
     private static bool[]? _cullableType;
     private static bool[]? _opaqueNeighborType;
-    private static int _vanillaTileCount;
+    private static readonly int ModTileBaseInterfaceCount = typeof(ModTile).GetInterfaces().Length;
 
     // Hoisted per-pass state (populated in OnPreDrawTiles for zero per-tile config/grid overhead)
     private static bool _passSolidActive;
@@ -61,6 +61,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     private static int _passMaxY2;
 
     internal static bool TileDrawIlCullActive => _ilPatchApplied && _zeroGlobalTileDrawHooks;
+    internal static int ModdedCullableTileTypes { get; private set; }
     internal static long CulledTiles { get; private set; }
     internal static long DrawnTiles { get; private set; }
 
@@ -74,7 +75,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         LightMapAccess.EnsureInitialized();
         _cullableType = null;
         _opaqueNeighborType = null;
-        _vanillaTileCount = TileID.Count;
+        ModdedCullableTileTypes = 0;
         _zeroGlobalTileDrawHooks = false;
         _ilPatchApplied = false;
         _drawSingleTileHooked = false;
@@ -112,6 +113,11 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             return;
 
         BuildLookupTables();
+        if (ModdedCullableTileTypes > 0)
+        {
+            Mod.Logger.Info(
+                $"[Adamantine] Pitch-black solid cull: {ModdedCullableTileTypes} modded opaque terrain tiles enabled (glow/custom-draw tiles preserved).");
+        }
         _zeroGlobalTileDrawHooks = CheckAllowedGlobalTileDrawHooks(out bool whitelistedCalamity);
         if (whitelistedCalamity && TileDrawIlCullActive)
         {
@@ -144,6 +150,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         _zeroGlobalTileDrawHooks = false;
         _cullableType = null;
         _opaqueNeighborType = null;
+        ModdedCullableTileTypes = 0;
         _passSolidActive = false;
         _canCullThisFrame = false;
         _frameGuardInitialized = false;
@@ -297,12 +304,44 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         DrawnTiles = 0;
     }
 
+    internal static bool IsSafeModTileTypeForBlackCull(Type modTileType)
+    {
+        if (modTileType.GetInterfaces().Length != ModTileBaseInterfaceCount)
+            return false;
+
+        foreach (MethodInfo mi in modTileType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            Type? decl = mi.DeclaringType;
+            if (decl == typeof(ModTile) || decl == typeof(ModBlockType) || decl == typeof(object))
+                continue;
+
+            string name = mi.Name;
+            if (name is "PreDraw" or "PostDraw" or "SpecialDraw" or "DrawEffects" or "EmitParticles" or "ModifyLight" ||
+                name.Contains("Glow", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        foreach (PropertyInfo pi in modTileType.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            Type? decl = pi.DeclaringType;
+            if (decl == typeof(ModTile) || decl == typeof(ModBlockType))
+                continue;
+
+            if (pi.Name.Contains("Glow", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+
+        return true;
+    }
+
     private static void BuildLookupTables()
     {
         int totalTiles = Math.Max(Main.tileSolid.Length, TileLoader.TileCount);
-        int vanillaCount = Math.Min(TileID.Count, totalTiles);
-        var cullable = new bool[vanillaCount];
+        var cullable = new bool[totalTiles];
         var opaqueNeighbor = new bool[totalTiles];
+        int moddedCount = 0;
 
         for (int t = 0; t < totalTiles; t++)
         {
@@ -314,7 +353,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             bool isOpaqueFull = solid && !solidTop && blockLight && !drawsWalls && !cracked;
             opaqueNeighbor[t] = isOpaqueFull;
 
-            if (t >= vanillaCount || !isOpaqueFull)
+            if (!isOpaqueFull)
                 continue;
 
             bool frameImportant = t < Main.tileFrameImportant.Length && Main.tileFrameImportant[t];
@@ -323,10 +362,34 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             bool shines = t < Main.tileShine.Length && Main.tileShine[t] > 0;
             bool hasOutlines = t < TileID.Sets.HasOutlines.Length && TileID.Sets.HasOutlines[t];
 
-            cullable[t] = !frameImportant && !lighted && !hasGlow && !shines && !hasOutlines;
+            if (frameImportant || lighted || hasGlow || shines || hasOutlines)
+                continue;
+
+            if (t < TileID.Count)
+            {
+                cullable[t] = true;
+            }
+            else
+            {
+                try
+                {
+                    bool solidLayerOk = t >= TileID.Sets.DrawTileInSolidLayer.Length ||
+                                        (TileID.Sets.DrawTileInSolidLayer[t] ?? true);
+                    ModTile? mt = TileLoader.GetTile(t);
+                    if (solidLayerOk && mt is not null && IsSafeModTileTypeForBlackCull(mt.GetType()))
+                    {
+                        cullable[t] = true;
+                        moddedCount++;
+                    }
+                }
+                catch
+                {
+                    cullable[t] = false;
+                }
+            }
         }
 
-        _vanillaTileCount = vanillaCount;
+        ModdedCullableTileTypes = moddedCount;
         _cullableType = cullable;
         _opaqueNeighborType = opaqueNeighbor;
     }
@@ -360,7 +423,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             return false;
 
         int type = tile.TileType;
-        if ((uint)type >= (uint)_vanillaTileCount || !cullable[type])
+        if ((uint)type >= (uint)cullable.Length || !cullable[type])
             return false;
 
         if (tile.IsActuated ||
@@ -447,7 +510,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             return false;
 
         int type = tile.TileType;
-        if ((uint)type >= (uint)_vanillaTileCount || !cullable[type])
+        if ((uint)type >= (uint)cullable.Length || !cullable[type])
             return false;
 
         if (tile.IsActuated ||

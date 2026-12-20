@@ -8,6 +8,8 @@ using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.Graphics;
 using Terraria.Graphics.Light;
+using Terraria.ID;
+using Terraria.ModLoader;
 using Vector3 = Microsoft.Xna.Framework.Vector3;
 
 namespace Adamantine.Core;
@@ -1758,9 +1760,83 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // 11. HEROsMod LightHackGlobalWall dynamic whitelist (7 cases)
+        if (!FastScanSystem.IsAllowedGlobalWallModifyLight("HEROsMod.HEROsModServices.LightHackGlobalWall") ||
+            FastScanSystem.IsAllowedGlobalWallModifyLight("SomeOtherMod.GlowingGlobalWall") ||
+            FastScanSystem.IsAllowedGlobalWallModifyLight(null) ||
+            !FastScanSystem.ShouldAllowZeroSkipTest(false, false, 0) ||
+            !FastScanSystem.ShouldAllowZeroSkipTest(false, true, 0) ||
+            FastScanSystem.ShouldAllowZeroSkipTest(false, true, 1) ||
+            FastScanSystem.ShouldAllowZeroSkipTest(true, false, 0))
+        {
+            Console.WriteLine("  FAIL: HEROsMod LightHackGlobalWall whitelist invariant mismatch");
+            return false;
+        }
+
+        // 12. NearbyEffects fast dispatch classification & Fargo tile matching (8 cases)
+        var testTorchSet = new bool[16];
+        testTorchSet[TileID.Torches] = true;
+        if (FastScanSystem.ClassifyNearbyHookType("UnCalamityModMusic.Common.WorkshopDetection") != 1 ||
+            FastScanSystem.ClassifyNearbyHookType("Fargowiltas.Tiles.FargoGlobalTile") != 2 ||
+            FastScanSystem.ClassifyNearbyHookType("SomeOtherMod.SomeGlobalTile") != 0 ||
+            FastScanSystem.ClassifyNearbyHookType(null) != 0 ||
+            !FastScanSystem.IsFargoNearbyTile(125, false, testTorchSet) ||
+            !FastScanSystem.IsFargoNearbyTile(464, true, testTorchSet) ||
+            FastScanSystem.IsFargoNearbyTile(1, true, testTorchSet) ||
+            FastScanSystem.IsFargoNearbyTile(TileID.Torches, false, testTorchSet) ||
+            !FastScanSystem.IsFargoNearbyTile(TileID.Torches, true, testTorchSet))
+        {
+            Console.WriteLine("  FAIL: NearbyEffects dispatch classification invariant mismatch");
+            return false;
+        }
+
+        // 13. Modded pitch-black wall culling safety (6 cases)
+        ushort modWallId = (ushort)(WallID.Count + 5);
+        if (!FastAllocHooksSystem.CanSkipPitchBlackWallTest(true, 500, 1000, modWallId, false, false, true) ||
+            FastAllocHooksSystem.CanSkipPitchBlackWallTest(true, 500, 1000, modWallId, false, true, true) ||
+            FastAllocHooksSystem.CanSkipPitchBlackWallTest(true, 500, 1000, 318, false, false, true) ||
+            FastAllocHooksSystem.CanSkipPitchBlackWallTest(true, 500, 1000, modWallId, true, false, true) ||
+            FastAllocHooksSystem.CanSkipPitchBlackWallTest(true, 1000, 1000, modWallId, false, false, true) ||
+            FastAllocHooksSystem.CanSkipPitchBlackWallTest(true, 500, 1000, modWallId, false, false, false))
+        {
+            Console.WriteLine("  FAIL: Modded pitch-black wall cull invariant mismatch");
+            return false;
+        }
+
+        // 14. Modded pitch-black solid terrain safety filter (4 cases)
+        if (!FastBlackSolidCullSystem.IsSafeModTileTypeForBlackCull(typeof(DummyPureTerrainTile)) ||
+            FastBlackSolidCullSystem.IsSafeModTileTypeForBlackCull(typeof(DummyPostDrawTile)) ||
+            FastBlackSolidCullSystem.IsSafeModTileTypeForBlackCull(typeof(DummyGlowInterfaceTile)) ||
+            FastBlackSolidCullSystem.IsSafeModTileTypeForBlackCull(typeof(DummyGlowMethodTile)))
+        {
+            Console.WriteLine("  FAIL: Modded pitch-black solid terrain safety filter mismatch");
+            return false;
+        }
+
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
-            "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 exact.");
+            "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 + " +
+            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 exact.");
         return true;
+    }
+
+    private interface IDummyGlowMask { }
+
+    [Autoload(false)]
+    private sealed class DummyPureTerrainTile : ModTile { }
+
+    [Autoload(false)]
+    private sealed class DummyPostDrawTile : ModTile
+    {
+        public override void PostDraw(int i, int j, Microsoft.Xna.Framework.Graphics.SpriteBatch spriteBatch) { }
+    }
+
+    [Autoload(false)]
+    private sealed class DummyGlowInterfaceTile : ModTile, IDummyGlowMask { }
+
+    [Autoload(false)]
+    private sealed class DummyGlowMethodTile : ModTile
+    {
+        public Color GetGlowMaskColor() => Color.White;
     }
 }

@@ -105,6 +105,15 @@
   - **`FastScanSystem`**: added `BuildWaterStyleLightTable()` inspecting `IWaterStyleModifyLight` (ignoring 1-byte empty `CalamityModWaterStyle` stub). Active non-lighted solid blocks submerged in `LiquidID.Water` now skip `GetTileLight` across all 3 bands, and open underground water skips `GetTileLight` in non-emissive biomes (Ocean/Abyss) while preserving Sulphurous/Sunken Sea emissive water (`WaterScan 7/7 exact`).
 - Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS, `0` errors / `0` warnings).
 
+### Phase 3.14 — Live 25-Modpack Audit Fixes (`HEROsMod` Dynamic Whitelist, Modded Wall/Solid Black Culls, `SceneMetrics` Dispatch) ✅
+- Triggered by the `2026-12-20 10:20:30` `power-saver` Sulphurous Sea / Abyss run (`0fa5698`, `PID 599411`: `38.56 FPS / 25.932 ms`, `P50=24.34`, `spikes 562→437`, `Swap=14 MB`, zero Adamantine WARNs) and live `client.log` audit:
+  - **`FastScanSystem` (`HEROsMod.LightHackGlobalWall` dynamic whitelist):** live `client.log` caught `GlobalWall.ModifyLight detected; underground zero-light skip disabled for parity.` — traced via Mono.Cecil across all 25 enabled mods to `HEROsMod.HEROsModServices.LightHackGlobalWall::ModifyLight`, which is a no-op whenever `HEROsMod.HEROsModServices.LightHack.LightStrength <= 0`. Replaced the blanket length check with an explicit whitelist + compiled static field getter checked once per frame in `OnExportTo`, restoring 100% of `Phase #3` zero-light skip whenever LightHack is off (unknown `GlobalWall.ModifyLight` hooks still disable it safely).
+  - **`FastScanSystem` (`Main.SceneMetrics` guard + `NearbyEffects` fast dispatch):** delegates non-`Main.SceneMetrics` calls directly to `orig` (preserving `MagicStorage` & `SerousCommonLib` pylon scans and `DoBlockHooks`), collapses `UnCalamityModMusic.Common.WorkshopDetection` `closer=false` clears from ~15,000/scan to 1, and invokes `Fargowiltas.Tiles.FargoGlobalTile` only on `{125, 287, 354, 377, 464}` (plus `TileID.Sets.Torch` when `closer=true`).
+  - **`FastAllocHooksSystem` (`ShouldSkipPitchBlackWall`):** extended pitch-black wall culling above Underworld to modded walls without `ModWall.PreDraw` (verified against `_wallHasPreDraw` when `_zeroGlobalWallPreDrawHooks` is true; `wall == 318` and fullbright still preserved).
+  - **`FastBlackSolidCullSystem` (`IsSafeModTileTypeForBlackCull`):** extended 4-side-occluded pitch-black solid culling to safe modded opaque terrain tiles while strictly rejecting custom interfaces (e.g., Calamity `IGlowMaskTile` such as `Voidstone`/`PyreMantleMolten`), custom draw/light overrides (`PreDraw`/`PostDraw`/`SpecialDraw`/`DrawEffects`/`EmitParticles`/`ModifyLight`), or `*Glow*` members.
+  - **`DiagnosticsCommand`:** added `skip=on|off[,heros=wl]` to `P3 Scan(...)` and `,mod=<count>` to `SolidCull(...)`.
+- Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS including `HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4`, `0` errors / `0` warnings).
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:

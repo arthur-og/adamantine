@@ -95,6 +95,14 @@ public sealed class FastScanSystem : ModSystem
     private static bool[]? _nonEmissiveWall;
     private static bool[]? _waterStyleEmitsLight;
     private static bool _hasGlobalWallModifyLight;
+    private static Func<int>? _getHerosLightStrength;
+    internal static bool HerosLightHackWhitelisted { get; private set; }
+    internal static bool ZeroSkipAllowedByWalls => !_hasGlobalWallModifyLight;
+    internal static bool LastFrameZeroSkipActive { get; private set; }
+    private static Action<int, int, int, bool>[]? _cachedNearbyHooksRef;
+    private static Action<int, int, int, bool>? _workshopNearbyHook;
+    private static Action<int, int, int, bool>? _fargoNearbyHook;
+    private static Action<int, int, int, bool>[]? _otherNearbyHooks;
     private static bool _ctxWaterEmitsLight;
     private static int _ctxSurfaceY;
     private static int _ctxUnderworldY;
@@ -162,6 +170,13 @@ public sealed class FastScanSystem : ModSystem
         ResetStats();
         InvalidateCaches();
         AdamantineConfig.RefreshCachedFlags();
+        _getHerosLightStrength = null;
+        HerosLightHackWhitelisted = false;
+        LastFrameZeroSkipActive = false;
+        _cachedNearbyHooksRef = null;
+        _workshopNearbyHook = null;
+        _fargoNearbyHook = null;
+        _otherNearbyHooks = null;
         BindTileLightScannerHelpers();
         BindMiniMapHelpers();
         BindSceneMetricsHelpers();
@@ -230,6 +245,13 @@ public sealed class FastScanSystem : ModSystem
         _nonEmissiveWall = null;
         _waterStyleEmitsLight = null;
         _hasGlobalWallModifyLight = false;
+        _getHerosLightStrength = null;
+        HerosLightHackWhitelisted = false;
+        LastFrameZeroSkipActive = false;
+        _cachedNearbyHooksRef = null;
+        _workshopNearbyHook = null;
+        _fargoNearbyHook = null;
+        _otherNearbyHooks = null;
         _ctxWaterEmitsLight = false;
     }
 
@@ -358,23 +380,133 @@ public sealed class FastScanSystem : ModSystem
         _nonEmissiveWall = table;
 
         // Detect any GlobalWall overriding ModifyLight via WallLoader's precomputed HookModifyLight array.
-        bool anyGlobal = true;
+        _getHerosLightStrength = null;
+        HerosLightHackWhitelisted = false;
+        bool anyUnknown = true;
+        Assembly? herosAsm = null;
         try
         {
             FieldInfo? hookField = typeof(WallLoader).GetField("HookModifyLight", BindingFlags.Static | BindingFlags.NonPublic);
             if (hookField?.GetValue(null) is Array hooks)
-                anyGlobal = hooks.Length > 0;
+            {
+                if (hooks.Length == 0)
+                {
+                    anyUnknown = false;
+                }
+                else
+                {
+                    anyUnknown = false;
+                    foreach (object? item in hooks)
+                    {
+                        if (item is not Delegate d)
+                        {
+                            anyUnknown = true;
+                            break;
+                        }
+                        string? typeName = d.Target?.GetType().FullName ?? d.Method.DeclaringType?.FullName;
+                        if (!IsAllowedGlobalWallModifyLight(typeName))
+                        {
+                            anyUnknown = true;
+                            break;
+                        }
+                        herosAsm = d.Target?.GetType().Assembly ?? d.Method.DeclaringType?.Assembly;
+                    }
+                }
+            }
         }
         catch
         {
-            anyGlobal = true;
+            anyUnknown = true;
         }
 
-        _hasGlobalWallModifyLight = anyGlobal;
-        if (anyGlobal)
+        if (!anyUnknown && herosAsm is not null)
+        {
+            try
+            {
+                Type? lightHackType = herosAsm.GetType("HEROsMod.HEROsModServices.LightHack");
+                FieldInfo? strengthField = lightHackType?.GetField("LightStrength", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (strengthField is not null && strengthField.FieldType == typeof(int))
+                {
+                    _getHerosLightStrength = Expression.Lambda<Func<int>>(Expression.Field(null, strengthField)).Compile();
+                    _hasGlobalWallModifyLight = false;
+                    HerosLightHackWhitelisted = true;
+                    Adamantine.Instance?.Logger.Info(
+                        "[Adamantine] Whitelisted HEROsMod LightHackGlobalWall.ModifyLight (dynamic LightStrength == 0 gate); zero-light scan skip active.");
+                }
+                else
+                {
+                    _hasGlobalWallModifyLight = true;
+                }
+            }
+            catch
+            {
+                _hasGlobalWallModifyLight = true;
+            }
+        }
+        else
+        {
+            _hasGlobalWallModifyLight = anyUnknown;
+        }
+
+        if (_hasGlobalWallModifyLight)
         {
             Adamantine.Instance?.Logger.Info("[Adamantine] GlobalWall.ModifyLight detected; underground zero-light skip disabled for parity.");
         }
+    }
+
+    internal static bool IsAllowedGlobalWallModifyLight(string? typeName) =>
+        typeName == "HEROsMod.HEROsModServices.LightHackGlobalWall";
+
+    internal static bool ShouldAllowZeroSkipTest(bool hasUnknownGlobalWall, bool hasHerosLightHack, int herosLightStrength) =>
+        !hasUnknownGlobalWall && (!hasHerosLightHack || herosLightStrength <= 0);
+
+    internal static int ClassifyNearbyHookType(string? typeName) => typeName switch
+    {
+        "UnCalamityModMusic.Common.WorkshopDetection" => 1,
+        "Fargowiltas.Tiles.FargoGlobalTile" => 2,
+        _ => 0,
+    };
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsFargoNearbyTile(int type, bool closer, bool[]? torchSet)
+    {
+        if (type is 125 or 287 or 354 or 377 or 464)
+            return true;
+        return closer && torchSet is not null && (uint)type < (uint)torchSet.Length && torchSet[type];
+    }
+
+    private static void EnsureNearbyHooksClassified(Action<int, int, int, bool>[] hookNearby)
+    {
+        if (ReferenceEquals(hookNearby, _cachedNearbyHooksRef))
+            return;
+
+        Action<int, int, int, bool>? workshop = null;
+        Action<int, int, int, bool>? fargo = null;
+        List<Action<int, int, int, bool>>? others = null;
+
+        for (int i = 0; i < hookNearby.Length; i++)
+        {
+            Action<int, int, int, bool> d = hookNearby[i];
+            string? typeName = d.Target?.GetType().FullName ?? d.Method.DeclaringType?.FullName;
+            switch (ClassifyNearbyHookType(typeName))
+            {
+                case 1 when workshop is null:
+                    workshop = d;
+                    break;
+                case 2 when fargo is null:
+                    fargo = d;
+                    break;
+                default:
+                    others ??= new List<Action<int, int, int, bool>>();
+                    others.Add(d);
+                    break;
+            }
+        }
+
+        _workshopNearbyHook = workshop;
+        _fargoNearbyHook = fargo;
+        _otherNearbyHooks = others is null ? Array.Empty<Action<int, int, int, bool>>() : others.ToArray();
+        _cachedNearbyHooksRef = hookNearby;
     }
 
     private static void BuildSceneMetricsTables()
@@ -809,7 +941,9 @@ public sealed class FastScanSystem : ModSystem
                     _ctxWallLight = Main.wallLight;
                     _ctxAllowLightInWater = TileID.Sets.AllowLightInWater;
                     _ctxNonEmissiveWall = _nonEmissiveWall;
-                    _ctxAllowZeroSkip = !_hasGlobalWallModifyLight && _nonEmissiveWall is not null;
+                    bool herosActive = _getHerosLightStrength is not null && _getHerosLightStrength() > 0;
+                    _ctxAllowZeroSkip = !_hasGlobalWallModifyLight && !herosActive && _nonEmissiveWall is not null;
+                    LastFrameZeroSkipActive = _ctxAllowZeroSkip;
                     _ctxWaterEmitsLight = IsWaterStyleEmissive(Main.waterStyle);
                     _ctxAllowSurfaceSkip = _ctxAllowZeroSkip &&
                                            _ctxWallLight is not null &&
@@ -1153,6 +1287,12 @@ public sealed class FastScanSystem : ModSystem
         SceneMetrics self,
         SceneMetricsScanSettings settings)
     {
+        if (!ReferenceEquals(self, Main.SceneMetrics))
+        {
+            orig(self, settings);
+            return;
+        }
+
         var cfg = AdamantineConfig.Instance;
         int effectiveInterval = GetEffectiveMetricsInterval(cfg);
         LastEffectiveMetricsInterval = effectiveInterval;
@@ -1234,7 +1374,12 @@ public sealed class FastScanSystem : ModSystem
         bool[]? hasMusicBox = _tileHasMusicBox;
         int modNearbyLen = modNearby?.Length ?? 0;
         int musicBoxLen = hasMusicBox?.Length ?? 0;
-        int hookNearbyLen = hookNearby.Length;
+        EnsureNearbyHooksClassified(hookNearby);
+        Action<int, int, int, bool>? workshopHook = _workshopNearbyHook;
+        Action<int, int, int, bool>? fargoHook = _fargoNearbyHook;
+        Action<int, int, int, bool>[] otherHooks = _otherNearbyHooks ?? Array.Empty<Action<int, int, int, bool>>();
+        int otherLen = otherHooks.Length;
+        bool[] torchSet = TileID.Sets.Torch;
 
         _metricsReset!(self);
         int waterCandles = 0;
@@ -1261,6 +1406,7 @@ public sealed class FastScanSystem : ModSystem
                 Main.buffScanAreaWidth,
                 Main.buffScanAreaHeight));
 
+            bool anyActiveBiomeTile = false;
             for (int x = rect.Left; x < rect.Right; x++)
             {
                 for (int y = rect.Top; y < rect.Bottom; y++)
@@ -1273,6 +1419,7 @@ public sealed class FastScanSystem : ModSystem
                         continue;
                     }
 
+                    anyActiveBiomeTile = true;
                     ushort type = tile.TileType;
                     if (!isDesertSand[type] || !WorldGen.oceanDepths(x, y))
                         tileCounts[type]++;
@@ -1332,10 +1479,16 @@ public sealed class FastScanSystem : ModSystem
                     if ((uint)type < (uint)modNearbyLen && modNearby![type])
                         TileLoader.GetTile(type)?.NearbyEffects(x, y, closer: false);
 
-                    for (int h = 0; h < hookNearbyLen; h++)
-                        hookNearby[h](x, y, type, false);
+                    if (fargoHook is not null && IsFargoNearbyTile(type, false, torchSet))
+                        fargoHook(x, y, type, false);
+
+                    for (int h = 0; h < otherLen; h++)
+                        otherHooks[h](x, y, type, false);
                 }
             }
+
+            if (anyActiveBiomeTile && workshopHook is not null)
+                workshopHook(0, 0, 0, false);
         }
 
         if (settings.VisualScanArea.HasValue)
@@ -1412,8 +1565,14 @@ public sealed class FastScanSystem : ModSystem
                     if ((uint)type < (uint)modNearbyLen && modNearby![type])
                         TileLoader.GetTile(type)?.NearbyEffects(x, y, closer: true);
 
-                    for (int h = 0; h < hookNearbyLen; h++)
-                        hookNearby[h](x, y, type, true);
+                    if (workshopHook is not null)
+                        workshopHook(x, y, type, true);
+
+                    if (fargoHook is not null && IsFargoNearbyTile(type, true, torchSet))
+                        fargoHook(x, y, type, true);
+
+                    for (int h = 0; h < otherLen; h++)
+                        otherHooks[h](x, y, type, true);
                 }
             }
         }

@@ -347,8 +347,15 @@ public sealed class FastAllocHooksSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool ShouldSkipPitchBlackWall(int x, int y, ushort wall, Tile tile, int underworldLayer)
     {
-        if (!_wallGridValid || y >= underworldLayer || wall >= WallID.Count || wall == 318 || tile.IsWallFullbright)
+        if (!_wallGridValid || y >= underworldLayer || wall == 318 || tile.IsWallFullbright)
             return false;
+
+        if (wall >= WallID.Count)
+        {
+            bool[]? hasPre = _wallHasPreDraw;
+            if (hasPre is null || (uint)wall >= (uint)hasPre.Length || hasPre[wall])
+                return false;
+        }
 
         Vector3[]? colors = _wallColors;
         if (colors is null)
@@ -365,6 +372,16 @@ public sealed class FastAllocHooksSystem : ModSystem
 
         WallCulled++;
         return true;
+    }
+
+    internal static bool CanSkipPitchBlackWallTest(
+        bool gridValid, int y, int underworldLayer, ushort wall, bool isFullbright, bool hasModPreDraw, bool isPitchBlack)
+    {
+        if (!gridValid || y >= underworldLayer || wall == 318 || isFullbright)
+            return false;
+        if (wall >= WallID.Count && hasModPreDraw)
+            return false;
+        return isPitchBlack;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
