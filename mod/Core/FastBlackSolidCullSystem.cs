@@ -112,7 +112,11 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             return;
 
         BuildLookupTables();
-        _zeroGlobalTileDrawHooks = CheckZeroGlobalTileDrawHooks();
+        _zeroGlobalTileDrawHooks = CheckAllowedGlobalTileDrawHooks(out bool whitelistedCalamity);
+        if (whitelistedCalamity && TileDrawIlCullActive)
+        {
+            Mod.Logger.Info("[Adamantine] Whitelisted CalamityMod FancyTileMergeGlobalTile.PostDraw; zero-trampoline TileDrawing.Draw IL cull stays active.");
+        }
 
         // Only attach the per-tile DrawSingleTile detour if the zero-trampoline ILHook cannot run.
         if (!TileDrawIlCullActive && !_drawSingleTileHooked)
@@ -146,17 +150,38 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         _passColors = null;
     }
 
-    private static bool CheckZeroGlobalTileDrawHooks()
+    internal static bool IsAllowedPostDrawHook(string? declaringTypeFullName, string? methodName) =>
+        methodName == "PostDraw" &&
+        declaringTypeFullName == "CalamityMod.Systems.TileBlendMergeSystem+FancyTileMergeGlobalTile";
+
+    private static bool CheckAllowedGlobalTileDrawHooks(out bool whitelistedCalamity)
     {
+        whitelistedCalamity = false;
         try
         {
             const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
             FieldInfo? preField = typeof(TileLoader).GetField("HookPreDraw", flags);
             FieldInfo? postField = typeof(TileLoader).GetField("HookPostDraw", flags);
-            if (preField?.GetValue(null) is Array pre && postField?.GetValue(null) is Array post)
+            if (preField?.GetValue(null) is not Array pre || postField?.GetValue(null) is not Array post)
+                return false;
+
+            if (pre.Length != 0)
+                return false;
+
+            if (post.Length == 0)
+                return true;
+
+            foreach (object? item in post)
             {
-                return pre.Length == 0 && post.Length == 0;
+                if (item is not Delegate d)
+                    return false;
+                MethodInfo mi = d.Method;
+                string? typeName = d.Target?.GetType().FullName ?? mi.DeclaringType?.FullName;
+                if (!IsAllowedPostDrawHook(typeName, mi.Name))
+                    return false;
+                whitelistedCalamity = true;
             }
+            return true;
         }
         catch
         {

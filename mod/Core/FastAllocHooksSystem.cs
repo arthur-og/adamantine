@@ -48,7 +48,8 @@ public sealed class FastAllocHooksSystem : ModSystem
     private static List<GameInterfaceLayer>? _uiLayers = new List<GameInterfaceLayer>(64);
     private static WeightedRandom<Color>? _sandstormColors;
 
-    // Hoisted per-frame state for WallDrawing.DrawWalls pitch-black skip
+    // Hoisted per-frame state for WallDrawing.DrawWalls pitch-black skip & FullTileFast
+    private static Func<WallDrawing, bool>? _getWallShowInvis;
     private static bool _zeroGlobalWallPreDrawHooks;
     private static bool _wallGridValid;
     private static int _wallAx;
@@ -73,11 +74,14 @@ public sealed class FastAllocHooksSystem : ModSystem
         typeof(FastAllocHooksSystem).GetMethod(nameof(GetClearedSandstormColors), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? ShouldSkipWallMethod =
         typeof(FastAllocHooksSystem).GetMethod(nameof(ShouldSkipPitchBlackWall), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? FullTileFastMethod =
+        typeof(FastAllocHooksSystem).GetMethod(nameof(FullTileFast), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? GetCornerColorsDirectMethod =
         typeof(FastColorSliceSystem).GetMethod(nameof(FastColorSliceSystem.GetCornerColorsDirect), BindingFlags.Static | BindingFlags.Public);
 
     internal static int PatchedCount { get; private set; }
     internal static bool WallFastCullActive { get; private set; }
+    internal static bool WallFullTileFastActive { get; private set; }
     internal static long WallCulled { get; private set; }
 
     public override void Load()
@@ -95,8 +99,19 @@ public sealed class FastAllocHooksSystem : ModSystem
         _wallGridValid = false;
         _wallColors = null;
         WallFastCullActive = false;
+        WallFullTileFastActive = false;
         WallCulled = 0;
         PatchedCount = 0;
+
+        try
+        {
+            FieldInfo? invisField = typeof(WallDrawing).GetField("_shouldShowInvisibleWalls", BindingFlags.Instance | BindingFlags.NonPublic);
+            _getWallShowInvis = invisField is not null ? LightMapAccess.CompileFieldGetter<WallDrawing, bool>(invisField) : null;
+        }
+        catch
+        {
+            _getWallShowInvis = null;
+        }
 
         TryHook(
             typeof(TileDrawing).GetMethod("Draw", BindingFlags.Instance | BindingFlags.Public),
@@ -170,8 +185,10 @@ public sealed class FastAllocHooksSystem : ModSystem
         _sandstormColors = null;
         _wallGridValid = false;
         _wallColors = null;
+        _getWallShowInvis = null;
         _zeroGlobalWallPreDrawHooks = false;
         WallFastCullActive = false;
+        WallFullTileFastActive = false;
         WallCulled = 0;
         PatchedCount = 0;
     }
@@ -286,6 +303,52 @@ public sealed class FastAllocHooksSystem : ModSystem
         return true;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool FullTileFast(WallDrawing self, int x, int y)
+    {
+        if ((uint)(x - 1) >= (uint)(Main.maxTilesX - 2) || (uint)y >= (uint)Main.maxTilesY)
+            return false;
+
+        Tile center = Main.tile[x, y];
+        if (!center.HasTile)
+            return false;
+
+        ushort type = center.TileType;
+        if (type < TileID.Sets.DrawsWalls.Length && TileID.Sets.DrawsWalls[type])
+            return false;
+
+        if (center.IsTileInvisible && !(_getWallShowInvis is not null ? _getWallShowInvis(self) : Main.ShouldShowInvisibleWalls()))
+            return false;
+
+        if (!Main.tileSolid[type] || Main.tileSolidTop[type])
+            return false;
+
+        if (!MatchesFullTileFrame(Main.tileLargeFrames[type] > 0, center.TileFrameX, center.TileFrameY))
+            return false;
+
+        return Main.tile[x - 1, y].BlockType == BlockType.Solid &&
+               Main.tile[x + 1, y].BlockType == BlockType.Solid;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool MatchesFullTileFrame(bool largeFrames, short frameX, short frameY)
+    {
+        if (largeFrames)
+        {
+            if (frameY != 18 && frameY != 108)
+                return false;
+            return (frameX >= 18 && frameX <= 54) || (frameX >= 108 && frameX <= 144);
+        }
+
+        if (frameY == 18)
+            return (frameX >= 18 && frameX <= 54) || (frameX >= 108 && frameX <= 144);
+
+        if (frameY >= 90 && frameY <= 196)
+            return frameX <= 70 || (frameX >= 144 && frameX <= 232);
+
+        return false;
+    }
+
     internal static bool PatchTileDrawStopwatch(ILContext il) =>
         PatchStopwatchInPlace(il, RestartTileSwMethod);
 
@@ -364,7 +427,25 @@ public sealed class FastAllocHooksSystem : ModSystem
             }
         }
 
-        return patchedDirectCorner || patchedBlackSkip;
+        // Patch C: replace WallDrawing.FullTile(x, y) with center-first FullTileFast(self, x, y).
+        bool patchedFullTile = false;
+        if (FullTileFastMethod is not null)
+        {
+            var cFull = new ILCursor(il);
+            while (cFull.TryGotoNext(MoveType.Before,
+                       i => i.OpCode == OpCodes.Call &&
+                            i.Operand is MethodReference mr &&
+                            mr.Name == "FullTile" &&
+                            mr.DeclaringType.FullName == "Terraria.GameContent.Drawing.WallDrawing"))
+            {
+                cFull.Next!.Operand = FullTileFastMethod;
+                patchedFullTile = true;
+                cFull.Index++;
+            }
+        }
+        WallFullTileFastActive = patchedFullTile;
+
+        return patchedDirectCorner || patchedBlackSkip || patchedFullTile;
     }
 
     internal static int PatchDoDrawStopwatches(ILContext il)

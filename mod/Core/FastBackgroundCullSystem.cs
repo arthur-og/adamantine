@@ -38,16 +38,21 @@ public sealed class FastBackgroundCullSystem : ModSystem
     private static Color[]? _bgSliceBuffer = new Color[9];
     private static Stopwatch? _bgStopwatch = new Stopwatch();
     private static Func<int, int, bool>? _callShouldDrawBgTile;
-    private static Func<Main, int>? _getBgStartX;
-    private static Func<Main, int>? _getBgStartY;
+    private static readonly FieldInfo? BgStartXField =
+        typeof(Main).GetField("bgStartX", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? BgStartYField =
+        typeof(Main).GetField("bgStartY", BindingFlags.Instance | BindingFlags.NonPublic);
 
     // Hoisted per-frame state populated once in RestartBgStopwatch()
+    // NOTE: Lighting.GlobalBrightness is intentionally NOT cached here because
+    // Main.DrawBackground() mutates it at IL_012f after RestartBgStopwatch() runs.
     private static bool _bgEnabled = true;
     private static bool _bgCheckSides;
     private static bool _bgShowInvis;
     private static bool[]? _bgWallLight;
     private static int _bgMaxX2;
     private static int _bgMaxY2;
+    private static int _bgWorldSurfacePlus3;
     private static bool _bgGridValid;
     private static int _bgAx;
     private static int _bgAy;
@@ -57,7 +62,6 @@ public sealed class FastBackgroundCullSystem : ModSystem
     private static int _bgAhM2;
     private static Vector3[]? _bgColors;
     private static int _bgMapH;
-    private static float _bgGb;
 
     internal static long BgChecked { get; private set; }
     internal static long BgCulled { get; private set; }
@@ -66,6 +70,8 @@ public sealed class FastBackgroundCullSystem : ModSystem
     internal static bool DrawBgCoalesceActive { get; private set; }
     internal static int LastBgCoalescePatches { get; private set; }
     internal static int LastBgShouldDrawPatches { get; private set; }
+    internal static int LastBgEarlyCavernPatches { get; private set; }
+    internal static int LastBgDirtCullPatches { get; private set; }
     internal static int LastBgDirectLightPatches { get; private set; }
 
     private static readonly MethodInfo? GetBgSliceBufferMethod =
@@ -74,6 +80,8 @@ public sealed class FastBackgroundCullSystem : ModSystem
         typeof(FastBackgroundCullSystem).GetMethod(nameof(RestartBgStopwatch), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? ShouldDrawBgTileFastMethod =
         typeof(FastBackgroundCullSystem).GetMethod(nameof(ShouldDrawBgTileFast), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? ShouldDrawDirtBgTileFastMethod =
+        typeof(FastBackgroundCullSystem).GetMethod(nameof(ShouldDrawDirtBgTileFast), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? DrawBg9SliceFastMethod =
         typeof(FastBackgroundCullSystem).GetMethod(nameof(DrawBg9SliceFast), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? DrawBg4SliceFastMethod =
@@ -151,8 +159,6 @@ public sealed class FastBackgroundCullSystem : ModSystem
         _bgSliceBuffer = null;
         _bgStopwatch = null;
         _callShouldDrawBgTile = null;
-        _getBgStartX = null;
-        _getBgStartY = null;
         _bgWallLight = null;
         _bgColors = null;
         _bgGridValid = false;
@@ -164,22 +170,12 @@ public sealed class FastBackgroundCullSystem : ModSystem
     {
         try
         {
-            const BindingFlags instNonPub = BindingFlags.Instance | BindingFlags.NonPublic;
             MethodInfo? shouldDraw = typeof(Main).GetMethod("ShouldDrawBackgroundTileAt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-            FieldInfo? startX = typeof(Main).GetField("bgStartX", instNonPub);
-            FieldInfo? startY = typeof(Main).GetField("bgStartY", instNonPub);
-            if (shouldDraw is not null)
-                _callShouldDrawBgTile = shouldDraw.CreateDelegate<Func<int, int, bool>>();
-            if (startX is not null)
-                _getBgStartX = LightMapAccess.CompileFieldGetter<Main, int>(startX);
-            if (startY is not null)
-                _getBgStartY = LightMapAccess.CompileFieldGetter<Main, int>(startY);
+            _callShouldDrawBgTile = shouldDraw?.CreateDelegate<Func<int, int, bool>>();
         }
         catch
         {
             _callShouldDrawBgTile = null;
-            _getBgStartX = null;
-            _getBgStartY = null;
         }
     }
 
@@ -193,18 +189,11 @@ public sealed class FastBackgroundCullSystem : ModSystem
         _bgWallLight = Main.wallLight;
         _bgMaxX2 = Main.maxTilesX - 2;
         _bgMaxY2 = Main.maxTilesY - 2;
+        _bgWorldSurfacePlus3 = (int)Main.worldSurface + 3;
         _bgGridValid = LightMapAccess.TryGetActiveGridFast(
             out _bgAx, out _bgAy, out _bgAw, out _bgAh, out _bgAwM2, out _bgAhM2,
             out Vector3[] colors, out _bgMapH);
-        if (_bgGridValid)
-        {
-            _bgColors = colors;
-            _bgGb = Lighting.GlobalBrightness;
-        }
-        else
-        {
-            _bgColors = null;
-        }
+        _bgColors = _bgGridValid ? colors : null;
 
         Stopwatch sw = _bgStopwatch ??= new Stopwatch();
         sw.Restart();
@@ -236,7 +225,7 @@ public sealed class FastBackgroundCullSystem : ModSystem
             if ((uint)lx < (uint)_bgAw && (uint)ly < (uint)_bgAh)
             {
                 ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
-                if (LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _bgMapH, _bgGb))
+                if (LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _bgMapH, Lighting.GlobalBrightness))
                 {
                     BgCulled++;
                     return false;
@@ -260,11 +249,59 @@ public sealed class FastBackgroundCullSystem : ModSystem
     }
 
     /// <summary>
-    /// Pixel-exact 9-slice background draw with horizontal strip &amp; full-tile coalescing
-    /// (9 SpriteBatch.Draw calls -&gt; 1 draw on uniform tiles).
+    /// Fast pitch-black &amp; 3-wide occlusion check for Dirt Layer and Dirt Fade loops.
+    /// Below worldSurface + 3 (with shimmerAlpha == 0), Main.DrawBackgroundBlackFill() guarantees
+    /// a solid black backdrop, so pitch-black tiles can be skipped unconditionally without Main.tile reads.
+    /// Always checks [i-1, i, i+1] because Dirt Layer bgOffsetX shifts quads up to +/-8px.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool ShouldDrawDirtBgTileFast(int i, int j, float shimmerAlpha)
+    {
+        if ((uint)(i - 1) >= (uint)_bgMaxX2 || (uint)(j - 1) >= (uint)_bgMaxY2)
+            return WorldGen.InWorld(i, j, 0);
+
+        bool[]? opaque = _opaqueTile;
+        bool[]? wallLight = _bgWallLight;
+        if (!_bgEnabled || opaque is null || wallLight is null)
+            return true;
+
+        BgChecked++;
+
+        Vector3[]? colors = _bgColors;
+        bool pitchBlack = false;
+        if (_bgGridValid && colors is not null)
+        {
+            int lx = i - _bgAx;
+            int ly = j - _bgAy;
+            if ((uint)lx < (uint)_bgAw && (uint)ly < (uint)_bgAh)
+            {
+                ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
+                pitchBlack = LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _bgMapH, Lighting.GlobalBrightness);
+                if (pitchBlack && j > _bgWorldSurfacePlus3 && shimmerAlpha == 0f)
+                {
+                    BgCulled++;
+                    return false;
+                }
+            }
+        }
+
+        bool showInvis = _bgShowInvis;
+        if (CanShowBg(Main.tile[i, j], opaque, wallLight, showInvis) ||
+            CanShowBg(Main.tile[i - 1, j], opaque, wallLight, showInvis) ||
+            CanShowBg(Main.tile[i + 1, j], opaque, wallLight, showInvis))
+        {
+            return true;
+        }
+
+        BgCulled++;
+        return false;
+    }
+
+    /// <summary>
+    /// Pixel-exact 9-slice background draw with neighbor-read short-circuiting and
+    /// horizontal/vertical strip &amp; full-tile coalescing (9 SpriteBatch.Draw -&gt; 1..9).
     /// </summary>
     public static void DrawBg9SliceFast(
-        Main self,
         int tx,
         int ty,
         Color cCenter,
@@ -272,6 +309,8 @@ public sealed class FastBackgroundCullSystem : ModSystem
         float scaleG,
         float scaleB,
         int texIdx,
+        int bgStartX,
+        int bgStartY,
         int bgWidth,
         int bgOffsetX,
         int loopX,
@@ -289,38 +328,54 @@ public sealed class FastBackgroundCullSystem : ModSystem
         if (_bgGridValid && colors is not null && AdamantineConfig.FastColorSliceEnabled)
         {
             FastColorSliceSystem.FillColor9SliceFlat(
-                tx, ty, slices, _bgAx, _bgAy, _bgAw, _bgAh, _bgAwM2, _bgAhM2, colors, _bgMapH, _bgGb);
+                tx, ty, slices, _bgAx, _bgAy, _bgAw, _bgAh, _bgAwM2, _bgAhM2, colors, _bgMapH, Lighting.GlobalBrightness);
         }
         else
         {
             Lighting.GetColor9Slice(tx, ty, ref slices);
         }
 
-        Color c0 = ScaleBgSlice(cCenter, !Main.tile[tx - 1, ty - 1].HasTile ? slices[0] : cCenter, scaleR, scaleG, scaleB);
-        Color c1 = ScaleBgSlice(cCenter, !Main.tile[tx, ty - 1].HasTile ? slices[1] : cCenter, scaleR, scaleG, scaleB);
-        Color c2 = ScaleBgSlice(cCenter, !Main.tile[tx + 1, ty - 1].HasTile ? slices[2] : cCenter, scaleR, scaleG, scaleB);
-        Color c3 = ScaleBgSlice(cCenter, !Main.tile[tx - 1, ty].HasTile ? slices[3] : cCenter, scaleR, scaleG, scaleB);
+        uint cp = cCenter.PackedValue;
         Color c4 = ScaleBgSlice(cCenter, cCenter, scaleR, scaleG, scaleB);
-        Color c5 = ScaleBgSlice(cCenter, !Main.tile[tx + 1, ty].HasTile ? slices[5] : cCenter, scaleR, scaleG, scaleB);
-        Color c6 = ScaleBgSlice(cCenter, !Main.tile[tx - 1, ty + 1].HasTile ? slices[6] : cCenter, scaleR, scaleG, scaleB);
-        Color c7 = ScaleBgSlice(cCenter, !Main.tile[tx, ty + 1].HasTile ? slices[7] : cCenter, scaleR, scaleG, scaleB);
-        Color c8 = ScaleBgSlice(cCenter, !Main.tile[tx + 1, ty + 1].HasTile ? slices[8] : cCenter, scaleR, scaleG, scaleB);
+        Color c0 = slices[0].PackedValue == cp || Main.tile[tx - 1, ty - 1].HasTile ? c4 : ScaleBgSlice(cCenter, slices[0], scaleR, scaleG, scaleB);
+        Color c1 = slices[1].PackedValue == cp || Main.tile[tx, ty - 1].HasTile ? c4 : ScaleBgSlice(cCenter, slices[1], scaleR, scaleG, scaleB);
+        Color c2 = slices[2].PackedValue == cp || Main.tile[tx + 1, ty - 1].HasTile ? c4 : ScaleBgSlice(cCenter, slices[2], scaleR, scaleG, scaleB);
+        Color c3 = slices[3].PackedValue == cp || Main.tile[tx - 1, ty].HasTile ? c4 : ScaleBgSlice(cCenter, slices[3], scaleR, scaleG, scaleB);
+        Color c5 = slices[5].PackedValue == cp || Main.tile[tx + 1, ty].HasTile ? c4 : ScaleBgSlice(cCenter, slices[5], scaleR, scaleG, scaleB);
+        Color c6 = slices[6].PackedValue == cp || Main.tile[tx - 1, ty + 1].HasTile ? c4 : ScaleBgSlice(cCenter, slices[6], scaleR, scaleG, scaleB);
+        Color c7 = slices[7].PackedValue == cp || Main.tile[tx, ty + 1].HasTile ? c4 : ScaleBgSlice(cCenter, slices[7], scaleR, scaleG, scaleB);
+        Color c8 = slices[8].PackedValue == cp || Main.tile[tx + 1, ty + 1].HasTile ? c4 : ScaleBgSlice(cCenter, slices[8], scaleR, scaleG, scaleB);
 
         int bgH = lowerCavern ? Main.backgroundHeight[2] : Main.backgroundHeight[texIdx];
-        int bgStartX = _getBgStartX!(self);
-        int bgStartY = _getBgStartY!(self);
         float drawBaseX = bgStartX + bgWidth * loopX + 16 * tileLoopX + bgOffsetX + screenOffset.X;
         float drawBaseY = bgStartY + bgH * loopY + 16 * tileLoopY + screenOffset.Y;
         int srcBaseX = 16 * tileLoopX + bgOffsetX + 16;
         int srcBaseY = 16 * tileLoopY + (lowerCavern ? bgH * Main.magmaBGFrame : 0);
 
-        uint p4 = c4.PackedValue;
-        if (c0.PackedValue == p4 && c1.PackedValue == p4 && c2.PackedValue == p4 &&
-            c3.PackedValue == p4 && c5.PackedValue == p4 &&
-            c6.PackedValue == p4 && c7.PackedValue == p4 && c8.PackedValue == p4)
+        uint p0 = c0.PackedValue;
+        uint p3 = c3.PackedValue;
+        uint p6 = c6.PackedValue;
+        bool topU = p0 == c1.PackedValue && p0 == c2.PackedValue;
+        bool midU = p3 == c4.PackedValue && p3 == c5.PackedValue;
+        bool botU = p6 == c7.PackedValue && p6 == c8.PackedValue;
+
+        if (topU && midU && botU && p0 == p3 && p3 == p6)
         {
-            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY), new Rectangle(srcBaseX, srcBaseY, 16, 16), c4);
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY), new Rectangle(srcBaseX, srcBaseY, 16, 16), c0);
             BgSliceDrawsSaved += 8;
+            return;
+        }
+        if (topU && midU && p0 == p3)
+        {
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY), new Rectangle(srcBaseX, srcBaseY, 16, 12), c0);
+            BgSliceDrawsSaved += 5 + EmitCoalescedRow3(sb, tex, drawBaseX, drawBaseY + 12f, srcBaseX, srcBaseY + 12, 4, c6, c7, c8);
+            return;
+        }
+        if (midU && botU && p3 == p6)
+        {
+            int topSaved = EmitCoalescedRow3(sb, tex, drawBaseX, drawBaseY, srcBaseX, srcBaseY, 4, c0, c1, c2);
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY + 4f), new Rectangle(srcBaseX, srcBaseY + 4, 16, 12), c3);
+            BgSliceDrawsSaved += 5 + topSaved;
             return;
         }
 
@@ -330,11 +385,10 @@ public sealed class FastBackgroundCullSystem : ModSystem
     }
 
     /// <summary>
-    /// Pixel-exact 4-slice background draw with horizontal &amp; full-tile coalescing
-    /// (4 SpriteBatch.Draw calls -&gt; 1 draw on uniform tiles).
+    /// Pixel-exact 4-slice background draw with horizontal/vertical &amp; full-tile coalescing
+    /// (4 SpriteBatch.Draw calls -&gt; 1..4).
     /// </summary>
     public static void DrawBg4SliceFast(
-        Main self,
         int tx,
         int ty,
         Color cCenter,
@@ -342,6 +396,8 @@ public sealed class FastBackgroundCullSystem : ModSystem
         float scaleG,
         float scaleB,
         int texIdx,
+        int bgStartX,
+        int bgStartY,
         int bgWidth,
         int bgOffsetX,
         int loopX,
@@ -359,7 +415,7 @@ public sealed class FastBackgroundCullSystem : ModSystem
         if (_bgGridValid && colors is not null && AdamantineConfig.FastColorSliceEnabled)
         {
             FastColorSliceSystem.FillColor4SliceFlat(
-                tx, ty, slices, _bgAx, _bgAy, _bgAw, _bgAh, _bgAwM2, _bgAhM2, colors, _bgMapH, _bgGb);
+                tx, ty, slices, _bgAx, _bgAy, _bgAw, _bgAh, _bgAwM2, _bgAhM2, colors, _bgMapH, Lighting.GlobalBrightness);
         }
         else
         {
@@ -372,22 +428,30 @@ public sealed class FastBackgroundCullSystem : ModSystem
         Color c3 = ScaleBgSlice(cCenter, slices[3], scaleR, scaleG, scaleB);
 
         int bgH = lowerCavern ? Main.backgroundHeight[2] : Main.backgroundHeight[texIdx];
-        int bgStartX = _getBgStartX!(self);
-        int bgStartY = _getBgStartY!(self);
         float drawBaseX = bgStartX + bgWidth * loopX + 16 * tileLoopX + bgOffsetX + screenOffset.X;
         float drawBaseY = bgStartY + bgH * loopY + 16 * tileLoopY + screenOffset.Y;
         int srcBaseX = 16 * tileLoopX + bgOffsetX + 16;
         int srcBaseY = 16 * tileLoopY + (lowerCavern ? bgH * Main.magmaBGFrame : 0);
 
         uint p0 = c0.PackedValue;
-        if (c1.PackedValue == p0 && c2.PackedValue == p0 && c3.PackedValue == p0)
+        uint p1 = c1.PackedValue;
+        uint p2 = c2.PackedValue;
+        uint p3 = c3.PackedValue;
+        if (p1 == p0 && p2 == p0 && p3 == p0)
         {
             sb.Draw(tex, new Vector2(drawBaseX, drawBaseY), new Rectangle(srcBaseX, srcBaseY, 16, 16), c0);
             BgSliceDrawsSaved += 3;
             return;
         }
+        if (p0 == p2 && p1 == p3)
+        {
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY), new Rectangle(srcBaseX, srcBaseY, 8, 16), c0);
+            sb.Draw(tex, new Vector2(drawBaseX + 8f, drawBaseY), new Rectangle(srcBaseX + 8, srcBaseY, 8, 16), c1);
+            BgSliceDrawsSaved += 2;
+            return;
+        }
 
-        if (c1.PackedValue == p0)
+        if (p1 == p0)
         {
             sb.Draw(tex, new Vector2(drawBaseX, drawBaseY), new Rectangle(srcBaseX, srcBaseY, 16, 8), c0);
             BgSliceDrawsSaved++;
@@ -398,7 +462,7 @@ public sealed class FastBackgroundCullSystem : ModSystem
             sb.Draw(tex, new Vector2(drawBaseX + 8f, drawBaseY), new Rectangle(srcBaseX + 8, srcBaseY, 8, 8), c1);
         }
 
-        if (c3.PackedValue == c2.PackedValue)
+        if (p3 == p2)
         {
             sb.Draw(tex, new Vector2(drawBaseX, drawBaseY + 8f), new Rectangle(srcBaseX, srcBaseY + 8, 16, 8), c2);
             BgSliceDrawsSaved++;
@@ -505,13 +569,15 @@ public sealed class FastBackgroundCullSystem : ModSystem
             patchedSw = true;
         }
 
-        // 3. Patch Cavern & Lower Cavern ShouldDrawBackgroundTileAt sites (direct call + unconditional skip).
-        LastBgShouldDrawPatches = PatchShouldDrawBackgroundSites(il);
+        // 3. Patch Cavern & Lower Cavern ShouldDrawBackgroundTileAt sites (early cull before Lighting.GetColor + unconditional skip).
+        LastBgShouldDrawPatches = PatchShouldDrawBackgroundSites(il, out int earlyCavern);
+        LastBgEarlyCavernPatches = earlyCavern;
+
+        // 3b. Patch Dirt Layer & Dirt Fade occlusion / pitch-black culls before Lighting.GetColor.
+        LastBgDirtCullPatches = PatchDirtLayerCullSites(il);
 
         // 4. Patch Cavern & Lower Cavern 9-slice and 4-slice loops with coalesced draw helpers.
-        if (_getBgStartX is null || _getBgStartY is null)
-            BindMainBgInternals();
-        int coalescedCount = (_getBgStartX is not null && _getBgStartY is not null)
+        int coalescedCount = (BgStartXField is not null && BgStartYField is not null)
             ? PatchSliceLoops(il, is9Slice: true) + PatchSliceLoops(il, is9Slice: false)
             : 0;
         LastBgCoalescePatches = coalescedCount;
@@ -524,8 +590,183 @@ public sealed class FastBackgroundCullSystem : ModSystem
         return patchedSlice && patchedSw;
     }
 
-    private static int PatchShouldDrawBackgroundSites(ILContext il)
+    private static bool HasBranchTargetInRange(ILContext il, int startIdxInclusive, int endIdxInclusive)
     {
+        for (int i = startIdxInclusive; i <= endIdxInclusive; i++)
+        {
+            Instruction target = il.Instrs[i];
+            for (int j = 0; j < il.Instrs.Count; j++)
+            {
+                object? op = il.Instrs[j].Operand;
+                if (ReferenceEquals(op, target))
+                    return true;
+                if (op is Instruction[] table)
+                {
+                    for (int k = 0; k < table.Length; k++)
+                    {
+                        if (ReferenceEquals(table[k], target))
+                            return true;
+                    }
+                }
+            }
+            foreach (ExceptionHandler eh in il.Body.ExceptionHandlers)
+            {
+                if (ReferenceEquals(eh.TryStart, target) || ReferenceEquals(eh.TryEnd, target) ||
+                    ReferenceEquals(eh.HandlerStart, target) || ReferenceEquals(eh.HandlerEnd, target) ||
+                    ReferenceEquals(eh.FilterStart, target))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static int PatchDirtLayerCullSites(ILContext il)
+    {
+        if (ShouldDrawDirtBgTileFastMethod is null)
+            return 0;
+
+        // Locate shimmerAlpha local from `ldsfld Main::shimmerAlpha; stloc shimmerLoc` at method start.
+        int shimmerLoc = -1;
+        var cShim = new ILCursor(il);
+        if (!cShim.TryGotoNext(MoveType.Before,
+                i => i.OpCode == OpCodes.Ldsfld &&
+                     i.Operand is FieldReference fr &&
+                     fr.Name == "shimmerAlpha" &&
+                     fr.DeclaringType.FullName == "Terraria.Main",
+                i => i.MatchStloc(out shimmerLoc)))
+        {
+            return 0;
+        }
+
+        VariableDefinition shimmerVar = il.Body.Variables[shimmerLoc];
+        int patched = 0;
+
+        // Site 1: Dirt Layer (IL_10f4..IL_1109):
+        //   ldloc tx; ldloc ty; call Lighting::GetColor; stloc c;
+        //   ldloc tx; ldloc ty; ldc.i4.0; call WorldGen::InWorld; brfalse skipLabel;
+        var cDirt = new ILCursor(il);
+        if (cDirt.TryGotoNext(MoveType.Before,
+                i => i.OpCode == OpCodes.Call &&
+                     i.Operand is MethodReference mr &&
+                     mr.Name == "GetColor" &&
+                     mr.DeclaringType.FullName == "Terraria.Lighting"))
+        {
+            // Find the Dirt Layer specifically (followed by WorldGen.InWorld(..., 0), brfalse, and Main.drawToScreen).
+            var scan = new ILCursor(il);
+            while (scan.TryGotoNext(MoveType.Before,
+                       i => i.OpCode == OpCodes.Call &&
+                            i.Operand is MethodReference mr &&
+                            mr.Name == "GetColor" &&
+                            mr.DeclaringType.FullName == "Terraria.Lighting"))
+            {
+                Instruction callGetColor = scan.Next!;
+                Instruction? ldTy = callGetColor.Previous;
+                Instruction? ldTx = ldTy?.Previous;
+                Instruction? stColor = callGetColor.Next;
+                Instruction? inTx = stColor?.Next;
+                Instruction? inTy = inTx?.Next;
+                Instruction? inZero = inTy?.Next;
+                Instruction? callInWorld = inZero?.Next;
+                Instruction? brFalse = callInWorld?.Next;
+
+                if (ldTx is not null && ldTy is not null &&
+                    ldTx.MatchLdloc(out int txLoc) && ldTy.MatchLdloc(out int tyLoc) &&
+                    stColor is not null && stColor.MatchStloc(out _) &&
+                    inTx is not null && inTx.MatchLdloc(out int tx2) && tx2 == txLoc &&
+                    inTy is not null && inTy.MatchLdloc(out int ty2) && ty2 == tyLoc &&
+                    inZero is not null && inZero.MatchLdcI4(0) &&
+                    callInWorld is not null && callInWorld.OpCode == OpCodes.Call &&
+                    callInWorld.Operand is MethodReference mrW &&
+                    mrW.Name == "InWorld" && mrW.DeclaringType.FullName == "Terraria.WorldGen" &&
+                    brFalse is not null && brFalse.MatchBrfalse(out ILLabel? skipLabel) &&
+                    skipLabel is not null)
+                {
+                    int ldTxIdx = il.Instrs.IndexOf(ldTx);
+                    int brIdx = il.Instrs.IndexOf(brFalse);
+                    bool hasDrawToScreen = false;
+                    for (int k = brIdx + 1; k < Math.Min(il.Instrs.Count, brIdx + 60); k++)
+                    {
+                        if (il.Instrs[k].OpCode == OpCodes.Ldsfld &&
+                            il.Instrs[k].Operand is FieldReference fr &&
+                            fr.Name == "drawToScreen")
+                        {
+                            hasDrawToScreen = true;
+                            break;
+                        }
+                    }
+
+                    if (hasDrawToScreen && !HasBranchTargetInRange(il, ldTxIdx, ldTxIdx))
+                    {
+                        var ins = new ILCursor(il);
+                        ins.Goto(ldTx, MoveType.Before);
+                        ins.Emit(OpCodes.Ldloc, il.Body.Variables[txLoc]);
+                        ins.Emit(OpCodes.Ldloc, il.Body.Variables[tyLoc]);
+                        ins.Emit(OpCodes.Ldloc, shimmerVar);
+                        ins.Emit(OpCodes.Call, ShouldDrawDirtBgTileFastMethod);
+                        ins.Emit(OpCodes.Brfalse, skipLabel);
+                        patched++;
+                        break;
+                    }
+                }
+                scan.Index++;
+            }
+        }
+
+        // Site 2: Dirt Fade (IL_1dd4..IL_1de7):
+        //   ldloc tx; ldloc ty; ldc.i4.0; call WorldGen::InWorld; brfalse skipLabel;
+        //   ldloc tx; ldloc ty; call Lighting::GetColor;
+        var scanFade = new ILCursor(il);
+        while (scanFade.TryGotoNext(MoveType.Before,
+                   i => i.OpCode == OpCodes.Call &&
+                        i.Operand is MethodReference mr &&
+                        mr.Name == "InWorld" &&
+                        mr.DeclaringType.FullName == "Terraria.WorldGen"))
+        {
+            Instruction callInWorld = scanFade.Next!;
+            Instruction? inZero = callInWorld.Previous;
+            Instruction? inTy = inZero?.Previous;
+            Instruction? inTx = inTy?.Previous;
+            Instruction? brFalse = callInWorld.Next;
+            Instruction? gcTx = brFalse?.Next;
+            Instruction? gcTy = gcTx?.Next;
+            Instruction? callGetColor = gcTy?.Next;
+
+            if (inZero is not null && inZero.MatchLdcI4(0) &&
+                inTx is not null && inTx.MatchLdloc(out int txLoc) &&
+                inTy is not null && inTy.MatchLdloc(out int tyLoc) &&
+                brFalse is not null && brFalse.MatchBrfalse(out ILLabel? skipLabel) &&
+                skipLabel is not null &&
+                gcTx is not null && gcTx.MatchLdloc(out int tx2) && tx2 == txLoc &&
+                gcTy is not null && gcTy.MatchLdloc(out int ty2) && ty2 == tyLoc &&
+                callGetColor is not null && callGetColor.OpCode == OpCodes.Call &&
+                callGetColor.Operand is MethodReference mrG &&
+                mrG.Name == "GetColor" && mrG.DeclaringType.FullName == "Terraria.Lighting")
+            {
+                int gcTxIdx = il.Instrs.IndexOf(gcTx);
+                if (!HasBranchTargetInRange(il, gcTxIdx, gcTxIdx))
+                {
+                    var ins = new ILCursor(il);
+                    ins.Goto(gcTx, MoveType.Before);
+                    ins.Emit(OpCodes.Ldloc, il.Body.Variables[txLoc]);
+                    ins.Emit(OpCodes.Ldloc, il.Body.Variables[tyLoc]);
+                    ins.Emit(OpCodes.Ldloc, shimmerVar);
+                    ins.Emit(OpCodes.Call, ShouldDrawDirtBgTileFastMethod);
+                    ins.Emit(OpCodes.Brfalse, skipLabel);
+                    patched++;
+                    break;
+                }
+            }
+            scanFade.Index++;
+        }
+
+        return patched;
+    }
+
+    private static int PatchShouldDrawBackgroundSites(ILContext il, out int earlyCavernPatched)
+    {
+        earlyCavernPatched = 0;
         if (ShouldDrawBgTileFastMethod is null)
             return 0;
 
@@ -538,6 +779,8 @@ public sealed class FastBackgroundCullSystem : ModSystem
                         mr.DeclaringType.FullName == "Terraria.Main"))
         {
             Instruction callInstr = c.Next!;
+            Instruction? sdTy = callInstr.Previous;
+            Instruction? sdTx = sdTy?.Previous;
             callInstr.Operand = ShouldDrawBgTileFastMethod;
 
             // Match vanilla: brtrue.s; ldloca c; get_R; brfalse.s; ldloca c; get_G; brfalse.s; ldloca c; get_B; brtrue skip
@@ -569,9 +812,56 @@ public sealed class FastBackgroundCullSystem : ModSystem
                 i10.OpCode = OpCodes.Br;
                 i10.Operand = skipLabel;
                 patched++;
+
+                // Hoist ShouldDrawBgTileFast BEFORE Lighting.GetColor when preceded by WorldGen.InWorld(tx, ty, 1).
+                Instruction? stColor = sdTx?.Previous;
+                Instruction? callGetColor = stColor?.Previous;
+                Instruction? gcTy = callGetColor?.Previous;
+                Instruction? gcTx = gcTy?.Previous;
+                Instruction? brInWorld = gcTx?.Previous;
+                Instruction? callInWorld = brInWorld?.Previous;
+                Instruction? inOne = callInWorld?.Previous;
+                Instruction? inTy = inOne?.Previous;
+                Instruction? inTx = inTy?.Previous;
+
+                if (sdTx is not null && sdTy is not null &&
+                    sdTx.MatchLdloc(out int txLoc) && sdTy.MatchLdloc(out int tyLoc) &&
+                    stColor is not null && stColor.MatchStloc(out _) &&
+                    callGetColor is not null && callGetColor.OpCode == OpCodes.Call &&
+                    callGetColor.Operand is MethodReference mrGc &&
+                    mrGc.Name == "GetColor" && mrGc.DeclaringType.FullName == "Terraria.Lighting" &&
+                    gcTx is not null && gcTx.MatchLdloc(out int gtx) && gtx == txLoc &&
+                    gcTy is not null && gcTy.MatchLdloc(out int gty) && gty == tyLoc &&
+                    brInWorld is not null && brInWorld.MatchBrfalse(out ILLabel? inWorldSkip) &&
+                    inWorldSkip is not null &&
+                    callInWorld is not null && callInWorld.OpCode == OpCodes.Call &&
+                    callInWorld.Operand is MethodReference mrW &&
+                    mrW.Name == "InWorld" && mrW.DeclaringType.FullName == "Terraria.WorldGen" &&
+                    inOne is not null && inOne.MatchLdcI4(1) &&
+                    inTx is not null && inTx.MatchLdloc(out int itx) && itx == txLoc &&
+                    inTy is not null && inTy.MatchLdloc(out int ity) && ity == tyLoc)
+                {
+                    int gcTxIdx = il.Instrs.IndexOf(gcTx);
+                    int callIdx = il.Instrs.IndexOf(callInstr);
+                    if (!HasBranchTargetInRange(il, gcTxIdx, callIdx))
+                    {
+                        var ins = new ILCursor(il);
+                        ins.Goto(gcTx, MoveType.Before);
+                        ins.Emit(OpCodes.Ldloc, il.Body.Variables[txLoc]);
+                        ins.Emit(OpCodes.Ldloc, il.Body.Variables[tyLoc]);
+                        ins.Emit(OpCodes.Call, ShouldDrawBgTileFastMethod);
+                        ins.Emit(OpCodes.Brfalse, inWorldSkip);
+
+                        // Replace now-redundant second call with constant true (branching straight past NOP'd R/G/B).
+                        sdTx.OpCode = OpCodes.Nop; sdTx.Operand = null;
+                        sdTy.OpCode = OpCodes.Nop; sdTy.Operand = null;
+                        callInstr.OpCode = OpCodes.Ldc_I4_1; callInstr.Operand = null;
+                        earlyCavernPatched++;
+                    }
+                }
             }
 
-            c.Index++;
+            c.Goto(callInstr, MoveType.After);
         }
 
         return patched;
@@ -636,7 +926,6 @@ public sealed class FastBackgroundCullSystem : ModSystem
             VariableDefinition[] vars = il.Body.Variables.ToArray();
 
             // Check no external jump lands between ldTx and callSliceInstr (already verified in Cecil dump).
-            insert.Emit(OpCodes.Ldarg_0);
             insert.Emit(OpCodes.Ldloc, vars[txLoc]);
             insert.Emit(OpCodes.Ldloc, vars[tyLoc]);
             insert.Emit(OpCodes.Ldloc, vars[cCenterLoc]);
@@ -646,6 +935,10 @@ public sealed class FastBackgroundCullSystem : ModSystem
             insert.Emit(OpCodes.Ldloc, vars[arrTexLoc]);
             insert.Emit(OpCodes.Ldc_I4, texSlot);
             insert.Emit(OpCodes.Ldelem_I4);
+            insert.Emit(OpCodes.Ldarg_0);
+            insert.Emit(OpCodes.Ldfld, BgStartXField!);
+            insert.Emit(OpCodes.Ldarg_0);
+            insert.Emit(OpCodes.Ldfld, BgStartYField!);
             insert.Emit(OpCodes.Ldloc, vars[bgWidthLoc]);
             insert.Emit(OpCodes.Ldloc, vars[bgOffsetXLoc]);
             insert.Emit(OpCodes.Ldloc, vars[loopXLoc]);
@@ -923,6 +1216,25 @@ public sealed class FastBackgroundCullSystem : ModSystem
         if (!centerOpaque && wallLightCenter)
             return true;
         return parallaxEnabled && ((!leftOpaque && wallLightLeft) || (!rightOpaque && wallLightRight));
+    }
+
+    internal static bool ShouldDrawDirtBgTest(
+        bool pitchBlack,
+        int tileY,
+        int worldSurfacePlus3,
+        float shimmerAlpha,
+        bool centerOpaque,
+        bool leftOpaque,
+        bool rightOpaque,
+        bool wallLightCenter,
+        bool wallLightLeft,
+        bool wallLightRight)
+    {
+        if (pitchBlack && tileY > worldSurfacePlus3 && shimmerAlpha == 0f)
+            return false;
+        return (!centerOpaque && wallLightCenter) ||
+               (!leftOpaque && wallLightLeft) ||
+               (!rightOpaque && wallLightRight);
     }
 
     internal static int CoalesceRow3CountTest(uint left, uint mid, uint right)

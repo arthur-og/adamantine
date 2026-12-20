@@ -87,6 +87,11 @@ public sealed class FastScanSystem : ModSystem
         341, 342, 343, 344, 345, 346,
     };
 
+    private static readonly Type[] NearbyEffectsParamTypes =
+        { typeof(int), typeof(int), typeof(bool) };
+    private static readonly Type[] ModifyLightParamTypes =
+        { typeof(int), typeof(int), typeof(float).MakeByRefType(), typeof(float).MakeByRefType(), typeof(float).MakeByRefType() };
+
     private static bool[]? _nonEmissiveWall;
     private static bool _hasGlobalWallModifyLight;
     private static int _ctxSurfaceY;
@@ -259,7 +264,10 @@ public sealed class FastScanSystem : ModSystem
                 }
                 MethodInfo? mi = mw.GetType().GetMethod(
                     nameof(ModWall.ModifyLight),
-                    BindingFlags.Instance | BindingFlags.Public);
+                    BindingFlags.Instance | BindingFlags.Public,
+                    binder: null,
+                    types: ModifyLightParamTypes,
+                    modifiers: null);
                 table[w] = mi is null || mi.GetBaseDefinition().DeclaringType == mi.DeclaringType;
             }
             catch
@@ -303,7 +311,10 @@ public sealed class FastScanSystem : ModSystem
                     continue;
                 MethodInfo? mi = mt.GetType().GetMethod(
                     nameof(ModTile.NearbyEffects),
-                    BindingFlags.Instance | BindingFlags.Public);
+                    BindingFlags.Instance | BindingFlags.Public,
+                    binder: null,
+                    types: NearbyEffectsParamTypes,
+                    modifiers: null);
                 if (mi is not null && mi.DeclaringType != typeof(ModTile))
                     modNearby[t] = true;
             }

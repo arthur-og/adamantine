@@ -37,10 +37,11 @@ internal static unsafe class HeadlessTestSuite
         if (!TestCornerColorsParityAndGetColorBench()) failures++;
         if (!TestBlackSolidCullInvariants()) failures++;
         if (!TestBackgroundCullAndExtremeBloodMoon()) failures++;
+        if (!TestSlicedTileAndNewGuards()) failures++;
 
         Console.WriteLine("============================================================");
         Console.WriteLine(failures == 0
-            ? "  RESULT: ALL 10 HEADLESS SUITES PASSED"
+            ? "  RESULT: ALL 11 HEADLESS SUITES PASSED"
             : $"  RESULT: {failures} SUITE(S) FAILED");
         Console.WriteLine("============================================================");
         return failures == 0 ? 0 : 1;
@@ -48,7 +49,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestAbiAndReloadLifecycle()
     {
-        Console.WriteLine("[1/10] ABI Handshake & 10x Reload Lifecycle");
+        Console.WriteLine("[1/11] ABI Handshake & 10x Reload Lifecycle");
         if (!NativeBridge.IsReady)
         {
             Console.WriteLine($"  FAIL: NativeBridge not ready ({NativeBridge.LastStatus})");
@@ -76,7 +77,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRealLightMapParityAndBenchmark()
     {
-        Console.WriteLine("[2/10] Real Terraria.Graphics.Light.LightMap.Blur Parity & Benchmark");
+        Console.WriteLine("[2/11] Real Terraria.Graphics.Light.LightMap.Blur Parity & Benchmark");
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         FieldInfo? colorsField = typeof(LightMap).GetField("_colors", flags);
         FieldInfo? maskField = typeof(LightMap).GetField("_mask", flags);
@@ -287,7 +288,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestSpatialGridParity()
     {
-        Console.WriteLine("[3/10] Spatial Hash Bitset Parity & Benchmark (200 NPCs x 500 Projectiles)");
+        Console.WriteLine("[3/11] Spatial Hash Bitset Parity & Benchmark (200 NPCs x 500 Projectiles)");
         const uint gw = 32, gh = 20;
         const float cellSize = 128f;
         var npcs = new AdmNpcBounds[200];
@@ -457,7 +458,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestDustCullParity()
     {
-        Console.WriteLine("[4/10] Dust Batch Culling Parity & Benchmark (6000 Particles)");
+        Console.WriteLine("[4/11] Dust Batch Culling Parity & Benchmark (6000 Particles)");
         const int count = 6000;
         var rng = new Random(1337);
         var samples = new AdmDustSample[count];
@@ -526,7 +527,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestColorSliceParityAndBenchmark()
     {
-        Console.WriteLine("[5/10] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
+        Console.WriteLine("[5/11] BetterGetColorSlice (GetColor4Slice/9Slice) Parity & Benchmark");
         LightMapAccess.EnsureInitialized();
         if (!LightMapAccess.IsReady)
         {
@@ -711,7 +712,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestPlotTileAreaParityAndBenchmark()
     {
-        Console.WriteLine("[6/10] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
+        Console.WriteLine("[6/11] FasterBfsPlotTile (Utils.PlotTileArea) Parity, Alloc & Benchmark");
         int prevMaxX = Main.maxTilesX;
         int prevMaxY = Main.maxTilesY;
         try
@@ -817,7 +818,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestRenderBlackAndLightAccess()
     {
-        Console.WriteLine("[7/10] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
+        Console.WriteLine("[7/11] FasterRenderBlack/RenderWalls Span Coalescing & DepthStencilState Check");
         if (Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferEnable != true ||
             Microsoft.Xna.Framework.Graphics.DepthStencilState.Default.DepthBufferWriteEnable != true)
         {
@@ -844,7 +845,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestCornerColorsParityAndGetColorBench()
     {
-        Console.WriteLine("[8/10] FastCornerColors Parity & Benchmark (+ GetColor(x,y) probe)");
+        Console.WriteLine("[8/11] FastCornerColors Parity & Benchmark (+ GetColor(x,y) probe)");
         LightMapAccess.EnsureInitialized();
         if (!LightMapAccess.IsReady)
         {
@@ -1024,7 +1025,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestBlackSolidCullInvariants()
     {
-        Console.WriteLine("[9/10] FastBlackSolidCull Safety Invariants");
+        Console.WriteLine("[9/11] FastBlackSolidCull Safety Invariants");
         // Strictly occluded vanilla pitch-black full opaque block -> MUST cull
         if (!FastBlackSolidCullSystem.EvaluateCullDecisionTest(true, true, false, false, true, true, true, true, Color.Black))
         {
@@ -1058,7 +1059,7 @@ internal static unsafe class HeadlessTestSuite
 
     private static bool TestBackgroundCullAndExtremeBloodMoon()
     {
-        Console.WriteLine("[10/10] FastBackgroundCull + Extreme 50x Blood Moon (6000 Dust Cap) Stress");
+        Console.WriteLine("[10/11] FastBackgroundCull + Extreme 50x Blood Moon (6000 Dust Cap) Stress");
         // Background cull invariants (including mixed opaque + non-wallLight case)
         if (FastBackgroundCullSystem.ShouldDrawTest(true, true, true, true, true, true, true) ||
             FastBackgroundCullSystem.ShouldDrawTest(true, false, false, false, true, false, false) ||
@@ -1246,12 +1247,16 @@ internal static unsafe class HeadlessTestSuite
         {
             if (!drawBgPatched ||
                 FastBackgroundCullSystem.LastBgShouldDrawPatches != 2 ||
+                FastBackgroundCullSystem.LastBgEarlyCavernPatches != 2 ||
+                FastBackgroundCullSystem.LastBgDirtCullPatches != 2 ||
                 FastBackgroundCullSystem.LastBgCoalescePatches != 4 ||
                 FastBackgroundCullSystem.LastBgDirectLightPatches < 2)
             {
                 Console.WriteLine(
                     $"  FAIL: PatchDrawBackgroundAllocations incomplete " +
                     $"(alloc={drawBgPatched}, sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2, " +
+                    $"early={FastBackgroundCullSystem.LastBgEarlyCavernPatches}/2, " +
+                    $"dirt={FastBackgroundCullSystem.LastBgDirtCullPatches}/2, " +
                     $"coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4, dir={FastBackgroundCullSystem.LastBgDirectLightPatches})");
                 return false;
             }
@@ -1299,11 +1304,11 @@ internal static unsafe class HeadlessTestSuite
         using (new MonoMod.RuntimeDetour.ILHook(drawIface, il => okIface = FastAllocHooksSystem.PatchDrawInterfaceList(il)))
         using (new MonoMod.RuntimeDetour.ILHook(sandEmit, il => okSand = FastAllocHooksSystem.PatchSandstormEmitDust(il)))
         {
-            if (!okTile || !okTileCull || !okWall || !okWallFast || okDoDraw != 2 || !okIface || !okSand)
+            if (!okTile || !okTileCull || !okWall || !okWallFast || !FastAllocHooksSystem.WallFullTileFastActive || okDoDraw != 2 || !okIface || !okSand)
             {
                 Console.WriteLine(
                     $"  FAIL: ILHooks match failed (tile={okTile}, tileCull={okTileCull}, wall={okWall}, " +
-                    $"wallFast={okWallFast}, doDraw={okDoDraw}, iface={okIface}, sand={okSand})");
+                    $"wallFast={okWallFast}, wallFT={FastAllocHooksSystem.WallFullTileFastActive}, doDraw={okDoDraw}, iface={okIface}, sand={okSand})");
                 return false;
             }
         }
@@ -1327,8 +1332,364 @@ internal static unsafe class HeadlessTestSuite
         }
 
         Console.WriteLine(
-            $"  PASS: BgCull 6/6 + BgIL(sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2,coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4,dir={FastBackgroundCullSystem.LastBgDirectLightPatches}) + ScanBind 3/3 + TileCullIL OK + WallFastIL OK + AllocILHooks 6/6 OK + RenderBlackColMajor OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 11/11 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 6/6 + BgIL(sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2,early={FastBackgroundCullSystem.LastBgEarlyCavernPatches}/2,dirt={FastBackgroundCullSystem.LastBgDirtCullPatches}/2,coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4,dir={FastBackgroundCullSystem.LastBgDirectLightPatches}) + ScanBind 3/3 + TileCullIL OK + WallFastIL(ft={FastAllocHooksSystem.WallFullTileFastActive}) OK + AllocILHooks 6/6 OK + RenderBlackColMajor OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 11/11 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
+        return true;
+    }
+
+    private delegate void GetFinalLightVecDelegate(Tile tileCache, ushort typeCache, ref Vector3 tileLight, ref Vector3 tint);
+
+    private static bool TestSlicedTileAndNewGuards()
+    {
+        Console.WriteLine("[11/11] FastSlicedTile + Calamity PostDraw Whitelist + DirtBgCull + WallFullTileFast");
+
+        // 1. Bind FastSlicedTileSystem & vanilla TileDrawing.GetFinalLight / ShouldTileShine
+        FastSlicedTileSystem.EnsureBindingsForTest();
+        if (!FastSlicedTileSystem.IsReady)
+        {
+            Console.WriteLine("  FAIL: FastSlicedTileSystem reflection bindings not ready");
+            return false;
+        }
+
+        const BindingFlags statNonPub = BindingFlags.Static | BindingFlags.NonPublic;
+        MethodInfo? gflMethod = typeof(Terraria.GameContent.Drawing.TileDrawing).GetMethod(
+            "GetFinalLight",
+            statNonPub,
+            binder: null,
+            new[] { typeof(Tile), typeof(ushort), typeof(Vector3).MakeByRefType(), typeof(Vector3).MakeByRefType() },
+            modifiers: null);
+        MethodInfo? shineMethod = typeof(Terraria.GameContent.Drawing.TileDrawing).GetMethod("ShouldTileShine", statNonPub);
+        if (gflMethod is null || shineMethod is null)
+        {
+            Console.WriteLine("  FAIL: Could not bind TileDrawing.GetFinalLight or ShouldTileShine");
+            return false;
+        }
+        var vanillaGetFinalLight = gflMethod.CreateDelegate<GetFinalLightVecDelegate>();
+        var shouldTileShine = shineMethod.CreateDelegate<Func<ushort, short, bool>>();
+
+        // 2. Ensure a tiny Main.tile buffer exists for Tile struct tests in headless -server mode.
+        Tilemap prevTile = Main.tile;
+        bool allocatedTempTile = false;
+        float prevShimmer = Main.shimmerAlpha;
+        float prevGb = Lighting.GlobalBrightness;
+        const BindingFlags instNonPub = BindingFlags.Instance | BindingFlags.NonPublic;
+        const BindingFlags statFlags = BindingFlags.Static | BindingFlags.NonPublic;
+        FieldInfo? activeEngineField = typeof(Lighting).GetField("_activeEngine", statFlags);
+        FieldInfo? activeMapField = typeof(LightingEngine).GetField("_activeLightMap", instNonPub);
+        FieldInfo? activeAreaField = typeof(LightingEngine).GetField("_activeProcessedArea", instNonPub);
+        FieldInfo? colorsField = typeof(LightMap).GetField("_colors", instNonPub);
+        object? prevEngine = activeEngineField?.GetValue(null);
+
+        try
+        {
+            if (Main.tile.Width == 0)
+            {
+                object? tm = Activator.CreateInstance(
+                    typeof(Tilemap),
+                    BindingFlags.Instance | BindingFlags.NonPublic,
+                    binder: null,
+                    new object[] { (ushort)4, (ushort)4 },
+                    culture: null);
+                if (tm is not Tilemap tempMap)
+                {
+                    Console.WriteLine("  FAIL: Could not construct temporary Tilemap");
+                    return false;
+                }
+                Main.tile = tempMap;
+                allocatedTempTile = true;
+            }
+
+            Tile t = Main.tile[0, 0];
+            bool prevHas = t.HasTile;
+            ushort prevType = t.TileType;
+            short prevFx = t.TileFrameX;
+            bool prevAct = t.IsActuated;
+            bool prevFb = t.IsTileFullbright;
+
+            try
+            {
+                // Bit-exact color parity across 1,000 randomized & edge cases
+                var rng = new Random(20261220);
+                ushort[] testTypes = { Terraria.ID.TileID.Dirt, Terraria.ID.TileID.Stone, Terraria.ID.TileID.Gold, Terraria.ID.TileID.Containers, 165 };
+                for (int i = 0; i < 1000; i++)
+                {
+                    ushort type = testTypes[i % testTypes.Length];
+                    short fx = (short)((i % 10) * 18);
+                    bool actuated = (i & 3) == 1;
+                    bool fullbright = (i & 7) == 2;
+                    bool hasTint = (i % 5) != 0;
+                    Main.shimmerAlpha = (i % 11 == 0) ? 0.5f : 0f;
+
+                    t.HasTile = true;
+                    t.TileType = type;
+                    t.TileFrameX = fx;
+                    t.IsActuated = actuated;
+                    t.IsTileFullbright = fullbright;
+
+                    Vector3 slice = fullbright
+                        ? Vector3.One
+                        : new Vector3((float)(rng.NextDouble() * 1.4), (float)(rng.NextDouble() * 1.4), (float)(rng.NextDouble() * 1.4));
+                    Color tl = new Color(rng.Next(256), rng.Next(256), rng.Next(256), 255);
+                    Color tintColor = hasTint ? new Color(rng.Next(256), rng.Next(256), rng.Next(256), 255) : Color.White;
+                    Vector3 center = tl.ToVector3();
+                    Vector3 tint = tintColor.ToVector3();
+
+                    // Vanilla reference from TileDrawing.DrawSingleTile_SlicedBlock IL
+                    Vector3 vVan = new Vector3(
+                        (slice.X + center.X) * 0.5f,
+                        (slice.Y + center.Y) * 0.5f,
+                        (slice.Z + center.Z) * 0.5f);
+                    Vector3 tintCopy = tint;
+                    vanillaGetFinalLight(t, type, ref vVan, ref tintCopy);
+                    int rV = (int)(vVan.X * 255f); if (rV > 255) rV = 255;
+                    int gV = (int)(vVan.Y * 255f); if (gV > 255) gV = 255;
+                    int bV = (int)(vVan.Z * 255f); if (bV > 255) bV = 255;
+                    uint packedVan = unchecked((uint)(rV | (gV << 8) | (bV << 16) | -16777216));
+
+                    bool shines = !actuated && shouldTileShine(type, fx);
+                    Color cFast = FastSlicedTileSystem.ComputeSlicedColor(
+                        slice, center, hasTint ? tint : Vector3.One, hasTint, actuated, shines, type);
+                    if (cFast.PackedValue != packedVan)
+                    {
+                        Console.WriteLine(
+                            $"  FAIL: ComputeSlicedColor mismatch #{i} type={type} act={actuated} fb={fullbright} " +
+                            $"tint={hasTint} shim={Main.shimmerAlpha} van={packedVan:X8} fast={cFast.PackedValue:X8}");
+                        return false;
+                    }
+                }
+
+                // 3. 16x16 pixel-buffer coalescing exactness (2,000 patterns for 9-slice & 4-slice)
+                var refBuf = new (uint Color, int SrcX, int SrcY)[256];
+                var fastBuf = new (uint Color, int SrcX, int SrcY)[256];
+                static void Paint((uint Color, int SrcX, int SrcY)[] buf, int x, int y, int w, int h, uint col)
+                {
+                    for (int py = y; py < y + h; py++)
+                        for (int px = x; px < x + w; px++)
+                            buf[py * 16 + px] = (col, px, py);
+                }
+                ReadOnlySpan<(int X, int Y, int W, int H)> rects9 = new[]
+                {
+                    (0, 0, 4, 4), (4, 0, 8, 4), (12, 0, 4, 4),
+                    (0, 4, 4, 8), (4, 4, 8, 8), (12, 4, 4, 8),
+                    (0, 12, 4, 4), (4, 12, 8, 4), (12, 12, 4, 4),
+                };
+                ReadOnlySpan<(int X, int Y, int W, int H)> rects4 = new[]
+                {
+                    (0, 0, 8, 8), (8, 0, 8, 8), (0, 8, 8, 8), (8, 8, 8, 8),
+                };
+                uint[] palette = { 0xFF102030u, 0xFF112233u, 0xFF405060u, 0xFFFFFFFFu };
+                uint[] c9 = new uint[9];
+                uint[] c4 = new uint[4];
+
+                for (int p = 0; p < 2000; p++)
+                {
+                    int mode = p % 5;
+                    for (int k = 0; k < 9; k++)
+                    {
+                        c9[k] = mode switch
+                        {
+                            0 => palette[0],                          // all uniform -> 1 draw
+                            1 => k < 6 ? palette[0] : palette[k % 4], // top+mid vertical merge
+                            2 => k >= 3 ? palette[1] : palette[k % 4],// mid+bot vertical merge
+                            3 => palette[k / 3],                      // horizontal row stripes
+                            _ => palette[rng.Next(palette.Length)],   // arbitrary random
+                        };
+                    }
+                    Array.Clear(refBuf);
+                    Array.Clear(fastBuf);
+                    for (int k = 0; k < 9; k++)
+                        Paint(refBuf, rects9[k].X, rects9[k].Y, rects9[k].W, rects9[k].H, c9[k]);
+                    int draws9 = FastSlicedTileSystem.EmitCoalesced9Test(c9, (x, y, w, h, col) => Paint(fastBuf, x, y, w, h, col));
+                    if (draws9 < 1 || draws9 > 9)
+                    {
+                        Console.WriteLine($"  FAIL: Invalid 9-slice draw count {draws9}");
+                        return false;
+                    }
+                    for (int px = 0; px < 256; px++)
+                    {
+                        if (refBuf[px] != fastBuf[px])
+                        {
+                            Console.WriteLine($"  FAIL: 9-slice pixel mismatch pattern={p} px={px}");
+                            return false;
+                        }
+                    }
+
+                    for (int k = 0; k < 4; k++)
+                    {
+                        c4[k] = mode switch
+                        {
+                            0 => palette[0],
+                            1 => (k < 2) ? palette[0] : palette[1],
+                            2 => ((k & 1) == 0) ? palette[0] : palette[1],
+                            _ => palette[rng.Next(palette.Length)],
+                        };
+                    }
+                    Array.Clear(refBuf);
+                    Array.Clear(fastBuf);
+                    for (int k = 0; k < 4; k++)
+                        Paint(refBuf, rects4[k].X, rects4[k].Y, rects4[k].W, rects4[k].H, c4[k]);
+                    int draws4 = FastSlicedTileSystem.EmitCoalesced4Test(c4, (x, y, w, h, col) => Paint(fastBuf, x, y, w, h, col));
+                    if (draws4 < 1 || draws4 > 4)
+                    {
+                        Console.WriteLine($"  FAIL: Invalid 4-slice draw count {draws4}");
+                        return false;
+                    }
+                    for (int px = 0; px < 256; px++)
+                    {
+                        if (refBuf[px] != fastBuf[px])
+                        {
+                            Console.WriteLine($"  FAIL: 4-slice pixel mismatch pattern={p} px={px}");
+                            return false;
+                        }
+                    }
+                }
+
+                // 4. Micro-benchmark 200k 9-slice color+coalesce vs vanilla GetColor9Slice + 9x GetFinalLight
+                double benchSpeedup = 0.0;
+                double avgDraws = 0.0;
+                if (activeEngineField is not null && activeMapField is not null && activeAreaField is not null && colorsField is not null)
+                {
+                    const int w = 160, h = 100, iters = 200_000;
+                    var map = new LightMap();
+                    map.SetSize(w, h);
+                    var grid = (Vector3[])colorsField.GetValue(map)!;
+                    for (int i = 0; i < grid.Length; i++)
+                    {
+                        float q = ((i / h) / 4) * 0.1f + 0.2f; // smooth bands realistic for lit cave
+                        grid[i] = new Vector3(q, q * 0.9f, q * 1.1f);
+                    }
+                    var engine = new LightingEngine();
+                    activeMapField.SetValue(engine, map);
+                    activeAreaField.SetValue(engine, new Rectangle(50, 80, w, h));
+                    activeEngineField.SetValue(null, engine);
+                    LightMapAccess.InvalidateGridCache();
+                    Lighting.GlobalBrightness = 1.2f;
+                    Main.shimmerAlpha = 0f;
+
+                    t.HasTile = true;
+                    t.TileType = Terraria.ID.TileID.Stone;
+                    t.TileFrameX = 18;
+                    t.IsActuated = false;
+                    t.IsTileFullbright = false;
+
+                    var slices = new Vector3[9];
+                    Vector3 center = new Vector3(0.5f, 0.45f, 0.55f);
+                    Vector3 tint = Vector3.One;
+                    uint sink = 0;
+
+                    var swVan = Stopwatch.StartNew();
+                    for (int i = 0; i < iters; i++)
+                    {
+                        Lighting.GetColor9Slice(90 + (i & 31), 110 + (i & 15), ref slices);
+                        for (int k = 0; k < 9; k++)
+                        {
+                            Vector3 v = new Vector3(
+                                (slices[k].X + center.X) * 0.5f,
+                                (slices[k].Y + center.Y) * 0.5f,
+                                (slices[k].Z + center.Z) * 0.5f);
+                            Vector3 tc = tint;
+                            vanillaGetFinalLight(t, Terraria.ID.TileID.Stone, ref v, ref tc);
+                            int r = (int)(v.X * 255f); if (r > 255) r = 255;
+                            int g = (int)(v.Y * 255f); if (g > 255) g = 255;
+                            int b = (int)(v.Z * 255f); if (b > 255) b = 255;
+                            sink += unchecked((uint)(r | (g << 8) | (b << 16) | -16777216));
+                        }
+                    }
+                    swVan.Stop();
+
+                    long totalDraws = 0;
+                    Span<uint> packed9 = stackalloc uint[9];
+                    var swFast = Stopwatch.StartNew();
+                    for (int i = 0; i < iters; i++)
+                    {
+                        LightMapAccess.TryGetActiveGridFast(
+                            out int ax, out int ay, out int aw, out int ah, out int awM2, out int ahM2,
+                            out Vector3[] gc, out int mh);
+                        FastColorSliceSystem.FillColor9SliceVecFlat(
+                            90 + (i & 31), 110 + (i & 15), slices, ax, ay, aw, ah, awM2, ahM2, gc, mh, Lighting.GlobalBrightness);
+                        for (int k = 0; k < 9; k++)
+                        {
+                            Color col = FastSlicedTileSystem.ComputeSlicedColor(
+                                slices[k], center, tint, false, false, false, Terraria.ID.TileID.Stone);
+                            packed9[k] = col.PackedValue;
+                            sink += col.PackedValue;
+                        }
+                        totalDraws += FastSlicedTileSystem.EmitCoalesced9Test(packed9, static (_, _, _, _, _) => { });
+                    }
+                    swFast.Stop();
+                    benchSpeedup = swVan.Elapsed.TotalMilliseconds / swFast.Elapsed.TotalMilliseconds;
+                    avgDraws = (double)totalDraws / iters;
+                    Console.WriteLine(
+                        $"  Bench [SlicedTile9 x{iters}]: Vanilla={swVan.Elapsed.TotalMilliseconds:F2}ms | " +
+                        $"Fast={swFast.Elapsed.TotalMilliseconds:F2}ms | Speedup={benchSpeedup:F2}x | " +
+                        $"AvgDraws={avgDraws:F2}/9 (saved={(9.0 - avgDraws) * 100.0 / 9.0:F0}%, sink={sink})");
+                }
+            }
+            finally
+            {
+                t.HasTile = prevHas;
+                t.TileType = prevType;
+                t.TileFrameX = prevFx;
+                t.IsActuated = prevAct;
+                t.IsTileFullbright = prevFb;
+            }
+        }
+        finally
+        {
+            Main.shimmerAlpha = prevShimmer;
+            Lighting.GlobalBrightness = prevGb;
+            LightMapAccess.InvalidateGridCache();
+            if (activeEngineField is not null)
+                activeEngineField.SetValue(null, prevEngine);
+            if (allocatedTempTile)
+                Main.tile = prevTile;
+        }
+
+        // 5. Calamity FancyTileMergeGlobalTile.PostDraw whitelist checks
+        if (!FastBlackSolidCullSystem.IsAllowedPostDrawHook(
+                "CalamityMod.Systems.TileBlendMergeSystem+FancyTileMergeGlobalTile", "PostDraw") ||
+            FastBlackSolidCullSystem.IsAllowedPostDrawHook("SomeOtherMod.DangerGlobalTile", "PostDraw") ||
+            FastBlackSolidCullSystem.IsAllowedPostDrawHook(
+                "CalamityMod.Systems.TileBlendMergeSystem+FancyTileMergeGlobalTile", "PreDraw") ||
+            FastBlackSolidCullSystem.IsAllowedPostDrawHook(null, "PostDraw"))
+        {
+            Console.WriteLine("  FAIL: IsAllowedPostDrawHook whitelist mismatch");
+            return false;
+        }
+
+        // 6. DirtBgCull truth table checks
+        if (FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 450, 403, 0f, false, false, false, true, true, true) ||    // pitch-black below surface+3 -> cull
+            !FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 400, 403, 0f, false, false, false, true, false, false) || // seam pitch-black open -> keep
+            FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 400, 403, 0f, true, true, true, true, true, true) ||       // seam pitch-black occluded -> cull
+            !FastBackgroundCullSystem.ShouldDrawDirtBgTest(true, 450, 403, 0.5f, false, false, false, true, false, false)||// shimmer>0 open -> keep
+            FastBackgroundCullSystem.ShouldDrawDirtBgTest(false, 450, 403, 0f, true, true, true, true, true, true) ||      // lit 3-wide occluded -> cull
+            !FastBackgroundCullSystem.ShouldDrawDirtBgTest(false, 450, 403, 0f, true, false, true, false, true, false))    // lit side-open -> keep
+        {
+            Console.WriteLine("  FAIL: ShouldDrawDirtBgTest truth table mismatch");
+            return false;
+        }
+
+        // 7. WallDrawing.FullTileFast frame matching checks (exact vanilla IL_00f5..IL_0170)
+        if (!FastAllocHooksSystem.MatchesFullTileFrame(true, 18, 18) ||
+            !FastAllocHooksSystem.MatchesFullTileFrame(true, 144, 108) ||
+            FastAllocHooksSystem.MatchesFullTileFrame(true, 18, 90) ||
+            FastAllocHooksSystem.MatchesFullTileFrame(true, 72, 18) ||
+            !FastAllocHooksSystem.MatchesFullTileFrame(false, 36, 18) ||
+            !FastAllocHooksSystem.MatchesFullTileFrame(false, 126, 18) ||
+            FastAllocHooksSystem.MatchesFullTileFrame(false, 90, 18) ||
+            !FastAllocHooksSystem.MatchesFullTileFrame(false, 0, 90) ||
+            !FastAllocHooksSystem.MatchesFullTileFrame(false, 70, 196) ||
+            FastAllocHooksSystem.MatchesFullTileFrame(false, 72, 120) ||
+            !FastAllocHooksSystem.MatchesFullTileFrame(false, 144, 120) ||
+            !FastAllocHooksSystem.MatchesFullTileFrame(false, 232, 120) ||
+            FastAllocHooksSystem.MatchesFullTileFrame(false, 234, 120) ||
+            FastAllocHooksSystem.MatchesFullTileFrame(false, 18, 0))
+        {
+            Console.WriteLine("  FAIL: MatchesFullTileFrame truth table mismatch");
+            return false;
+        }
+
+        Console.WriteLine("  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + DirtBgCull 6/6 + FullTileFrame 14/14 exact.");
         return true;
     }
 }

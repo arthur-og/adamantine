@@ -89,6 +89,15 @@
 - **`FastScanSystem`**: direct zero-alloc `TryRunFastScanMetrics` (preserves `Fargowiltas` hook) + single-threaded P-core `TryRunFastExportToMiniMap` (skips zero-light unexplored tiles) + inlined `ComputeTileMaskInline` + 3-band split `ExportColumns` + extended modded non-emissive & surface opaque walls + `MiniMapUpdateInterval=4` (`1..12`), `SceneMetricsInterval=4` (`1..16`, adaptive `<=12`), `12`-tile move threshold (`ScanBind 3/3 OK`).
 - **`PCoreAffinitySystem` + `FastDustSystem` + `FastWeatherSystem`**: off-Main-Thread reclaim worker with exponential backoff (`300..3600` ticks) + span TID parse, adaptive idle dust/gore cadence + `hasProtected` guard, and clear-weather `1/16` rain probe.
 
+### Phase 3.12 — Render Breakthrough (`FastSlicedTile`, Dirt/Fade/Cavern Early Cull, Calamity PostDraw Whitelist, `FullTileFast`) ✅
+- Triggered by the `2026-12-20 09:36:48` `power-saver` Corruption cave capture (`6ca5b9a`: **`52.64 FPS / 18.998 ms`**, `Total Lighting=1.73 ms`, `Black=0.26 ms`, `Total Render=15.40 ms`: `Solid=6.56`, `Bg=4.88`, `Walls=2.02`, `Swap=553 MB`) and `client.log` audit:
+  - **`FastScanSystem`**: passed explicit parameter `Type[]` to `GetMethod` for `ModTile.NearbyEffects` and `ModWall.ModifyLight`, eliminating all 10 Calamity Monolith `AmbiguousMatchException`s at load.
+  - **`FastBlackSolidCullSystem`**: whitelisted `CalamityMod.Systems.TileBlendMergeSystem+FancyTileMergeGlobalTile::PostDraw` (`d.Target?.GetType().FullName`), keeping zero-trampoline `TileDrawing.Draw` IL cull active alongside CalamityMod (unknown hooks still fall back to `On_TileDrawing.DrawSingleTile`).
+  - **`FastSlicedTileSystem`** (`EnableFastSlicedTile`, `/adamantine sliced on|off`): pixel-exact replacement for `TileDrawing.DrawSingleTile_SlicedBlock` (direct `FillColor9SliceVecFlat`/`FillColor4SliceVecFlat`, hoisted checks, fullbright `16×16` shortcut, horizontal/vertical coalescing when `SpriteEffects.None`). Verified **`1000/1000` bit-exact colors**, **`4000×256` exact pixels**, and **`2.60×` (`252.07 → 97.08 ms`, `AvgDraws=2.09/9`, `-77%` draws)**.
+  - **`FastBackgroundCullSystem`**: removed stale cached `_bgGb` (reads `Lighting.GlobalBrightness` live), added Dirt Layer & Dirt Fade pitch-black/3-wide occlusion culls (`dirt=2/2`), hoisted Cavern/Lower Cavern `ShouldDrawBgTileFast` before `Lighting.GetColor` (`early=2/2`), passed `bgStartX/Y` directly from IL (zero delegate calls), short-circuited neighbor tile reads when `slices[k] == cCenter`, and added vertical 2-row coalescing.
+  - **`FastAllocHooksSystem`**: replaced `WallDrawing.FullTile` with center-first `FullTileFast` (`WallFastIL(ft=True) OK`, `FullTileFrame 14/14 exact`).
+- Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS, `0` errors / `0` warnings).
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:

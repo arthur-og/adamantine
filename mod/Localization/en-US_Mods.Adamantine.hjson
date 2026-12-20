@@ -43,6 +43,11 @@ Configs: {
 			Tooltip: Skips DrawSingleTile for strictly vanilla, pitch-black, fullbright-free solid tiles surrounded on all 4 sides by opaque solid blocks.
 		}
 
+		EnableFastSlicedTile: {
+			Label: Fast Sliced Solid Tiles (Coalesced 4/9-Slice)
+			Tooltip: Replaces DrawSingleTile_SlicedBlock with direct LightMap reads, hoisted tile checks, fullbright 16x16 shortcut, and pixel-exact slice coalescing.
+		}
+
 		EnableFastBackgroundCull: {
 			Label: Fast Underground Background Cull
 			Tooltip: Removes redundant Tile null checks in ShouldDrawBackgroundTileAt and skips underground background tiles hidden behind full opaque solid blocks.
