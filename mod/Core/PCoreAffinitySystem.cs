@@ -146,6 +146,44 @@ public sealed class PCoreAffinitySystem : ModSystem
         _status = "Unloaded";
     }
 
+    internal static void SyncMasterState(bool shouldPin)
+    {
+        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+            return;
+
+        Main.QueueMainThreadAction(() => ApplySyncOnMainThread(shouldPin));
+    }
+
+    private static void ApplySyncOnMainThread(bool shouldPin)
+    {
+        if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
+            return;
+
+        if (!shouldPin)
+        {
+            if (_pinned && _originalMask is not null)
+            {
+                _pinned = false;
+                try
+                {
+                    _ = sched_setaffinity(0, CpuSetBytes, _originalMask);
+                    RestoreSiblingThreads();
+                }
+                catch
+                {
+                    // Ignore restore errors
+                }
+            }
+            _attempted = true;
+            _status = AdamantineConfig.MasterEnabled ? "Disabled in config" : "Paused (Adamantine OFF)";
+        }
+        else if (!_pinned)
+        {
+            _attempted = false;
+            ApplyOnMainThread();
+        }
+    }
+
     private static void ApplyOnMainThread()
     {
         if (!_loaded || Main.dedServ || !OperatingSystem.IsLinux())
@@ -155,9 +193,9 @@ public sealed class PCoreAffinitySystem : ModSystem
         {
             _attempted = true;
             var cfg = AdamantineConfig.Instance;
-            if (cfg is not null && !cfg.EnableMainThreadPCorePin)
+            if (!AdamantineConfig.MasterEnabled || (cfg is not null && !cfg.EnableMainThreadPCorePin))
             {
-                _status = "Disabled in config";
+                _status = AdamantineConfig.MasterEnabled ? "Disabled in config" : "Paused (Adamantine OFF)";
                 return;
             }
 
@@ -186,6 +224,8 @@ public sealed class PCoreAffinitySystem : ModSystem
 
         if (!_attempted)
         {
+            if (!AdamantineConfig.MasterEnabled)
+                return;
             ApplyOnMainThread();
             return;
         }
@@ -249,7 +289,7 @@ public sealed class PCoreAffinitySystem : ModSystem
         {
             foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
             {
-                if (!_loaded)
+                if (!_loaded || !_pinned)
                     break;
 
                 int slash = entry.LastIndexOf('/');
@@ -352,7 +392,7 @@ public sealed class PCoreAffinitySystem : ModSystem
             if (sched_setaffinity(0, CpuSetBytes, newPMask) == 0)
             {
                 _mainTid = gettid();
-                _originalMask = prevMask;
+                _originalMask ??= prevMask;
                 _pCoreMask = newPMask;
                 _workerMask = newWorkerMask;
                 _pinned = true;

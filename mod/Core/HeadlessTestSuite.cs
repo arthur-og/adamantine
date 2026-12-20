@@ -4,12 +4,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
+using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.Graphics;
 using Terraria.Graphics.Light;
 using Terraria.ID;
 using Terraria.ModLoader;
+using Vector2 = Microsoft.Xna.Framework.Vector2;
 using Vector3 = Microsoft.Xna.Framework.Vector3;
 
 namespace Adamantine.Core;
@@ -1828,10 +1830,62 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
+        // 15. Master ON/OFF toggle (all 14 flags) + HUD button position clamp (4 cases)
+        AdamantineConfig.SetMasterEnabled(false);
+        if (AdamantineConfig.MasterEnabled ||
+            AdamantineConfig.FastLightEnabled ||
+            AdamantineConfig.FastColorSliceEnabled ||
+            AdamantineConfig.FastPlotTileEnabled ||
+            AdamantineConfig.FastRenderBlackEnabled ||
+            AdamantineConfig.FastRenderWallsEnabled ||
+            AdamantineConfig.FastLightScanEnabled ||
+            AdamantineConfig.FastBlackSolidCullEnabled ||
+            AdamantineConfig.FastSlicedTileEnabled ||
+            AdamantineConfig.FastLiquidEnabled ||
+            AdamantineConfig.FastBackgroundCullEnabled ||
+            AdamantineConfig.FastGoreCullingEnabled ||
+            AdamantineConfig.FastDustCullingEnabled ||
+            AdamantineConfig.FastWeatherEnabled)
+        {
+            Console.WriteLine("  FAIL: SetMasterEnabled(false) left one or more flags enabled");
+            return false;
+        }
+        AdamantineConfig.SetMasterEnabled(true);
+        if (!AdamantineConfig.MasterEnabled ||
+            !AdamantineConfig.FastLightEnabled ||
+            !AdamantineConfig.FastColorSliceEnabled ||
+            !AdamantineConfig.FastPlotTileEnabled ||
+            !AdamantineConfig.FastRenderBlackEnabled ||
+            !AdamantineConfig.FastRenderWallsEnabled ||
+            !AdamantineConfig.FastLightScanEnabled ||
+            !AdamantineConfig.FastBlackSolidCullEnabled ||
+            !AdamantineConfig.FastSlicedTileEnabled ||
+            !AdamantineConfig.FastLiquidEnabled ||
+            !AdamantineConfig.FastBackgroundCullEnabled ||
+            !AdamantineConfig.FastGoreCullingEnabled ||
+            !AdamantineConfig.FastDustCullingEnabled ||
+            !AdamantineConfig.FastWeatherEnabled)
+        {
+            Console.WriteLine("  FAIL: SetMasterEnabled(true) failed to restore all flags");
+            return false;
+        }
+        var cNeg = AdamantineToggleUiSystem.ClampButtonPosition(new Vector2(-50f, -20f), 1920, 1200, 44);
+        var cBig = AdamantineToggleUiSystem.ClampButtonPosition(new Vector2(5000f, 3000f), 1920, 1200, 44);
+        var cOk = AdamantineToggleUiSystem.ClampButtonPosition(new Vector2(500f, 300f), 1920, 1200, 44);
+        var cTiny = AdamantineToggleUiSystem.ClampButtonPosition(new Vector2(100f, 100f), 20, 20, 44);
+        if (cNeg != new Vector2(8f, 8f) ||
+            cBig != new Vector2(1868f, 1148f) ||
+            cOk != new Vector2(500f, 300f) ||
+            cTiny != new Vector2(8f, 8f))
+        {
+            Console.WriteLine($"  FAIL: ClampButtonPosition mismatch ({cNeg}, {cBig}, {cOk}, {cTiny})");
+            return false;
+        }
+
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + PostDrawWhitelist 4/4 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + WallOutline 5/5 + WaterScan 7/7 + " +
-            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 exact.");
+            "HerosWallWL 7/7 + NearbyDispatch 9/9 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 exact.");
         return true;
     }
 

@@ -352,6 +352,20 @@ public sealed class FastBackgroundCullSystem : ModSystem
         int srcBaseX = 16 * tileLoopX + bgOffsetX + 16;
         int srcBaseY = 16 * tileLoopY + (lowerCavern ? bgH * Main.magmaBGFrame : 0);
 
+        if (!_bgEnabled)
+        {
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY), new Rectangle(srcBaseX, srcBaseY, 4, 4), c0);
+            sb.Draw(tex, new Vector2(drawBaseX + 4f, drawBaseY), new Rectangle(srcBaseX + 4, srcBaseY, 8, 4), c1);
+            sb.Draw(tex, new Vector2(drawBaseX + 12f, drawBaseY), new Rectangle(srcBaseX + 12, srcBaseY, 4, 4), c2);
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY + 4f), new Rectangle(srcBaseX, srcBaseY + 4, 4, 8), c3);
+            sb.Draw(tex, new Vector2(drawBaseX + 4f, drawBaseY + 4f), new Rectangle(srcBaseX + 4, srcBaseY + 4, 8, 8), c4);
+            sb.Draw(tex, new Vector2(drawBaseX + 12f, drawBaseY + 4f), new Rectangle(srcBaseX + 12, srcBaseY + 4, 4, 8), c5);
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY + 12f), new Rectangle(srcBaseX, srcBaseY + 12, 4, 4), c6);
+            sb.Draw(tex, new Vector2(drawBaseX + 4f, drawBaseY + 12f), new Rectangle(srcBaseX + 4, srcBaseY + 12, 8, 4), c7);
+            sb.Draw(tex, new Vector2(drawBaseX + 12f, drawBaseY + 12f), new Rectangle(srcBaseX + 12, srcBaseY + 12, 4, 4), c8);
+            return;
+        }
+
         uint p0 = c0.PackedValue;
         uint p3 = c3.PackedValue;
         uint p6 = c6.PackedValue;
@@ -432,6 +446,15 @@ public sealed class FastBackgroundCullSystem : ModSystem
         float drawBaseY = bgStartY + bgH * loopY + 16 * tileLoopY + screenOffset.Y;
         int srcBaseX = 16 * tileLoopX + bgOffsetX + 16;
         int srcBaseY = 16 * tileLoopY + (lowerCavern ? bgH * Main.magmaBGFrame : 0);
+
+        if (!_bgEnabled)
+        {
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY), new Rectangle(srcBaseX, srcBaseY, 8, 8), c0);
+            sb.Draw(tex, new Vector2(drawBaseX + 8f, drawBaseY), new Rectangle(srcBaseX + 8, srcBaseY, 8, 8), c1);
+            sb.Draw(tex, new Vector2(drawBaseX, drawBaseY + 8f), new Rectangle(srcBaseX, srcBaseY + 8, 8, 8), c2);
+            sb.Draw(tex, new Vector2(drawBaseX + 8f, drawBaseY + 8f), new Rectangle(srcBaseX + 8, srcBaseY + 8, 8, 8), c3);
+            return;
+        }
 
         uint p0 = c0.PackedValue;
         uint p1 = c1.PackedValue;

@@ -719,6 +719,12 @@ public sealed class FastScanSystem : ModSystem
 
     private static void OnExportToMiniMap(OrigExportToMiniMap orig, LightingEngine self)
     {
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            orig(self);
+            return;
+        }
+
         var cfg = AdamantineConfig.Instance;
         int interval = Math.Clamp(cfg?.MiniMapUpdateInterval ?? 4, 1, 12);
         int effMetricsInterval = GetEffectiveMetricsInterval(cfg);
@@ -896,6 +902,12 @@ public sealed class FastScanSystem : ModSystem
         LightMap outputMap,
         TileLightScannerOptions options)
     {
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            orig(self, area, outputMap, options);
+            return;
+        }
+
         var cfg = AdamantineConfig.Instance;
         bool singleThread = cfg?.SingleThreadLightScan ?? false;
         Vector3[] colors = null!;
@@ -1323,7 +1335,7 @@ public sealed class FastScanSystem : ModSystem
         SceneMetrics self,
         SceneMetricsScanSettings settings)
     {
-        if (!ReferenceEquals(self, Main.SceneMetrics))
+        if (!ReferenceEquals(self, Main.SceneMetrics) || !AdamantineConfig.MasterEnabled)
         {
             orig(self, settings);
             return;

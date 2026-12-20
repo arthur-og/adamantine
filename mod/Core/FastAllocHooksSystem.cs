@@ -324,6 +324,8 @@ public sealed class FastAllocHooksSystem : ModSystem
 
     public static List<GameInterfaceLayer> GetReusedInterfaceLayers(IEnumerable<GameInterfaceLayer> source)
     {
+        if (!AdamantineConfig.MasterEnabled)
+            return new List<GameInterfaceLayer>(source);
         List<GameInterfaceLayer> dst = _uiLayers ??= new List<GameInterfaceLayer>(64);
         dst.Clear();
         dst.AddRange(source);
@@ -433,7 +435,7 @@ public sealed class FastAllocHooksSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool PreDrawWallFast(int i, int j, int type, SpriteBatch spriteBatch)
     {
-        if (!_zeroGlobalWallPreDrawHooks)
+        if (!AdamantineConfig.MasterEnabled || !_zeroGlobalWallPreDrawHooks)
             return WallLoader.PreDraw(i, j, type, spriteBatch);
         bool[]? table = _wallHasPreDraw;
         if (table is null || (uint)type >= (uint)table.Length || table[type])
@@ -444,7 +446,7 @@ public sealed class FastAllocHooksSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void PostDrawWallFast(int i, int j, int type, SpriteBatch spriteBatch)
     {
-        if (_anyGlobalWallPostDrawHooks)
+        if (!AdamantineConfig.MasterEnabled || _anyGlobalWallPostDrawHooks)
         {
             WallLoader.PostDraw(i, j, type, spriteBatch);
             return;
@@ -457,6 +459,11 @@ public sealed class FastAllocHooksSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LoadWallFast(Main self, int wall)
     {
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            self.LoadWall(wall);
+            return;
+        }
         bool[]? loaded = _wallLoaded;
         if (loaded is not null && (uint)wall < (uint)loaded.Length && loaded[wall])
             return;

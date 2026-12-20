@@ -13,6 +13,8 @@ public sealed class AdamantineConfig : ModConfig
 
     // Cached hot-path flags refreshed in OnLoaded/OnChanged and /adamantine toggles
     // to eliminate repeated static property reads inside per-tile loops.
+    internal static bool MasterEnabled = true;
+    internal static bool ShowToggleButtonEnabled;
     internal static bool FastLightEnabled = true;
     internal static bool FastColorSliceEnabled = true;
     internal static bool FastPlotTileEnabled = true;
@@ -30,6 +32,8 @@ public sealed class AdamantineConfig : ModConfig
     internal static void ClearInstance()
     {
         Instance = null;
+        MasterEnabled = true;
+        ShowToggleButtonEnabled = false;
         FastLightEnabled = true;
         FastColorSliceEnabled = true;
         FastPlotTileEnabled = true;
@@ -51,20 +55,70 @@ public sealed class AdamantineConfig : ModConfig
         if (cfg is null)
             return;
 
-        FastLightEnabled = cfg.EnableFastLight;
-        FastColorSliceEnabled = cfg.EnableFastColorSlice;
-        FastPlotTileEnabled = cfg.EnableFastPlotTile;
-        FastRenderBlackEnabled = cfg.EnableFastRenderBlack;
-        FastRenderWallsEnabled = cfg.EnableFastRenderWalls;
-        FastLightScanEnabled = cfg.EnableFastLightScan;
-        FastBlackSolidCullEnabled = cfg.EnableFastBlackSolidCull;
-        FastSlicedTileEnabled = cfg.EnableFastSlicedTile;
-        FastLiquidEnabled = cfg.EnableFastLiquid;
-        FastBackgroundCullEnabled = cfg.EnableFastBackgroundCull;
-        FastGoreCullingEnabled = cfg.EnableFastGoreCulling;
-        FastDustCullingEnabled = cfg.EnableFastDustCulling;
-        FastWeatherEnabled = cfg.EnableFastWeather;
+        bool master = cfg.EnableAdamantine;
+        MasterEnabled = master;
+        ShowToggleButtonEnabled = cfg.ShowToggleButton;
+        FastLightEnabled = master && cfg.EnableFastLight;
+        FastColorSliceEnabled = master && cfg.EnableFastColorSlice;
+        FastPlotTileEnabled = master && cfg.EnableFastPlotTile;
+        FastRenderBlackEnabled = master && cfg.EnableFastRenderBlack;
+        FastRenderWallsEnabled = master && cfg.EnableFastRenderWalls;
+        FastLightScanEnabled = master && cfg.EnableFastLightScan;
+        FastBlackSolidCullEnabled = master && cfg.EnableFastBlackSolidCull;
+        FastSlicedTileEnabled = master && cfg.EnableFastSlicedTile;
+        FastLiquidEnabled = master && cfg.EnableFastLiquid;
+        FastBackgroundCullEnabled = master && cfg.EnableFastBackgroundCull;
+        FastGoreCullingEnabled = master && cfg.EnableFastGoreCulling;
+        FastDustCullingEnabled = master && cfg.EnableFastDustCulling;
+        FastWeatherEnabled = master && cfg.EnableFastWeather;
     }
+
+    internal static void SetMasterEnabled(bool enabled)
+    {
+        MasterEnabled = enabled;
+        AdamantineConfig? cfg = Instance;
+        if (cfg is not null)
+        {
+            cfg.EnableAdamantine = enabled;
+            RefreshCachedFlags();
+        }
+        else
+        {
+            FastLightEnabled = enabled;
+            FastColorSliceEnabled = enabled;
+            FastPlotTileEnabled = enabled;
+            FastRenderBlackEnabled = enabled;
+            FastRenderWallsEnabled = enabled;
+            FastLightScanEnabled = enabled;
+            FastBlackSolidCullEnabled = enabled;
+            FastSlicedTileEnabled = enabled;
+            FastLiquidEnabled = enabled;
+            FastBackgroundCullEnabled = enabled;
+            FastGoreCullingEnabled = enabled;
+            FastDustCullingEnabled = enabled;
+            FastWeatherEnabled = enabled;
+        }
+
+        FastScanSystem.InvalidateCaches();
+        FastLiquidSystem.InvalidateDedup();
+        LightMapAccess.InvalidateGridCache();
+        PCoreAffinitySystem.SyncMasterState(enabled && (cfg?.EnableMainThreadPCorePin ?? true));
+    }
+
+    internal static void SetShowToggleButton(bool show)
+    {
+        ShowToggleButtonEnabled = show;
+        if (Instance is not null)
+            Instance.ShowToggleButton = show;
+    }
+
+    [Header("General")]
+
+    [DefaultValue(true)]
+    public bool EnableAdamantine { get; set; } = true;
+
+    [DefaultValue(false)]
+    public bool ShowToggleButton { get; set; } = false;
 
     [Header("Kernels")]
 
@@ -175,6 +229,7 @@ public sealed class AdamantineConfig : ModConfig
         Instance = this;
         RefreshCachedFlags();
         FastScanSystem.InvalidateCaches();
+        PCoreAffinitySystem.SyncMasterState(EnableAdamantine && EnableMainThreadPCorePin);
         if (NativeBridge.IsReady)
         {
             EngineHost.ReconfigureWorkers((uint)WorkerThreads);

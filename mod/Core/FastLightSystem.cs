@@ -109,7 +109,7 @@ public sealed class FastLightSystem : ModSystem
     private static unsafe void OnLightMapBlur(On_LightMap.orig_Blur orig, LightMap self)
     {
         var cfg = AdamantineConfig.Instance;
-        bool enabled = cfg is null || cfg.EnableFastLight;
+        bool enabled = AdamantineConfig.FastLightEnabled;
         bool parityMode = cfg is not null && cfg.ParityDebugMode;
 
         if (!enabled || SessionDisabledByError || !LightMapAccess.IsReady || !EngineHost.IsInitialized)

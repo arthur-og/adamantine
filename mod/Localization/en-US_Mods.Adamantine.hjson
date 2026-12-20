@@ -3,9 +3,20 @@ Configs: {
 		DisplayName: Adamantine Config
 
 		Headers: {
+			General: General & Live A/B Toggle
 			Kernels: Performance Kernels & Optimizations
 			Validation: Parity Validation & Lighting Quality
 			Threading: Native Thread Pool
+		}
+
+		EnableAdamantine: {
+			Label: Enable Adamantine (Master Switch)
+			Tooltip: Instantly switches all Adamantine optimizations and P/E-core isolation ON or OFF (100% vanilla pass-through) with zero reload needed.
+		}
+
+		ShowToggleButton: {
+			Label: Show Toggle Button (HUD Logo)
+			Tooltip: Displays a draggable Adamantine logo button in-game to toggle all optimizations ON/OFF live for quick A/B FPS comparisons. Right-drag to move.
 		}
 
 		EnableFastLight: {

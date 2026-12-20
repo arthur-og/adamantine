@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | bench [frames] | light on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | on|off|toggle | button on|off | bench [frames] | light on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -19,7 +19,7 @@ public sealed class DiagnosticsCommand : ModCommand
         {
             var cfg = AdamantineConfig.Instance;
             caller.Reply(
-                $"[Adamantine] Bridge: {NativeBridge.LastStatus} | Workers: {EngineHost.WorkerThreads} | " +
+                $"[Adamantine] Master: {(AdamantineConfig.MasterEnabled ? "ON" : "OFF")} | Bridge: {NativeBridge.LastStatus} | Workers: {EngineHost.WorkerThreads} | " +
                 $"FastLight: {(cfg?.EnableFastLight ?? true)} (disabledByErr={FastLightSystem.SessionDisabledByError})",
                 Color.LightCyan);
             caller.Reply(
@@ -59,6 +59,24 @@ public sealed class DiagnosticsCommand : ModCommand
         var config = AdamantineConfig.Instance;
         switch (args[0].ToLowerInvariant())
         {
+            case "on":
+                AdamantineToggleUiSystem.ToggleMasterWithFeedback(true);
+                break;
+
+            case "off":
+                AdamantineToggleUiSystem.ToggleMasterWithFeedback(false);
+                break;
+
+            case "toggle":
+                AdamantineToggleUiSystem.ToggleMasterWithFeedback(!AdamantineConfig.MasterEnabled);
+                break;
+
+            case "button" when args.Length >= 2:
+                bool showButton = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.SetShowToggleButton(showButton);
+                caller.Reply($"[Adamantine] ShowToggleButton = {showButton}", Color.LightGreen);
+                break;
+
             case "bench":
                 int frames = 300;
                 if (args.Length >= 2 && int.TryParse(args[1], out int parsed))

@@ -78,8 +78,7 @@ public sealed class FastPlotTileSystem : ModSystem
         int y,
         Utils.TileActionAttempt plot)
     {
-        var cfg = AdamantineConfig.Instance;
-        if ((cfg is not null && !cfg.EnableFastPlotTile) || plot is null || _inUse)
+        if (!AdamantineConfig.FastPlotTileEnabled || plot is null || _inUse)
             return orig(x, y, plot);
 
         return PlotTileAreaCore(x, y, plot, Main.maxTilesX, Main.maxTilesY);

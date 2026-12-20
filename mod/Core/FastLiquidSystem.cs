@@ -108,6 +108,8 @@ public sealed class FastLiquidSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void NotifyDrawFrame() => DrawFrameSeq++;
 
+    internal static void InvalidateDedup() => ResetDedupState();
+
     internal static void ResetStats()
     {
         PrepareDrawRuns = 0;
@@ -190,6 +192,11 @@ public sealed class FastLiquidSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void DrawTileInWaterFast(Vector2 drawOffset, int x, int y)
     {
+        if (!AdamantineConfig.FastLiquidEnabled)
+        {
+            Main.DrawTileInWater(drawOffset, x, y);
+            return;
+        }
         Tile t = Main.tile[x, y];
         if (!t.HasTile || t.TileType != TileID.LilyPad)
             return;

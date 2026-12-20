@@ -97,7 +97,7 @@ public sealed class SpatialGridSystem : ModSystem
     {
         _hasValidGrid = false;
         var cfg = AdamantineConfig.Instance;
-        if ((cfg is not null && !cfg.EnableSpatialGrid) || !EngineHost.IsInitialized)
+        if (!AdamantineConfig.MasterEnabled || (cfg is not null && !cfg.EnableSpatialGrid) || !EngineHost.IsInitialized)
             return;
 
         if (_npcScratch is null || _bitsets is null)

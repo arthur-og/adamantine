@@ -116,7 +116,9 @@ free -h && powerprofilesctl get
 ```
 
 ### In-Game Diagnostics Quick Reference
-- `/adamantine status` — check `Main=P[0-3] Workers=E[4-11]`, `bg0=True,dirt=2/2,coal=True`, `SolidCull(IL=True,mod=...)`, `WallCull(IL=True,ft=True,out=True,wl=True)`, `SlicedTile(saved=...,fb=...)`, `Liquid(il=True) prep=... (dedup=...)`, `skip=on|off[,heros=wl]`, `zeroSkip=%`, `P2 Metrics(int=...,eff=...) counts=...ms`, `BgCull`, `Rain(d/s/c)`, `Blur us`, `Parity`.
+- `/adamantine status` — check `Master: ON|OFF`, `Main=P[0-3] Workers=E[4-11]`, `bg0=True,dirt=2/2,coal=True`, `SolidCull(IL=True,mod=...)`, `WallCull(IL=True,ft=True,out=True,wl=True)`, `SlicedTile(saved=...,fb=...)`, `Liquid(il=True) prep=... (dedup=...)`, `skip=on|off[,heros=wl]`, `zeroSkip=%`, `P2 Metrics(int=...,eff=...) counts=...ms`, `BgCull`, `Rain(d/s/c)`, `Blur us`, `Parity`.
+- `/adamantine on|off|toggle` — instant zero-reload master ON/OFF A/B switch (100% vanilla pass-through + P/E-core mask restore).
+- `/adamantine button on|off` (or Mod Configuration → `Show Toggle Button`) — show/hide draggable Adamantine logo HUD button (left-click toggle, right-drag move).
 - `/adamantine bench 1000` — run 1,000-frame CSV benchmark (60-frame warmup).
 - `/adamantine <light|slices|sliced|liquid|plot|black|cull|bg|gore|weather|scan-st> on|off` — live A/B toggles (auto-reset stats).
 - `/adamantine metrics-interval <1-16>` / `/adamantine minimap-interval <1-12>` — tune Phase #1/#2 intervals.
