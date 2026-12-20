@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | top | profile [frames] | on|off|toggle | button on|off | bossboost on|off | bench [frames] | light on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | top | profile [frames] | on|off|toggle | button on|off | bossboost on|off | bench [frames] | light on|off | spatial on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -47,7 +47,7 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms | RenderWalls: {FastRenderBlackSystem.RenderWallsFrames}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] SpatialGrid(IL={SpatialGridSystem.DamageIlPatched}): ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, skip={SpatialGridSystem.DamageEmptySkips}, filt={SpatialGridSystem.DamageFilteredScans}, fb={SpatialGridSystem.DamageFallbacks}, custom={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
+                $"[Adamantine] SpatialGrid(IL={SpatialGridSystem.DamageIlPatched}): ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, skip={SpatialGridSystem.DamageEmptySkips}, filt={SpatialGridSystem.DamageFilteredScans}, fb={SpatialGridSystem.DamageCustomFallbacks}/{SpatialGridSystem.DamageOobFallbacks}, custom={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
                 $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore} | Rain(d/s/c): {FastWeatherSystem.RainDrawn}/{FastWeatherSystem.RainSkippedDraw}/{FastWeatherSystem.RainCulled}",
                 Color.LightGray);
             caller.Reply(

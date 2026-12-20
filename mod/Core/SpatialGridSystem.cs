@@ -19,9 +19,10 @@ namespace Adamantine.Core;
 /// </summary>
 public sealed class SpatialGridSystem : ModSystem
 {
-    internal const int GridW = 32;
-    internal const int GridH = 20;
+    internal const int GridW = 64;
+    internal const int GridH = 40;
     internal const float CellSize = 128f;
+    private const float InvCellSize = 1f / CellSize;
     private const int WordsPerCell = 4;
 
     private static AdmNpcBounds[]? _npcScratch;
@@ -57,7 +58,9 @@ public sealed class SpatialGridSystem : ModSystem
     internal static bool DamageIlPatched { get; private set; }
     internal static long DamageEmptySkips { get; private set; }
     internal static long DamageFilteredScans { get; private set; }
-    internal static long DamageFallbacks { get; private set; }
+    internal static long DamageCustomFallbacks { get; private set; }
+    internal static long DamageOobFallbacks { get; private set; }
+    internal static long DamageFallbacks => DamageCustomFallbacks + DamageOobFallbacks;
 
     public override void Load()
     {
@@ -82,7 +85,8 @@ public sealed class SpatialGridSystem : ModSystem
         LastActiveNpcCount = 0;
         DamageEmptySkips = 0;
         DamageFilteredScans = 0;
-        DamageFallbacks = 0;
+        DamageCustomFallbacks = 0;
+        DamageOobFallbacks = 0;
     }
 
     public override void PostSetupContent()
@@ -266,13 +270,19 @@ public sealed class SpatialGridSystem : ModSystem
     {
         if (!_hasValidGrid || !AdamantineConfig.SpatialGridEnabled || !CanUseFastBounds(proj))
         {
-            DamageFallbacks++;
+            DamageCustomFallbacks++;
             return 0;
+        }
+
+        if (LastActiveNpcCount == 0)
+        {
+            DamageEmptySkips++;
+            return 2;
         }
 
         if (!TryQueryCandidates(myRect, out ulong w0, out ulong w1, out ulong w2, out ulong w3))
         {
-            DamageFallbacks++;
+            DamageOobFallbacks++;
             return 0;
         }
 
@@ -410,13 +420,24 @@ public sealed class SpatialGridSystem : ModSystem
         if (!_hasValidGrid || _bitsets is null)
             return false;
 
-        int x0 = (int)MathF.Floor((hitbox.Left - _originX) / CellSize);
-        int y0 = (int)MathF.Floor((hitbox.Top - _originY) / CellSize);
-        int x1 = (int)MathF.Floor((hitbox.Right - _originX) / CellSize);
-        int y1 = (int)MathF.Floor((hitbox.Bottom - _originY) / CellSize);
+        int x0 = (int)MathF.Floor((hitbox.Left - _originX) * InvCellSize);
+        int y0 = (int)MathF.Floor((hitbox.Top - _originY) * InvCellSize);
+        int x1 = (int)MathF.Floor((hitbox.Right - _originX) * InvCellSize);
+        int y1 = (int)MathF.Floor((hitbox.Bottom - _originY) * InvCellSize);
 
-        if (x0 < 0 || y0 < 0 || x1 >= GridW || y1 >= GridH)
+        if ((uint)x0 >= GridW || (uint)y0 >= GridH || (uint)x1 >= GridW || (uint)y1 >= GridH)
             return false;
+
+        ulong[] bits = _bitsets;
+        if (x0 == x1 && y0 == y1)
+        {
+            int off = (y0 * GridW + x0) * WordsPerCell;
+            w0 = bits[off + 0];
+            w1 = bits[off + 1];
+            w2 = bits[off + 2];
+            w3 = bits[off + 3];
+            return true;
+        }
 
         for (int cy = y0; cy <= y1; cy++)
         {
@@ -424,10 +445,10 @@ public sealed class SpatialGridSystem : ModSystem
             for (int cx = x0; cx <= x1; cx++)
             {
                 int off = (rowBase + cx) * WordsPerCell;
-                w0 |= _bitsets[off + 0];
-                w1 |= _bitsets[off + 1];
-                w2 |= _bitsets[off + 2];
-                w3 |= _bitsets[off + 3];
+                w0 |= bits[off + 0];
+                w1 |= bits[off + 1];
+                w2 |= bits[off + 2];
+                w3 |= bits[off + 3];
             }
         }
         return true;

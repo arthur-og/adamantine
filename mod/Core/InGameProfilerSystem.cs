@@ -22,6 +22,7 @@ public sealed class InGameProfilerSystem : ModSystem
     private static int _ticksCaptured;
 
     // Update phase accumulators (Stopwatch ticks)
+    private static long _tWorldStart, _tWorldTotal;
     private static long _tPlayersStart, _tPlayersTotal;
     private static long _tNpcsStart, _tNpcsTotal;
     private static long _tGoresStart, _tGoresTotal;
@@ -34,6 +35,7 @@ public sealed class InGameProfilerSystem : ModSystem
     private static long _tDrawProjsTotal;
     private static long _tDrawDustTotal;
     private static long _tDrawUiTotal;
+    private static long _tDrawMapTotal;
     private static long _tDrawFrameTotal;
 
     internal static bool IsActive => _active;
@@ -63,6 +65,7 @@ public sealed class InGameProfilerSystem : ModSystem
             On_Main.DrawProjectiles -= OnDrawProjectiles;
             On_Main.DrawDust -= OnDrawDust;
             On_Main.DrawInterface -= OnDrawInterface;
+            On_Main.DrawMap -= OnDrawMap;
             On_Main.DoDraw -= OnDoDraw;
             _renderHooksAttached = false;
         }
@@ -83,6 +86,7 @@ public sealed class InGameProfilerSystem : ModSystem
             On_Main.DrawProjectiles += OnDrawProjectiles;
             On_Main.DrawDust += OnDrawDust;
             On_Main.DrawInterface += OnDrawInterface;
+            On_Main.DrawMap += OnDrawMap;
             On_Main.DoDraw += OnDoDraw;
             _renderHooksAttached = true;
         }
@@ -93,6 +97,7 @@ public sealed class InGameProfilerSystem : ModSystem
     {
         _framesCaptured = 0;
         _ticksCaptured = 0;
+        _tWorldStart = _tWorldTotal = 0;
         _tPlayersStart = _tPlayersTotal = 0;
         _tNpcsStart = _tNpcsTotal = 0;
         _tGoresStart = _tGoresTotal = 0;
@@ -103,6 +108,7 @@ public sealed class InGameProfilerSystem : ModSystem
         _tDrawProjsTotal = 0;
         _tDrawDustTotal = 0;
         _tDrawUiTotal = 0;
+        _tDrawMapTotal = 0;
         _tDrawFrameTotal = 0;
     }
 
@@ -119,6 +125,7 @@ public sealed class InGameProfilerSystem : ModSystem
                 On_Main.DrawProjectiles -= OnDrawProjectiles;
                 On_Main.DrawDust -= OnDrawDust;
                 On_Main.DrawInterface -= OnDrawInterface;
+                On_Main.DrawMap -= OnDrawMap;
                 On_Main.DoDraw -= OnDoDraw;
                 _renderHooksAttached = false;
             }
@@ -126,6 +133,9 @@ public sealed class InGameProfilerSystem : ModSystem
     }
 
     // --- Update phases (zero per-entity overhead; single bool check when inactive) ---
+    public override void PreUpdateEntities() { if (_active) _tWorldStart = Stopwatch.GetTimestamp(); }
+    public override void PostUpdateEverything() { if (_active && _tWorldStart != 0) _tWorldTotal += Stopwatch.GetTimestamp() - _tWorldStart; }
+
     public override void PreUpdatePlayers() { if (_active) _tPlayersStart = Stopwatch.GetTimestamp(); }
     public override void PostUpdatePlayers() { if (_active && _tPlayersStart != 0) _tPlayersTotal += Stopwatch.GetTimestamp() - _tPlayersStart; }
 
@@ -184,6 +194,14 @@ public sealed class InGameProfilerSystem : ModSystem
         _tDrawUiTotal += Stopwatch.GetTimestamp() - t0;
     }
 
+    private static void OnDrawMap(On_Main.orig_DrawMap orig, Main self, GameTime gameTime)
+    {
+        if (!_active) { orig(self, gameTime); return; }
+        long t0 = Stopwatch.GetTimestamp();
+        orig(self, gameTime);
+        _tDrawMapTotal += Stopwatch.GetTimestamp() - t0;
+    }
+
     private static void OnDoDraw(On_Main.orig_DoDraw orig, Main self, GameTime gameTime)
     {
         if (!_active) { orig(self, gameTime); return; }
@@ -209,21 +227,24 @@ public sealed class InGameProfilerSystem : ModSystem
         int f = Math.Max(1, _framesCaptured);
         int t = Math.Max(1, _ticksCaptured);
 
+        double uWorld = TicksToAvgMs(_tWorldTotal, t, freq);
         double uProjs = TicksToAvgMs(_tProjsTotal, t, freq);
         double uNpcs = TicksToAvgMs(_tNpcsTotal, t, freq);
         double uDusts = TicksToAvgMs(_tDustsTotal, t, freq);
         double uPlayers = TicksToAvgMs(_tPlayersTotal, t, freq);
         double uGores = TicksToAvgMs(_tGoresTotal, t, freq);
         double uItems = TicksToAvgMs(_tItemsTotal, t, freq);
+        double uOther = Math.Max(0.0, uWorld - (uProjs + uNpcs + uDusts + uPlayers + uGores + uItems));
 
         double dFrame = TicksToAvgMs(_tDrawFrameTotal, f, freq);
         double dNpcs = TicksToAvgMs(_tDrawNpcsTotal, f, freq);
         double dProjs = TicksToAvgMs(_tDrawProjsTotal, f, freq);
         double dDust = TicksToAvgMs(_tDrawDustTotal, f, freq);
         double dUi = TicksToAvgMs(_tDrawUiTotal, f, freq);
+        double dMap = TicksToAvgMs(_tDrawMapTotal, f, freq);
 
-        string line1 = $"[Adamantine Profile {f}f/{t}t] Update avg(ms): Projs={uProjs:F2} | NPCs={uNpcs:F2} | Dust={uDusts:F2} | Players={uPlayers:F2} | Gore={uGores:F2} | Items={uItems:F2}";
-        string line2 = $"[Adamantine Profile {f}f/{t}t] Draw avg(ms): DoDraw={dFrame:F2} | DrawNPCs={dNpcs:F2} | DrawProjs={dProjs:F2} | DrawDust={dDust:F2} | DrawUI={dUi:F2}";
+        string line1 = $"[Adamantine Profile {f}f/{t}t] Update avg(ms): World={uWorld:F2} | Projs={uProjs:F2} | NPCs={uNpcs:F2} | Players={uPlayers:F2} | Dust={uDusts:F2} | Gore={uGores:F2} | Items={uItems:F2} | Other={uOther:F2}";
+        string line2 = $"[Adamantine Profile {f}f/{t}t] Draw avg(ms): DoDraw={dFrame:F2} | DrawNPCs={dNpcs:F2} | DrawProjs={dProjs:F2} | DrawDust={dDust:F2} | DrawUI={dUi:F2} (Map={dMap:F2})";
 
         Adamantine.Instance?.Logger.Info(line1);
         Adamantine.Instance?.Logger.Info(line2);
