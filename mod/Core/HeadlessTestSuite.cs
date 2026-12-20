@@ -1157,28 +1157,41 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
-        // Verify TileDrawing.Draw, WallDrawing.DrawWalls, and Sandstorm.EmitDust in-place ILHooks under real CLR.
+        // Verify TileDrawing.Draw, WallDrawing.DrawWalls, Main.DoDraw (2x), Main.DrawInterface, and Sandstorm.EmitDust in-place ILHooks under real CLR.
         MethodInfo? tileDraw = typeof(Terraria.GameContent.Drawing.TileDrawing).GetMethod("Draw", BindingFlags.Instance | BindingFlags.Public);
         MethodInfo? wallDraw = typeof(Terraria.GameContent.Drawing.WallDrawing).GetMethod("DrawWalls", BindingFlags.Instance | BindingFlags.Public);
+        MethodInfo? doDraw = typeof(Main).GetMethod("DoDraw", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo? drawIface = typeof(Main).GetMethod("DrawInterface", BindingFlags.Instance | BindingFlags.NonPublic);
         MethodInfo? sandEmit = typeof(Terraria.GameContent.Events.Sandstorm).GetMethod("EmitDust", BindingFlags.Static | BindingFlags.Public);
-        if (tileDraw is null || wallDraw is null || sandEmit is null)
+        if (tileDraw is null || wallDraw is null || doDraw is null || drawIface is null || sandEmit is null)
         {
-            Console.WriteLine("  FAIL: Missing TileDrawing.Draw / WallDrawing.DrawWalls / Sandstorm.EmitDust");
+            Console.WriteLine("  FAIL: Missing ILHook target method(s)");
             return false;
         }
-        bool okTile = false, okWall = false, okSand = false;
+        bool okTile = false, okWall = false, okIface = false, okSand = false;
+        int okDoDraw = 0;
         using (new MonoMod.RuntimeDetour.ILHook(tileDraw, il => okTile = FastAllocHooksSystem.PatchTileDrawStopwatch(il)))
         using (new MonoMod.RuntimeDetour.ILHook(wallDraw, il => okWall = FastAllocHooksSystem.PatchWallDrawStopwatch(il)))
+        using (new MonoMod.RuntimeDetour.ILHook(doDraw, il => okDoDraw = FastAllocHooksSystem.PatchDoDrawStopwatches(il)))
+        using (new MonoMod.RuntimeDetour.ILHook(drawIface, il => okIface = FastAllocHooksSystem.PatchDrawInterfaceList(il)))
         using (new MonoMod.RuntimeDetour.ILHook(sandEmit, il => okSand = FastAllocHooksSystem.PatchSandstormEmitDust(il)))
         {
-            if (!okTile || !okWall || !okSand)
+            if (!okTile || !okWall || okDoDraw != 2 || !okIface || !okSand)
             {
-                Console.WriteLine($"  FAIL: Alloc ILHooks match failed (tile={okTile}, wall={okWall}, sand={okSand})");
+                Console.WriteLine($"  FAIL: Alloc ILHooks match failed (tile={okTile}, wall={okWall}, doDraw={okDoDraw}, iface={okIface}, sand={okSand})");
                 return false;
             }
         }
 
-        // Exercise reused WeightedRandom<Color> reset directly to verify exact runtime state.
+        // Exercise reused UI layer list and WeightedRandom<Color> reset directly to verify exact runtime state.
+        var srcLayers = new List<Terraria.UI.GameInterfaceLayer>();
+        var l1 = FastAllocHooksSystem.GetReusedInterfaceLayers(srcLayers);
+        var l2 = FastAllocHooksSystem.GetReusedInterfaceLayers(srcLayers);
+        if (!ReferenceEquals(l1, l2) || ReferenceEquals(l1, srcLayers) || l2.Count != 0)
+        {
+            Console.WriteLine("  FAIL: GetReusedInterfaceLayers did not reuse/isolate cleanly");
+            return false;
+        }
         var wr1 = FastAllocHooksSystem.GetClearedSandstormColors();
         wr1.Add(Color.Red, 1.0);
         var wr2 = FastAllocHooksSystem.GetClearedSandstormColors();
@@ -1189,7 +1202,7 @@ internal static unsafe class HeadlessTestSuite
         }
 
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + BgILHook OK + AllocILHooks 3/3 OK + WR reset OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 5/5 + BgILHook OK + AllocILHooks 6/6 OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }

@@ -61,7 +61,7 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 - [x] **S09 [L4]** `SceneMetricsInterval = 4` (adaptive `<= 8`), `P1/P2` stagger (`2c9e84c`), `eff=` & `counts=` telemetry (`1848049`)
 - [x] **S10 [L3]** Exact Bresenham dust cap (`6000 → 2400`) in `PreUpdateDusts()` + off-screen `Gore` culling in `PreUpdateGores()` (`d75be39`, `e3a69f9`)
 - [x] **S11 [L3]** IL-verified `ApplyHellLight` solid-opaque fast-path (`dc41a0b`)
-- [x] **S13 [L3]** `FastAllocHooksSystem`: in-place zero-alloc `ILHook`s (0 incoming mid-sequence branches verified) for `TileDrawing.Draw`, `WallDrawing.DrawWalls`, and lazy Main-Thread `Sandstorm.EmitDust` `WeightedRandom<Color>` (`AllocILHooks 3/3 OK`, `WR reset OK`)
+- [x] **S13 [L3]** `FastAllocHooksSystem`: 6 in-place zero-alloc `ILHook`s (`0` incoming mid-sequence branches verified): `TileDrawing.Draw` (`2× Stopwatch`), `WallDrawing.DrawWalls` (`1× Stopwatch`), `Main.DoDraw` (`2× Stopwatch`), `Main.DrawInterface` (`List<GameInterfaceLayer>` copy), and lazy Main-Thread `Sandstorm.EmitDust` (`WeightedRandom<Color>`) (`AllocILHooks 6/6 OK`, `Reuse OK`)
 - [x] **S14 [L4]** OpenGL + `mesa_glthread=true` + `GCConserveMemory=1` + `direct_scanout = 0` + `Lights` removed
 - [x] **S15 [L3]** Portable `x86-64` `.so`, crimson `icon.png`/`icon_small.png` (`a26243b`, zero WARN), `scripts/build-windows.sh` + `.github/workflows/build.yml`
 - [x] **S17 [L3]** `FastWeatherSystem` (`Main.DrawRain` + `Rain.Update` culling, hoisted `TextureAssets.Rain.Value`, `Weather 5/5 exact`, `/adamantine weather on|off`)
@@ -79,7 +79,7 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 - [ ] **S14** Re-check `free -h` / `VmSwap` after external RAM cleanup to verify `P99/max` spikes collapse.
 
 ### C. New Optimization Research & Implementation Queue
-- [ ] **S17 → L4** Validate `FastWeatherSystem` live during Rain/Storm/Blizzard (`Rain(d/s/c)` in `/adamantine status`); evaluate `Sandstorm.EmitDust` (`new WeightedRandom<Color>`) only if Sandstorm FPS dips.
+- [ ] **S17 → L4** Validate `FastWeatherSystem` live during Rain/Storm/Blizzard (`Rain(d/s/c)`) and Sandstorm (`il=6` zero-alloc `WeightedRandom<Color>`).
 - [ ] **S13 [L1 → L3]** `DrawBackground` `IEEERemainder` verified **not** hot (`2/18` in loops; skip rewrite). After live `SolidCull` hit rate check: inspect `TileDrawing.DrawSingleTile` (`CalamityMod` hook compatibility).
 - [ ] **S16 [L2 → L4]** Capture real `dotnet-trace` (`./scripts/profile-tml.sh`) during Hardmode / Calamity bullet-hell boss fight (`DoG` / `Exo Mechs` / `SCal`).
   - *Gate:* Wire `SpatialGridSystem` into `Projectile.Damage` **only** if `Projectile.Damage` is a verified hotspot, skipping all `433` custom `Colliding` types (`CanUseFastBounds(proj)`).
@@ -115,7 +115,7 @@ free -h && powerprofilesctl get
 ```
 
 ### In-Game Diagnostics Quick Reference
-- `/adamantine status` — check `Main=P[0-3] Workers=E[4-11]`, `bg0=True,il=3`, `zeroSkip=%`, `P2 Metrics(int=...,eff=...) counts=...ms`, `SolidCull`, `BgCull`, `Rain(d/s/c)`, `Blur us`, `Parity`.
+- `/adamantine status` — check `Main=P[0-3] Workers=E[4-11]`, `bg0=True,il=6`, `zeroSkip=%`, `P2 Metrics(int=...,eff=...) counts=...ms`, `SolidCull`, `BgCull`, `Rain(d/s/c)`, `Blur us`, `Parity`.
 - `/adamantine bench 1000` — run 1,000-frame CSV benchmark (60-frame warmup).
 - `/adamantine <light|slices|plot|black|cull|bg|gore|scan-st> on|off` — live A/B toggles (auto-reset stats).
 - `/adamantine metrics-interval <1-6>` / `/adamantine minimap-interval <1-6>` — tune Phase #1/#2 intervals.
