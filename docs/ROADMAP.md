@@ -80,6 +80,15 @@
 - `FastBlackSolidCullSystem` (`7e35f01`, `1848049`): checks `Lighting.GetColor` before 4 cardinal neighbors and hoists `_canCullThisFrame` once per frame in `PreDrawTiles`.
 - `FastLightSystem` + `FastDustSystem` (`e3a69f9`): unified `LightMapAccess.TryGetMapBuffers` and replaced approximate `stride` dust thinning with an exact integer Bresenham accumulator (`6000 → 2400` exact in 1 pass).
 
+### Phase 3.11 — `power-saver` 60 FPS Push (Coalesced BG, Zero-Trampoline IL Culls, Fast Scan/Metrics/MiniMap, Achromatic AVX2) ✅
+- **`native/src/light.rs` + `native/src/state.rs`**: achromatic strip AVX2 fast-path (`_mm256_blendv_ps`, `(mask_or & !1u8) != 0` preserving mode 4 `CrackedBricks`, bitwise `achromatic_decay` guard), pointer-direct AVX2 transposes, and `unpack_h_to_col_strip_avx2` (`19.25×` / **`0.093 ms`** `160×100` portable `x86-64`, `to_bits()` exact).
+- **`LightMapAccess` + `FastColorSliceSystem` + `AdamantineConfig`**: cached hot-path config bools, flat zero-delegate `TryGetActiveGridFast`, `IsTilePitchBlack`, 3-col streaming `FillCornerColors`, all-zero 3×3 fast-path, `gb == 1f` specialization, branchless `Math.Min`, and direct `GetCornerColorsDirect`/`GetColor9SliceDirect`/`GetColor4SliceDirect` entrypoints (`4Slice 5.36 ms / 8.28×`, `9Slice 6.45 ms / 13.31×`, `CornerColors 7.56 ms / 3.67×`).
+- **`FastRenderBlackSystem`**: single-threaded P-core column-major `DrawBlack` (brightness-first exact int `q`, lazy `HasFullWater`, inlined `SolidTile`, redundant cache invalidations removed).
+- **`FastBlackSolidCullSystem` + `FastAllocHooksSystem`**: zero-trampoline LightMap-first `TileDrawing.Draw` solid cull (`TileCullIL OK`, skips `On_TileDrawing.DrawSingleTile` detour when zero `GlobalTile` draw hooks) and `WallDrawing.DrawWalls` pitch-black skip + direct `GetCornerColorsDirect` (`WallFastIL OK`).
+- **`FastBackgroundCullSystem`**: mixed-occlusion `CanShowBg` fix, LightMap-first `ShouldDrawBgTileFast` (fixes blue-light `R==0` bypass), direct `Lighting.*` calls, and pixel-exact strip-coalesced Cavern & Lower Cavern 9/4-slice draw helpers (`BgIL(sd=2/2, coal=4/4, dir=8)`).
+- **`FastScanSystem`**: direct zero-alloc `TryRunFastScanMetrics` (preserves `Fargowiltas` hook) + single-threaded P-core `TryRunFastExportToMiniMap` (skips zero-light unexplored tiles) + inlined `ComputeTileMaskInline` + 3-band split `ExportColumns` + extended modded non-emissive & surface opaque walls + `MiniMapUpdateInterval=4` (`1..12`), `SceneMetricsInterval=4` (`1..16`, adaptive `<=12`), `12`-tile move threshold (`ScanBind 3/3 OK`).
+- **`PCoreAffinitySystem` + `FastDustSystem` + `FastWeatherSystem`**: off-Main-Thread reclaim worker with exponential backoff (`300..3600` ticks) + span TID parse, adaptive idle dust/gore cadence + `hasProtected` guard, and clear-weather `1/16` rain probe.
+
 ## Next High-Value Levers (Zero/Low Risk)
 
 1. **In-game A/B validation of `FastScanSystem` + 3-tier `PCoreAffinitySystem` + `GCConserveMemory=1`**:

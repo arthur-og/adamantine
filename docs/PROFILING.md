@@ -66,17 +66,17 @@ Measured on `tModLoader v2026.10.3.1` (`Intel Core Ultra 5 125U`, `target-cpu=na
 
 | Kernel / Scenario | Parity vs Vanilla | Vanilla C# | Adamantine (Rust FFI) | Speedup |
 | --- | --- | --- | --- | --- |
-| `LightMap.Blur` (`160×100`, 2 passes, Air/Solid/Honey) | **0.000E+000 (bit-exact)** | 1.775 ms/frame | **0.121 ms/frame** | **14.72×** |
-| `LightMap.Blur` (`240×140`, 2 passes, BossArena) | **0.000E+000 (bit-exact)** | 2.656 ms/frame | **0.192 ms/frame** | **13.83×** |
-| `LightMap.Blur` (`160×100`, WithWater) | `meanErr = 8.084E-003` (vanilla uses random water shimmer) | — | — | — |
-| `SpatialGrid` (`500 proj × 200 NPCs`) | **500/500 exact (100%)** | 182.1 µs/tick | **12.1 µs/tick** | **14.99×** |
-| `DustCull` (`6000 particles`, protected bitset) | **6000/6000 exact (100%)** | — | **9.2 µs/tick** | — |
-| `GetColor4Slice` (`Color[4]`, `200k` calls) | **1632/1632 bit-exact** | 67.38 ms | **32.82 ms** | **2.05×** |
-| `GetColor9Slice` (`Color[9]`, `200k` calls) | **1632/1632 bit-exact** | 283.54 ms | **22.55 ms** | **12.58×** |
-| `GetCornerColors` (`VertexColors`, `200k` calls) | **3200/3200 bit-exact** | 75.36 ms | **15.52 ms** | **4.86×** |
-| `Lighting.GetColor(x, y)` probe (`200k` calls) | *Rejected (do not hook)* | **2.48 ms** | 12.68 ms | **0.20×** (JIT devirtualizes vanilla) |
-| `Utils.PlotTileArea` (`Disk r=5`, zero-alloc) | **149/149 unique tiles exact (0B alloc)** | 1,102.5 µs/call (`3,341` inv.) | **3.4 µs/call (`149` inv.)** | **322.06×** |
-| `Main.DrawBlack` / `RenderBlack` / `RenderWalls` | Span coalescing **3/3 exact**, `DepthStencilState.Default` verified | `new DepthStencilState` ×2 + `new Stopwatch`/frame | Zero-alloc + 2-phase `FastParallel.For` | Measured live via `/adamantine status` |
+| `LightMap.Blur` (`160×100`, 2 passes, portable `x86-64` AVX2 achromatic fast-path) | **0.000E+000 (bit-exact)** | 1.793 ms/frame | **0.093 ms/frame** | **19.25×** |
+| `LightMap.Blur` (`240×140`, 2 passes, BossArena, portable `x86-64` AVX2) | **0.000E+000 (bit-exact)** | 2.519 ms/frame | **0.229 ms/frame** | **10.98×** |
+| `LightMap.Blur` (`160×100`, WithWater) | `meanErr = 8.287E-003` (vanilla uses random water shimmer) | — | — | — |
+| `SpatialGrid` (`500 proj × 200 NPCs`) | **500/500 exact (100%)** | 181.7 µs/tick | **16.8 µs/tick** | **10.81×** |
+| `DustCull` (`6000 particles`, protected bitset) | **6000/6000 exact (100%)** | — | **16.7 µs/tick** | — |
+| `GetColor4Slice` (`Color[4]`, `200k` calls, flat cache + `gb==1f`) | **1632/1632 bit-exact** | 44.38 ms | **5.36 ms** | **8.28×** |
+| `GetColor9Slice` (`Color[9]`, `200k` calls, all-zero 3×3 + `gb==1f`) | **1632/1632 bit-exact** | 85.89 ms | **6.45 ms** | **13.31×** |
+| `GetCornerColors` (`VertexColors`, `200k` calls, 3-col streaming) | **3200/3200 bit-exact** | 27.72 ms | **7.56 ms** | **3.67×** |
+| `Lighting.GetColor(x, y)` probe (`200k` calls) | *Rejected (do not hook)* | **0.74 ms** | 1.99 ms | **0.37×** (JIT devirtualizes vanilla) |
+| `Utils.PlotTileArea` (`Disk r=5`, zero-alloc) | **149/149 unique tiles exact (0B alloc)** | 436.4 µs/call (`3,341` inv.) | **1.1 µs/call (`149` inv.)** | **387.30×** |
+| `DrawBlack` / `RenderBlack` / `RenderWalls` / `DrawBackground` / `TileDrawing.Draw` | `BgIL(sd=2/2, coal=4/4, dir=8)` + `TileCullIL OK` + `WallFastIL OK` + `RenderBlackColMajor OK` + `ScanBind 3/3` | Per-quad 9/4-slice, per-tile trampolines, E-core `DrawBlack` | Strip-coalesced 9/4-slice, LightMap-first IL culls, column-major `DrawBlack` | Pending live `power-saver` re-test |
 
 ## 6. Automated Menu Frametime Benchmark (All 31 Mods Loaded — Menu Only!)
 

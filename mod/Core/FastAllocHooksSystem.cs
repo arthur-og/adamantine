@@ -3,6 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -11,6 +14,7 @@ using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.GameContent.Drawing;
 using Terraria.GameContent.Events;
+using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.UI;
 using Terraria.Utilities;
@@ -18,11 +22,12 @@ using Terraria.Utilities;
 namespace Adamantine.Core;
 
 /// <summary>
-/// Eliminates remaining per-frame / per-tick heap allocations across vanilla Terraria rendering
-/// and weather loops using strict in-place IL mutations (zero EmitDelegate trampolines, zero
-/// instruction removals, every branch label preserved):
+/// Eliminates remaining per-frame / per-tick heap allocations and trampolines across vanilla Terraria
+/// rendering and weather loops using strict in-place IL mutations:
 /// - TileDrawing.Draw: eliminates 2x new Stopwatch() per frame (solid + non-solid passes).
-/// - WallDrawing.DrawWalls: eliminates 1x new Stopwatch() per frame.
+/// - WallDrawing.DrawWalls: eliminates 1x new Stopwatch() per frame, skips pitch-black walls
+///   above the Underworld BEFORE FullTile/WallLoader.PreDraw (when zero GlobalWall.PreDraw hooks
+///   are registered), and replaces Lighting.GetCornerColors with GetCornerColorsDirect.
 /// - Main.DoDraw: eliminates 2x new Stopwatch() per frame.
 /// - Main.DrawInterface: eliminates 1x new List&lt;GameInterfaceLayer&gt;() copy per frame.
 /// - Sandstorm.EmitDust: eliminates 1x new WeightedRandom&lt;Color&gt;() per tick during sandstorms.
@@ -43,6 +48,17 @@ public sealed class FastAllocHooksSystem : ModSystem
     private static List<GameInterfaceLayer>? _uiLayers = new List<GameInterfaceLayer>(64);
     private static WeightedRandom<Color>? _sandstormColors;
 
+    // Hoisted per-frame state for WallDrawing.DrawWalls pitch-black skip
+    private static bool _zeroGlobalWallPreDrawHooks;
+    private static bool _wallGridValid;
+    private static int _wallAx;
+    private static int _wallAy;
+    private static int _wallAw;
+    private static int _wallAh;
+    private static Vector3[]? _wallColors;
+    private static int _wallMapH;
+    private static float _wallGb;
+
     private static readonly MethodInfo? RestartTileSwMethod =
         typeof(FastAllocHooksSystem).GetMethod(nameof(RestartTileDrawStopwatch), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? RestartWallSwMethod =
@@ -55,8 +71,14 @@ public sealed class FastAllocHooksSystem : ModSystem
         typeof(FastAllocHooksSystem).GetMethod(nameof(GetReusedInterfaceLayers), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? ResetSandstormColorsMethod =
         typeof(FastAllocHooksSystem).GetMethod(nameof(GetClearedSandstormColors), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? ShouldSkipWallMethod =
+        typeof(FastAllocHooksSystem).GetMethod(nameof(ShouldSkipPitchBlackWall), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? GetCornerColorsDirectMethod =
+        typeof(FastColorSliceSystem).GetMethod(nameof(FastColorSliceSystem.GetCornerColorsDirect), BindingFlags.Static | BindingFlags.Public);
 
     internal static int PatchedCount { get; private set; }
+    internal static bool WallFastCullActive { get; private set; }
+    internal static long WallCulled { get; private set; }
 
     public override void Load()
     {
@@ -69,6 +91,11 @@ public sealed class FastAllocHooksSystem : ModSystem
         _doDrawSw2 ??= new Stopwatch();
         _uiLayers ??= new List<GameInterfaceLayer>(64);
         _sandstormColors = null; // Created lazily on Main Thread so it binds the Main Thread's Main.rand
+        _zeroGlobalWallPreDrawHooks = false;
+        _wallGridValid = false;
+        _wallColors = null;
+        WallFastCullActive = false;
+        WallCulled = 0;
         PatchedCount = 0;
 
         TryHook(
@@ -79,7 +106,11 @@ public sealed class FastAllocHooksSystem : ModSystem
 
         TryHook(
             typeof(WallDrawing).GetMethod("DrawWalls", BindingFlags.Instance | BindingFlags.Public),
-            il => { if (PatchWallDrawStopwatch(il)) PatchedCount++; },
+            il =>
+            {
+                if (PatchWallDrawStopwatch(il)) PatchedCount++;
+                if (PatchWallDrawingFastPaths(il)) WallFastCullActive = true;
+            },
             out _wallDrawHook,
             "WallDrawing.DrawWalls");
 
@@ -102,6 +133,22 @@ public sealed class FastAllocHooksSystem : ModSystem
             "Sandstorm.EmitDust");
     }
 
+    public override void PostSetupContent()
+    {
+        if (Main.dedServ)
+            return;
+
+        try
+        {
+            FieldInfo? preField = typeof(WallLoader).GetField("HookPreDraw", BindingFlags.Static | BindingFlags.NonPublic);
+            _zeroGlobalWallPreDrawHooks = preField?.GetValue(null) is Array hooks && hooks.Length == 0;
+        }
+        catch
+        {
+            _zeroGlobalWallPreDrawHooks = false;
+        }
+    }
+
     public override void Unload()
     {
         _tileDrawHook?.Dispose();
@@ -121,7 +168,17 @@ public sealed class FastAllocHooksSystem : ModSystem
         _uiLayers?.Clear();
         _uiLayers = null;
         _sandstormColors = null;
+        _wallGridValid = false;
+        _wallColors = null;
+        _zeroGlobalWallPreDrawHooks = false;
+        WallFastCullActive = false;
+        WallCulled = 0;
         PatchedCount = 0;
+    }
+
+    internal static void ResetStats()
+    {
+        WallCulled = 0;
     }
 
     private void TryHook(MethodInfo? target, ILContext.Manipulator manipulator, out ILHook? hook, string label)
@@ -148,6 +205,23 @@ public sealed class FastAllocHooksSystem : ModSystem
 
     public static Stopwatch RestartWallDrawStopwatch()
     {
+        Vector3[] colors = null!;
+        bool valid = AdamantineConfig.FastRenderWallsEnabled &&
+                     _zeroGlobalWallPreDrawHooks &&
+                     LightMapAccess.TryGetActiveGridFast(
+                         out _wallAx, out _wallAy, out _wallAw, out _wallAh, out _, out _,
+                         out colors, out _wallMapH);
+        _wallGridValid = valid;
+        if (valid)
+        {
+            _wallColors = colors;
+            _wallGb = Lighting.GlobalBrightness;
+        }
+        else
+        {
+            _wallColors = null;
+        }
+
         Stopwatch sw = _wallDrawSw ??= new Stopwatch();
         sw.Restart();
         return sw;
@@ -180,7 +254,7 @@ public sealed class FastAllocHooksSystem : ModSystem
         WeightedRandom<Color>? wr = _sandstormColors;
         if (wr is null)
         {
-            wr = new WeightedRandom<Color>(Terraria.Main.rand);
+            wr = new WeightedRandom<Color>(Main.rand);
             _sandstormColors = wr;
             return wr;
         }
@@ -189,11 +263,109 @@ public sealed class FastAllocHooksSystem : ModSystem
         return wr;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool ShouldSkipPitchBlackWall(int x, int y, ushort wall, Tile tile, int underworldLayer)
+    {
+        if (!_wallGridValid || y >= underworldLayer || wall >= WallID.Count || wall == 318 || tile.IsWallFullbright)
+            return false;
+
+        Vector3[]? colors = _wallColors;
+        if (colors is null)
+            return false;
+
+        int lx = x - _wallAx;
+        int ly = y - _wallAy;
+        if ((uint)lx >= (uint)_wallAw || (uint)ly >= (uint)_wallAh)
+            return false;
+
+        ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
+        if (!LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _wallMapH, _wallGb))
+            return false;
+
+        WallCulled++;
+        return true;
+    }
+
     internal static bool PatchTileDrawStopwatch(ILContext il) =>
         PatchStopwatchInPlace(il, RestartTileSwMethod);
 
     internal static bool PatchWallDrawStopwatch(ILContext il) =>
         PatchStopwatchInPlace(il, RestartWallSwMethod);
+
+    internal static bool PatchWallDrawingFastPaths(ILContext il)
+    {
+        bool patchedDirectCorner = false;
+        bool patchedBlackSkip = false;
+
+        // Patch A: replace Lighting.GetCornerColors with GetCornerColorsDirect (in-place, zero trampoline).
+        if (GetCornerColorsDirectMethod is not null)
+        {
+            var cCorner = new ILCursor(il);
+            while (cCorner.TryGotoNext(MoveType.Before,
+                       i => i.OpCode == OpCodes.Call &&
+                            i.Operand is MethodReference mr &&
+                            mr.Name == "GetCornerColors" &&
+                            mr.DeclaringType.FullName == "Terraria.Lighting"))
+            {
+                cCorner.Next!.Operand = GetCornerColorsDirectMethod;
+                patchedDirectCorner = true;
+                cCorner.Index++;
+            }
+        }
+
+        // Patch B: skip pitch-black walls above the Underworld BEFORE FullTile and WallLoader.PreDraw.
+        if (ShouldSkipWallMethod is not null)
+        {
+            var c = new ILCursor(il);
+            int uwLoc = -1;
+            int xLoc = -1;
+            int yLoc = -1;
+            int tileLoc = -1;
+            int wallLoc = -1;
+            ILLabel? continueLabel = null;
+
+            bool hasUw = c.TryGotoNext(MoveType.After,
+                i => i.OpCode == OpCodes.Call &&
+                     i.Operand is MethodReference mr &&
+                     mr.Name == "get_UnderworldLayer" &&
+                     mr.DeclaringType.FullName == "Terraria.Main",
+                i => i.MatchStloc(out uwLoc));
+
+            bool hasTile = hasUw && c.TryGotoNext(MoveType.After,
+                i => i.MatchLdloc(out xLoc),
+                i => i.MatchLdloc(out yLoc),
+                i => i.OpCode == OpCodes.Call &&
+                     i.Operand is MethodReference mr &&
+                     mr.Name == "get_Item" &&
+                     mr.DeclaringType.FullName == "Terraria.Tilemap",
+                i => i.MatchStloc(out tileLoc));
+
+            bool hasWallCheck = hasTile && c.TryGotoNext(MoveType.After,
+                i => i.OpCode == OpCodes.Call &&
+                     i.Operand is MethodReference mr &&
+                     mr.Name == "get_wall" &&
+                     mr.DeclaringType.FullName == "Terraria.Tile",
+                i => i.OpCode == OpCodes.Ldind_U2,
+                i => i.MatchStloc(out wallLoc),
+                i => i.MatchLdloc(out int wl2) && wl2 == wallLoc,
+                i => i.MatchLdcI4(0),
+                i => i.MatchBle(out continueLabel));
+
+            if (hasWallCheck && continueLabel is not null)
+            {
+                c.Emit(OpCodes.Ldloc, il.Body.Variables[xLoc]);
+                c.Emit(OpCodes.Ldloc, il.Body.Variables[yLoc]);
+                c.Emit(OpCodes.Ldloc, il.Body.Variables[wallLoc]);
+                c.Emit(OpCodes.Ldloc, il.Body.Variables[tileLoc]);
+                c.Emit(OpCodes.Ldloc, il.Body.Variables[uwLoc]);
+                c.Emit(OpCodes.Call, ShouldSkipWallMethod);
+                c.Emit(OpCodes.Brtrue, continueLabel);
+                patchedBlackSkip = true;
+            }
+        }
+
+        return patchedDirectCorner || patchedBlackSkip;
+    }
 
     internal static int PatchDoDrawStopwatches(ILContext il)
     {
@@ -215,6 +387,7 @@ public sealed class FastAllocHooksSystem : ModSystem
         if (!c.TryGotoNext(MoveType.Before,
                 i => i.OpCode == OpCodes.Newobj &&
                      i.Operand is MethodReference mr &&
+                     mr.Parameters.Count == 1 &&
                      mr.DeclaringType.FullName == "System.Collections.Generic.List`1<Terraria.UI.GameInterfaceLayer>"))
         {
             return false;
@@ -266,6 +439,7 @@ public sealed class FastAllocHooksSystem : ModSystem
         if (!c.TryGotoNext(MoveType.Before,
                 i => i.OpCode == OpCodes.Newobj &&
                      i.Operand is MethodReference mr &&
+                     mr.Parameters.Count == 0 &&
                      mr.DeclaringType.FullName.Contains("WeightedRandom", StringComparison.Ordinal)))
         {
             return false;

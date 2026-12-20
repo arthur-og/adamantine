@@ -26,6 +26,9 @@ public sealed class FastWeatherSystem : ModSystem
     private const float CullMarginTopPx = 360f;
     private const float CullMarginBottomPx = 120f;
 
+    private static int _lastActiveRain;
+    private static int _clearProbeTick;
+
     internal static long RainDrawn { get; private set; }
     internal static long RainCulled { get; private set; }
     internal static long RainSkippedDraw { get; private set; }
@@ -35,6 +38,7 @@ public sealed class FastWeatherSystem : ModSystem
         if (Main.dedServ)
             return;
 
+        AdamantineConfig.RefreshCachedFlags();
         ResetStats();
         On_Main.DrawRain += OnDrawRain;
     }
@@ -52,14 +56,22 @@ public sealed class FastWeatherSystem : ModSystem
         RainDrawn = 0;
         RainCulled = 0;
         RainSkippedDraw = 0;
+        _lastActiveRain = 0;
+        _clearProbeTick = 0;
     }
 
     private static void OnDrawRain(On_Main.orig_DrawRain orig, Main self)
     {
-        var cfg = AdamantineConfig.Instance;
-        if ((cfg is not null && !cfg.EnableFastWeather) || Main.spriteBatch is null || Main.rain is null)
+        if (!AdamantineConfig.FastWeatherEnabled || Main.spriteBatch is null || Main.rain is null)
         {
             orig(self);
+            return;
+        }
+
+        // Skip 600-slot rain array scan on 15/16 frames during clear weather (periodic probe catches modded rain).
+        if (!Main.raining && _lastActiveRain == 0 && (++_clearProbeTick & 15) != 0)
+        {
+            TimeLogger.DetailedDrawTime(23);
             return;
         }
 
@@ -92,6 +104,7 @@ public sealed class FastWeatherSystem : ModSystem
         Rain[] rains = Main.rain;
         int limit = Math.Min(rains.Length, Main.maxRain);
         SpriteBatch sb = Main.spriteBatch;
+        int activeRemaining = 0;
 
         for (int i = 0; i < limit; i++)
         {
@@ -109,6 +122,8 @@ public sealed class FastWeatherSystem : ModSystem
                 RainCulled++;
                 continue;
             }
+
+            activeRemaining++;
 
             // Approaching viewport (above screen edge): update physics without wasting Lighting/Draw calls.
             if (rx < drawMinX || rx > drawMaxX || ry < drawMinY || ry > drawMaxY)
@@ -163,6 +178,7 @@ public sealed class FastWeatherSystem : ModSystem
                 r.Update();
         }
 
+        _lastActiveRain = activeRemaining;
         TimeLogger.DetailedDrawTime(23);
     }
 

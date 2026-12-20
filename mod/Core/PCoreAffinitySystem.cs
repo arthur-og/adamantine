@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Adamantine.Config;
 using Terraria;
 using Terraria.ModLoader;
@@ -20,17 +21,21 @@ namespace Adamantine.Core;
 public sealed class PCoreAffinitySystem : ModSystem
 {
     private const int CpuSetBytes = 128; // 1024 CPUs (standard glibc cpu_set_t)
-    private const int ReclaimIntervalTicks = 300; // ~5s at 60 TPS
+    private const int ReclaimBaseTicks = 300; // ~5s at 60 TPS
+    private const int ReclaimMaxTicks = 3600; // ~60s backoff when stable
 
     private static volatile bool _loaded;
     private static bool _attempted;
     private static bool _pinned;
     private static int _mainTid;
     private static int _reclaimCountdown;
+    private static int _reclaimBackoffTicks = ReclaimBaseTicks;
+    private static int _reclaimRunning;
     private static byte[]? _originalMask;
     private static byte[]? _pCoreMask;
     private static byte[]? _workerMask;
     private static byte[]? _probeMask;
+    private static byte[]? _reclaimProbeMask;
     private static string _status = "Not checked";
 
     internal static string Status => _status;
@@ -87,10 +92,13 @@ public sealed class PCoreAffinitySystem : ModSystem
         _pinned = false;
         _mainTid = 0;
         _reclaimCountdown = 0;
+        _reclaimBackoffTicks = ReclaimBaseTicks;
+        _reclaimRunning = 0;
         _originalMask = null;
         _pCoreMask = null;
         _workerMask = null;
         _probeMask = new byte[CpuSetBytes];
+        _reclaimProbeMask = new byte[CpuSetBytes];
         ReleasedWorkers = 0;
         _status = OperatingSystem.IsLinux() ? "Pending main-thread tick" : "Non-Linux (skipped)";
 
@@ -107,6 +115,7 @@ public sealed class PCoreAffinitySystem : ModSystem
             return;
 
         // Re-scan immediately after world load to catch any threads spawned during world generation/loading
+        _reclaimBackoffTicks = ReclaimBaseTicks;
         _reclaimCountdown = 0;
         Main.QueueMainThreadAction(ApplyOnMainThread);
     }
@@ -133,6 +142,7 @@ public sealed class PCoreAffinitySystem : ModSystem
         _pCoreMask = null;
         _workerMask = null;
         _probeMask = null;
+        _reclaimProbeMask = null;
         _status = "Unloaded";
     }
 
@@ -154,16 +164,18 @@ public sealed class PCoreAffinitySystem : ModSystem
             TryPinCurrentThreadToPCores();
             if (_pinned)
             {
-                ReclaimInheritedWorkerAffinities();
-                _reclaimCountdown = ReclaimIntervalTicks;
+                _reclaimBackoffTicks = ReclaimBaseTicks;
+                QueueReclaimOnWorker();
+                _reclaimCountdown = _reclaimBackoffTicks;
             }
             return;
         }
 
         if (_pinned)
         {
-            ReclaimInheritedWorkerAffinities();
-            _reclaimCountdown = ReclaimIntervalTicks;
+            _reclaimBackoffTicks = ReclaimBaseTicks;
+            QueueReclaimOnWorker();
+            _reclaimCountdown = _reclaimBackoffTicks;
         }
     }
 
@@ -180,34 +192,69 @@ public sealed class PCoreAffinitySystem : ModSystem
 
         if (_pinned && --_reclaimCountdown <= 0)
         {
-            _reclaimCountdown = ReclaimIntervalTicks;
-            ReclaimInheritedWorkerAffinities();
+            _reclaimCountdown = _reclaimBackoffTicks;
+            QueueReclaimOnWorker();
         }
+    }
+
+    private static void QueueReclaimOnWorker()
+    {
+        if (!_loaded || !_pinned || Interlocked.CompareExchange(ref _reclaimRunning, 1, 0) != 0)
+            return;
+
+        ThreadPool.UnsafeQueueUserWorkItem(static _ =>
+        {
+            try
+            {
+                if (_loaded && _pinned)
+                {
+                    int moved = ReclaimInheritedWorkerAffinities();
+                    if (moved > 0)
+                    {
+                        _reclaimBackoffTicks = ReclaimBaseTicks;
+                    }
+                    else
+                    {
+                        int cur = _reclaimBackoffTicks;
+                        _reclaimBackoffTicks = cur < 900 ? 900 : Math.Min(cur * 2, ReclaimMaxTicks);
+                    }
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _reclaimRunning, 0);
+            }
+        }, null);
     }
 
     /// <summary>
     /// Moves sibling threads (.NET TP workers, GL, shader, audio, background threads) off the
     /// P-cores AND off slow LP-E cores onto the fast E-core worker mask.
-    /// Checking both _pCoreMask and _originalMask catches both newly cloned threads and
-    /// threads created before PreUpdateEntities (which otherwise land on cpu0 or LP-E cores).
+    /// Runs off the Main Thread with exponential backoff and span-based TID parsing.
     /// </summary>
-    private static void ReclaimInheritedWorkerAffinities()
+    private static int ReclaimInheritedWorkerAffinities()
     {
         byte[]? workerTarget = _workerMask ?? _originalMask;
         byte[]? orig = _originalMask;
         byte[]? pMask = _pCoreMask;
-        byte[]? probe = _probeMask;
-        if (workerTarget is null || orig is null || pMask is null || probe is null || _mainTid == 0)
-            return;
+        byte[]? probe = _reclaimProbeMask;
+        int mainTid = _mainTid;
+        if (workerTarget is null || orig is null || pMask is null || probe is null || mainTid == 0)
+            return 0;
 
         bool isolateWorkers = _workerMask is not null && !workerTarget.AsSpan().SequenceEqual(orig);
+        int moved = 0;
 
         try
         {
             foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
             {
-                string name = Path.GetFileName(entry);
-                if (!int.TryParse(name, out int tid) || tid == _mainTid)
+                if (!_loaded)
+                    break;
+
+                int slash = entry.LastIndexOf('/');
+                ReadOnlySpan<char> tidSpan = slash >= 0 ? entry.AsSpan(slash + 1) : entry.AsSpan();
+                if (!int.TryParse(tidSpan, out int tid) || tid == mainTid)
                     continue;
 
                 if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
@@ -215,10 +262,11 @@ public sealed class PCoreAffinitySystem : ModSystem
 
                 bool onPCoresOnly = probe.AsSpan().SequenceEqual(pMask);
                 bool onUnrestrictedOrig = isolateWorkers && probe.AsSpan().SequenceEqual(orig);
-                if (onPCoresOnly || onUnrestrictedOrig)
+                if ((onPCoresOnly || onUnrestrictedOrig) &&
+                    sched_setaffinity(tid, CpuSetBytes, workerTarget) == 0)
                 {
-                    if (sched_setaffinity(tid, CpuSetBytes, workerTarget) == 0)
-                        ReleasedWorkers++;
+                    ReleasedWorkers++;
+                    moved++;
                 }
             }
         }
@@ -226,6 +274,8 @@ public sealed class PCoreAffinitySystem : ModSystem
         {
             // Ignore transient thread exit races
         }
+
+        return moved;
     }
 
     private static void RestoreSiblingThreads()

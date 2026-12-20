@@ -11,7 +11,54 @@ public sealed class AdamantineConfig : ModConfig
 
     public static AdamantineConfig? Instance { get; private set; }
 
-    internal static void ClearInstance() => Instance = null;
+    // Cached hot-path flags refreshed in OnLoaded/OnChanged and /adamantine toggles
+    // to eliminate repeated static property reads inside per-tile loops.
+    internal static bool FastLightEnabled = true;
+    internal static bool FastColorSliceEnabled = true;
+    internal static bool FastPlotTileEnabled = true;
+    internal static bool FastRenderBlackEnabled = true;
+    internal static bool FastRenderWallsEnabled = true;
+    internal static bool FastLightScanEnabled = true;
+    internal static bool FastBlackSolidCullEnabled = true;
+    internal static bool FastBackgroundCullEnabled = true;
+    internal static bool FastGoreCullingEnabled = true;
+    internal static bool FastDustCullingEnabled = true;
+    internal static bool FastWeatherEnabled = true;
+
+    internal static void ClearInstance()
+    {
+        Instance = null;
+        FastLightEnabled = true;
+        FastColorSliceEnabled = true;
+        FastPlotTileEnabled = true;
+        FastRenderBlackEnabled = true;
+        FastRenderWallsEnabled = true;
+        FastLightScanEnabled = true;
+        FastBlackSolidCullEnabled = true;
+        FastBackgroundCullEnabled = true;
+        FastGoreCullingEnabled = true;
+        FastDustCullingEnabled = true;
+        FastWeatherEnabled = true;
+    }
+
+    internal static void RefreshCachedFlags()
+    {
+        AdamantineConfig? cfg = Instance;
+        if (cfg is null)
+            return;
+
+        FastLightEnabled = cfg.EnableFastLight;
+        FastColorSliceEnabled = cfg.EnableFastColorSlice;
+        FastPlotTileEnabled = cfg.EnableFastPlotTile;
+        FastRenderBlackEnabled = cfg.EnableFastRenderBlack;
+        FastRenderWallsEnabled = cfg.EnableFastRenderWalls;
+        FastLightScanEnabled = cfg.EnableFastLightScan;
+        FastBlackSolidCullEnabled = cfg.EnableFastBlackSolidCull;
+        FastBackgroundCullEnabled = cfg.EnableFastBackgroundCull;
+        FastGoreCullingEnabled = cfg.EnableFastGoreCulling;
+        FastDustCullingEnabled = cfg.EnableFastDustCulling;
+        FastWeatherEnabled = cfg.EnableFastWeather;
+    }
 
     [Header("Kernels")]
 
@@ -65,13 +112,13 @@ public sealed class AdamantineConfig : ModConfig
     [DefaultValue(false)]
     public bool SingleThreadLightScan { get; set; } = false;
 
-    [Range(1, 6)]
+    [Range(1, 16)]
     [DefaultValue(4)]
     public int SceneMetricsInterval { get; set; } = 4;
 
-    [Range(1, 6)]
-    [DefaultValue(2)]
-    public int MiniMapUpdateInterval { get; set; } = 2;
+    [Range(1, 12)]
+    [DefaultValue(4)]
+    public int MiniMapUpdateInterval { get; set; } = 4;
 
     [DefaultValue(true)]
     public bool EnableSteamPresenceFix { get; set; } = true;
@@ -104,6 +151,7 @@ public sealed class AdamantineConfig : ModConfig
     public override void OnLoaded()
     {
         Instance = this;
+        RefreshCachedFlags();
         if (NativeBridge.IsReady)
         {
             EngineHost.ReconfigureWorkers((uint)WorkerThreads);
@@ -113,6 +161,7 @@ public sealed class AdamantineConfig : ModConfig
     public override void OnChanged()
     {
         Instance = this;
+        RefreshCachedFlags();
         FastScanSystem.InvalidateCaches();
         if (NativeBridge.IsReady)
         {

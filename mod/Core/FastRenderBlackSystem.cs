@@ -7,7 +7,6 @@ using System.Runtime.InteropServices;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using ReLogic.Threading;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.GameContent.Liquid;
@@ -18,14 +17,13 @@ using Terraria.ModLoader;
 namespace Adamantine.Core;
 
 /// <summary>
-/// Optimizes Terraria.Main.DrawBlack and Terraria.Main.RenderBlack with exact vanilla parity
-/// (inspired by Not Quite Nitrate's FasterRenderBlack):
-/// - Main.RenderBlack: reuses static DepthStencilState.Default instead of allocating a new
-///   GPU DepthStencilState resource every single frame.
-/// - Main.DrawBlack: eliminates per-frame Stopwatch allocation, reads LightMap._colors directly
-///   (zero ILightingEngine virtual dispatch), and splits into:
-///     Phase A (parallelizable across E-cores via FastParallel.For): computes horizontal black runs
-///     Phase B (Main Thread only): emits SpriteBatch.Draw sequentially (100% thread-safe)
+/// Optimizes Terraria.Main.DrawBlack, Main.RenderBlack, and Main.RenderWalls with exact vanilla parity:
+/// - Main.RenderBlack / RenderWalls: reuses static DepthStencilState.Default instead of allocating a
+///   native GPU DepthStencilState resource every frame.
+/// - Main.DrawBlack: single-threaded column-major scan on P-core (eliminates FastParallel.For E-core
+///   stalls and makes both LightMap._colors and Main.tile contiguous sequential reads), checks
+///   brightness FIRST using exact integer quantization (zero Math.Floor / division per tile),
+///   defers liquidRenderer.HasFullWater to only dark borderline/water tiles, and inlines SolidTile.
 /// </summary>
 public sealed class FastRenderBlackSystem : ModSystem
 {
@@ -42,7 +40,11 @@ public sealed class FastRenderBlackSystem : ModSystem
         }
     }
 
-    private const int ParallelMinRows = 24;
+    private const float WaterBrightnessThreshold = 0.019607844f;
+
+    private static readonly int WaterGeQ = FindMinQuantizedAtLeast(WaterBrightnessThreshold);
+    private static readonly int WaterGtQ = FindMinQuantizedGreater(WaterBrightnessThreshold);
+    private static readonly int UnderworldLimitQ = FindMaxQuantizedUnder(0.2f);
 
     private static Action<Main, bool>? _callDrawBlack;
     private static Action<Main>? _callDrawWalls;
@@ -50,25 +52,7 @@ public sealed class FastRenderBlackSystem : ModSystem
     private static bool _sunkenSeaMissing;
     private static BlackSpan[] _spans = Array.Empty<BlackSpan>();
     private static int[] _rowSpanCounts = Array.Empty<int>();
-
-    // Cached per-frame immutable context for the FastParallel.For delegate (zero closure alloc)
-    private static Rectangle _ctxArea;
-    private static Vector3[] _ctxColors = Array.Empty<Vector3>();
-    private static int _ctxMapHeight;
-    private static float _ctxGlobalBrightness;
-    private static float _ctxBaseLightLimit;
-    private static int _ctxUnderworldLayer;
-    private static double _ctxWorldSurface;
-    private static int _ctxStartX;
-    private static int _ctxEndX;
-    private static int _ctxStartY;
-    private static int _ctxMaxSpansPerRow;
-    private static bool _ctxLiquidEdgeActive;
-    private static bool _ctxShowInvis;
-    private static bool _ctxDrawToScreen;
-    private static LiquidRenderer? _ctxLiquidRenderer;
-
-    private static readonly ParallelForAction ComputeRowRangeAction = ComputeRowRange;
+    private static int[] _runStart = Array.Empty<int>();
 
     internal static long DrawBlackFrames { get; private set; }
     internal static long DrawBlackParallelFrames { get; private set; }
@@ -84,6 +68,7 @@ public sealed class FastRenderBlackSystem : ModSystem
             return;
 
         ResetStats();
+        AdamantineConfig.RefreshCachedFlags();
         LightMapAccess.EnsureInitialized();
 
         MethodInfo? drawBlackMethod = typeof(Main).GetMethod(
@@ -150,8 +135,7 @@ public sealed class FastRenderBlackSystem : ModSystem
         _sunkenSeaMissing = false;
         _spans = Array.Empty<BlackSpan>();
         _rowSpanCounts = Array.Empty<int>();
-        _ctxColors = Array.Empty<Vector3>();
-        _ctxLiquidRenderer = null;
+        _runStart = Array.Empty<int>();
     }
 
     internal static void ResetStats()
@@ -165,10 +149,41 @@ public sealed class FastRenderBlackSystem : ModSystem
         PeakDrawBlackMs = 0.0;
     }
 
+    internal static int FindMaxQuantizedUnder(float limit)
+    {
+        if (limit < 0f)
+            return int.MinValue;
+        for (int k = 255; k >= 0; k--)
+        {
+            if ((float)k / 255f <= limit)
+                return k;
+        }
+        return -1;
+    }
+
+    private static int FindMinQuantizedAtLeast(float threshold)
+    {
+        for (int k = 0; k <= 255; k++)
+        {
+            if ((float)k / 255f >= threshold)
+                return k;
+        }
+        return 256;
+    }
+
+    private static int FindMinQuantizedGreater(float threshold)
+    {
+        for (int k = 0; k <= 255; k++)
+        {
+            if ((float)k / 255f > threshold)
+                return k;
+        }
+        return 256;
+    }
+
     private static void OnRenderBlack(On_Main.orig_RenderBlack orig, Main self)
     {
-        var cfg = AdamantineConfig.Instance;
-        if ((cfg is not null && !cfg.EnableFastRenderBlack) || _callDrawBlack is null)
+        if (!AdamantineConfig.FastRenderBlackEnabled || _callDrawBlack is null)
         {
             orig(self);
             return;
@@ -177,9 +192,6 @@ public sealed class FastRenderBlackSystem : ModSystem
         if (Main.drawToScreen)
             return;
 
-        // Identical to vanilla Main.RenderBlack(), except reusing DepthStencilState.Default
-        // (verified bit-identical to new DepthStencilState { DepthBufferEnable = true } in FNA)
-        // to eliminate a native GraphicsResource allocation + GC finalizer every frame.
         GraphicsDevice gd = self.GraphicsDevice;
         gd.SetRenderTarget(self.blackTarget);
         gd.DepthStencilState = DepthStencilState.Default;
@@ -194,8 +206,7 @@ public sealed class FastRenderBlackSystem : ModSystem
 
     private static void OnRenderWalls(On_Main.orig_RenderWalls orig, Main self)
     {
-        var cfg = AdamantineConfig.Instance;
-        if ((cfg is not null && !cfg.EnableFastRenderWalls) || _callDrawWalls is null)
+        if (!AdamantineConfig.FastRenderWallsEnabled || _callDrawWalls is null)
         {
             orig(self);
             return;
@@ -204,9 +215,6 @@ public sealed class FastRenderBlackSystem : ModSystem
         if (Main.drawToScreen)
             return;
 
-        LightMapAccess.InvalidateGridCache();
-        // Identical to vanilla Main.RenderWalls(), except reusing static DepthStencilState.Default
-        // instead of allocating a native GraphicsResource every frame.
         GraphicsDevice gd = self.GraphicsDevice;
         gd.SetRenderTarget(self.wallTarget);
         gd.DepthStencilState = DepthStencilState.Default;
@@ -238,12 +246,13 @@ public sealed class FastRenderBlackSystem : ModSystem
 
     private static void OnDrawBlack(On_Main.orig_DrawBlack orig, Main self, bool force)
     {
-        var cfg = AdamantineConfig.Instance;
-        if ((cfg is not null && !cfg.EnableFastRenderBlack) ||
+        if (!AdamantineConfig.FastRenderBlackEnabled ||
             _sunkenSeaMissing ||
             (_sunkenSeaBiome is not null && Main.BackgroundEnabled && Main.LocalPlayer?.InModBiome(_sunkenSeaBiome) == true) ||
             Main.spriteBatch is null ||
-            !LightMapAccess.TryGetActiveGrid(out Rectangle area, out Vector3[] colors, out int mapHeight))
+            !LightMapAccess.TryGetActiveGridFast(
+                out int ax, out int ay, out int aw, out int ah, out _, out _,
+                out Vector3[] colors, out int mapHeight))
         {
             orig(self, force);
             return;
@@ -260,7 +269,6 @@ public sealed class FastRenderBlackSystem : ModSystem
             return;
         }
 
-        LightMapAccess.InvalidateGridCache();
         long t0 = Stopwatch.GetTimestamp();
 
         bool drawToScreen = Main.drawToScreen;
@@ -313,7 +321,7 @@ public sealed class FastRenderBlackSystem : ModSystem
 
         if (startY >= endY || startX >= endX)
         {
-            RecordTime(t0, usedParallel: false, spans: 0);
+            RecordTime(t0, spans: 0);
             return;
         }
 
@@ -332,33 +340,154 @@ public sealed class FastRenderBlackSystem : ModSystem
         int maxSpansPerRow = (colCount + 1) / 2 + 1;
         EnsureBuffers(rowCount, maxSpansPerRow);
 
-        _ctxArea = area;
-        _ctxColors = colors;
-        _ctxMapHeight = mapHeight;
-        _ctxGlobalBrightness = Lighting.GlobalBrightness;
-        _ctxBaseLightLimit = lightLimit;
-        _ctxUnderworldLayer = underworldLayer;
-        _ctxWorldSurface = worldSurface;
-        _ctxStartX = startX;
-        _ctxEndX = endX;
-        _ctxStartY = startY;
-        _ctxMaxSpansPerRow = maxSpansPerRow;
-        _ctxLiquidEdgeActive = LiquidEdgeRenderer.Active;
-        _ctxShowInvis = Main.ShouldShowInvisibleWalls();
-        _ctxDrawToScreen = drawToScreen;
-        _ctxLiquidRenderer = liquidRenderer;
+        BlackSpan[] spans = _spans;
+        int[] rowCounts = _rowSpanCounts;
+        int[] runStart = _runStart;
+        Array.Clear(rowCounts, 0, rowCount);
+        Array.Fill(runStart, -1, 0, rowCount);
 
-        // Phase A: compute horizontal black run spans (parallel across E-cores when large)
-        bool useParallel = rowCount >= ParallelMinRows &&
-                           !(cfg?.SingleThreadLightScan ?? false) &&
-                           !FastParallel.ForceTasksOnCallingThread;
-        if (useParallel)
+        float gb = Lighting.GlobalBrightness;
+        int baseLimitQ = FindMaxQuantizedUnder(lightLimit);
+        int uwLimitQ = UnderworldLimitQ;
+        int waterGeQ = WaterGeQ;
+        int waterGtQ = WaterGtQ;
+        bool liquidEdgeActive = LiquidEdgeRenderer.Active;
+        bool showInvis = Main.ShouldShowInvisibleWalls();
+        bool[] tileBlockLight = Main.tileBlockLight;
+        bool[] tileSolid = Main.tileSolid;
+        bool[] tileSolidTop = Main.tileSolidTop;
+        bool[] wallTransparent = WallID.Sets.Transparent;
+        ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
+
+        // Phase A: single-threaded column-major scan on P-core.
+        // Both LightMap._colors and Main.tile are column-major, so every read is sequential.
+        // Checking brightness FIRST avoids touching Main.tile or HasFullWater on all lit tiles.
+        for (int x = startX; x < endX; x++)
         {
-            FastParallel.For(0, rowCount, ComputeRowRangeAction);
+            int lx = x - ax;
+            bool xInArea = (uint)lx < (uint)aw;
+            int colOffset = lx * mapHeight - ay;
+
+            for (int r = 0; r < rowCount; r++)
+            {
+                int y = startY + r;
+                bool isUnderworld = y >= underworldLayer;
+                int rowLimitQ = isUnderworld ? uwLimitQ : baseLimitQ;
+
+                int q = 0;
+                if (xInArea && (uint)(y - ay) < (uint)ah)
+                {
+                    Vector3 c = Unsafe.Add(ref cBase, colOffset + y);
+                    if (c.X != 0f || c.Y != 0f || c.Z != 0f)
+                    {
+                        float scaled = (gb * (c.X + c.Y + c.Z) / 3f) * 255f;
+                        q = scaled >= 0f ? (int)scaled : (int)MathF.Floor(scaled);
+                    }
+                }
+
+                if (q > rowLimitQ)
+                {
+                    int open = runStart[r];
+                    if (open >= 0)
+                    {
+                        spans[r * maxSpansPerRow + rowCounts[r]++] = new BlackSpan(open, x - open);
+                        runStart[r] = -1;
+                    }
+                    continue;
+                }
+
+                Tile tile = Main.tile[x, y];
+                bool hasFullWater = false;
+                bool waterChecked = false;
+
+                if (liquidEdgeActive && q >= waterGeQ)
+                {
+                    hasFullWater = liquidRenderer.HasFullWater(x, y);
+                    waterChecked = true;
+                    if (hasFullWater &&
+                        (q >= waterGtQ || tile.Slope != SlopeType.Solid || tile.IsHalfBlock))
+                    {
+                        int open = runStart[r];
+                        if (open >= 0)
+                        {
+                            spans[r * maxSpansPerRow + rowCounts[r]++] = new BlackSpan(open, x - open);
+                            runStart[r] = -1;
+                        }
+                        continue;
+                    }
+                }
+
+                byte liquid = tile.LiquidAmount;
+                bool isSolid = false;
+                bool tileActive = tile.HasTile;
+                int tt = 0;
+                if (tileActive)
+                {
+                    tt = tile.TileType;
+                    if ((uint)tt < (uint)tileSolid.Length && !tile.IsActuated && tileSolid[tt] &&
+                        ((uint)tt >= (uint)tileSolidTop.Length || !tileSolidTop[tt]))
+                    {
+                        isSolid = true;
+                    }
+                }
+
+                bool isDark = (!isUnderworld && liquid < 250) || isSolid || (liquid >= 200 && q == 0);
+                if (!isDark)
+                {
+                    int open = runStart[r];
+                    if (open >= 0)
+                    {
+                        spans[r * maxSpansPerRow + rowCounts[r]++] = new BlackSpan(open, x - open);
+                        runStart[r] = -1;
+                    }
+                    continue;
+                }
+
+                bool opaqueTile = tileActive && (uint)tt < (uint)tileBlockLight.Length && tileBlockLight[tt] &&
+                                  (!tile.IsTileInvisible || showInvis);
+                int wt = tile.WallType;
+                bool opaqueWall = (uint)wt < (uint)wallTransparent.Length && !wallTransparent[wt] &&
+                                  (!tile.IsWallInvisible || showInvis);
+                if (!opaqueWall && !opaqueTile)
+                {
+                    int open = runStart[r];
+                    if (open >= 0)
+                    {
+                        spans[r * maxSpansPerRow + rowCounts[r]++] = new BlackSpan(open, x - open);
+                        runStart[r] = -1;
+                    }
+                    continue;
+                }
+
+                if (!drawToScreen && wt == 0 && !tile.IsHalfBlock && (double)y > worldSurface)
+                {
+                    if (!waterChecked)
+                        hasFullWater = liquidRenderer.HasFullWater(x, y);
+                    if (hasFullWater)
+                    {
+                        int open = runStart[r];
+                        if (open >= 0)
+                        {
+                            spans[r * maxSpansPerRow + rowCounts[r]++] = new BlackSpan(open, x - open);
+                            runStart[r] = -1;
+                        }
+                        continue;
+                    }
+                }
+
+                if (runStart[r] < 0)
+                    runStart[r] = x;
+            }
         }
-        else
+
+        // Flush any runs open at endX
+        for (int r = 0; r < rowCount; r++)
         {
-            ComputeRowRange(0, rowCount, null);
+            int open = runStart[r];
+            if (open >= 0)
+            {
+                spans[r * maxSpansPerRow + rowCounts[r]++] = new BlackSpan(open, endX - open);
+            }
         }
 
         // Phase B (Main Thread only): emit SpriteBatch.Draw sequentially in exact vanilla order
@@ -366,8 +495,6 @@ public sealed class FastRenderBlackSystem : ModSystem
         float offsetX = -Main.screenPosition.X + zero.X;
         float offsetY = -Main.screenPosition.Y + zero.Y;
         Color black = Color.Black;
-        BlackSpan[] spans = _spans;
-        int[] rowCounts = _rowSpanCounts;
         long totalSpans = 0;
 
         for (int r = 0; r < rowCount; r++)
@@ -391,10 +518,10 @@ public sealed class FastRenderBlackSystem : ModSystem
             }
         }
 
-        RecordTime(t0, useParallel, totalSpans);
+        RecordTime(t0, totalSpans);
     }
 
-    private static void RecordTime(long t0, bool usedParallel, long spans)
+    private static void RecordTime(long t0, long spans)
     {
         double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
         TimeLogger.DrawTime(5, ms);
@@ -403,8 +530,6 @@ public sealed class FastRenderBlackSystem : ModSystem
         AvgDrawBlackMs = DrawBlackFrames == 0 ? ms : AvgDrawBlackMs * 0.95 + ms * 0.05;
         if (ms > PeakDrawBlackMs)
             PeakDrawBlackMs = ms;
-        if (usedParallel)
-            DrawBlackParallelFrames++;
         DrawBlackSpans += spans;
         DrawBlackFrames++;
     }
@@ -416,114 +541,8 @@ public sealed class FastRenderBlackSystem : ModSystem
             _spans = new BlackSpan[needed];
         if (_rowSpanCounts.Length < rowCount)
             _rowSpanCounts = new int[rowCount];
-    }
-
-    private static void ComputeRowRange(int fromInclusive, int toExclusive, object? context)
-    {
-        Rectangle area = _ctxArea;
-        int ax = area.X;
-        int ay = area.Y;
-        int aw = area.Width;
-        int ah = area.Height;
-        int mapHeight = _ctxMapHeight;
-        float gb = _ctxGlobalBrightness;
-        float baseLightLimit = _ctxBaseLightLimit;
-        int underworldLayer = _ctxUnderworldLayer;
-        double worldSurface = _ctxWorldSurface;
-        int startX = _ctxStartX;
-        int endX = _ctxEndX;
-        int startY = _ctxStartY;
-        int maxSpansPerRow = _ctxMaxSpansPerRow;
-        bool liquidEdgeActive = _ctxLiquidEdgeActive;
-        bool showInvis = _ctxShowInvis;
-        bool drawToScreen = _ctxDrawToScreen;
-        LiquidRenderer liquidRenderer = _ctxLiquidRenderer!;
-        bool[] tileBlockLight = Main.tileBlockLight;
-        bool[] wallTransparent = WallID.Sets.Transparent;
-        ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(_ctxColors);
-        BlackSpan[] spans = _spans;
-        int[] rowCounts = _rowSpanCounts;
-
-        for (int r = fromInclusive; r < toExclusive; r++)
-        {
-            int y = startY + r;
-            bool isUnderworld = y >= underworldLayer;
-            float rowLimit = isUnderworld ? 0.2f : baseLightLimit;
-            int ly = y - ay;
-            bool yInArea = (uint)ly < (uint)ah;
-            int rowBase = r * maxSpansPerRow;
-            int spanCount = 0;
-
-            for (int x = startX; x < endX; x++)
-            {
-                int runStart = x;
-                while (x < endX)
-                {
-                    Tile tile = Main.tile[x, y];
-                    float brightness = 0f;
-                    if (yInArea)
-                    {
-                        int lx = x - ax;
-                        if ((uint)lx < (uint)aw)
-                        {
-                            Vector3 c = Unsafe.Add(ref cBase, lx * mapHeight + ly);
-                            // Exact vanilla Lighting.Brightness operation order for bit-exact Floor() parity
-                            brightness = gb * (c.X + c.Y + c.Z) / 3f;
-                        }
-                    }
-
-                    // Exact vanilla quantization: Math.Floor(brightness * 255f) / 255f
-                    brightness = (float)Math.Floor(brightness * 255f) / 255f;
-
-                    bool hasFullWater = false;
-                    bool waterChecked = false;
-                    if (liquidEdgeActive)
-                    {
-                        hasFullWater = liquidRenderer.HasFullWater(x, y);
-                        waterChecked = true;
-                        if (hasFullWater)
-                        {
-                            if ((tile.Slope != SlopeType.Solid || tile.IsHalfBlock) && brightness >= 0.019607844f)
-                                break;
-                            if (brightness > 0.019607844f)
-                                break;
-                        }
-                    }
-
-                    byte liquid = tile.LiquidAmount;
-                    bool isDark = brightness <= rowLimit &&
-                                  ((!isUnderworld && liquid < 250) ||
-                                   WorldGen.SolidTile(tile) ||
-                                   (liquid >= 200 && brightness == 0f));
-
-                    if (!isDark)
-                        break;
-
-                    bool opaqueTile = tile.HasTile && tileBlockLight[tile.TileType] && (!tile.IsTileInvisible || showInvis);
-                    bool opaqueWall = !wallTransparent[tile.WallType] && (!tile.IsWallInvisible || showInvis);
-                    if (!opaqueWall && !opaqueTile)
-                        break;
-
-                    if (!drawToScreen)
-                    {
-                        if (!waterChecked)
-                            hasFullWater = liquidRenderer.HasFullWater(x, y);
-                        if (hasFullWater && tile.WallType == 0 && !tile.IsHalfBlock && (double)y > worldSurface)
-                            break;
-                    }
-
-                    x++;
-                }
-
-                int len = x - runStart;
-                if (len > 0)
-                {
-                    spans[rowBase + spanCount++] = new BlackSpan(runStart, len);
-                }
-            }
-
-            rowCounts[r] = spanCount;
-        }
+        if (_runStart.Length < rowCount)
+            _runStart = new int[rowCount];
     }
 
     /// <summary>
@@ -547,5 +566,48 @@ public sealed class FastRenderBlackSystem : ModSystem
                 outSpans[spanCount++] = new BlackSpan(startX + runStart, len);
         }
         return spanCount;
+    }
+
+    /// <summary>
+    /// Pure column-major span helper exposed for parity testing against row-major span output.
+    /// </summary>
+    internal static void ComputeSpansColumnMajorTest(
+        ReadOnlySpan<byte> gridDarkOpaque,
+        int startX,
+        int colCount,
+        int rowCount,
+        Span<BlackSpan> outSpans,
+        Span<int> outCounts,
+        int maxSpansPerRow)
+    {
+        Span<int> openRun = stackalloc int[rowCount];
+        openRun.Fill(-1);
+        outCounts.Slice(0, rowCount).Clear();
+
+        for (int c = 0; c < colCount; c++)
+        {
+            int x = startX + c;
+            int colBase = c * rowCount;
+            for (int r = 0; r < rowCount; r++)
+            {
+                if (gridDarkOpaque[colBase + r] != 0)
+                {
+                    if (openRun[r] < 0)
+                        openRun[r] = x;
+                }
+                else if (openRun[r] >= 0)
+                {
+                    outSpans[r * maxSpansPerRow + outCounts[r]++] = new BlackSpan(openRun[r], x - openRun[r]);
+                    openRun[r] = -1;
+                }
+            }
+        }
+
+        int endX = startX + colCount;
+        for (int r = 0; r < rowCount; r++)
+        {
+            if (openRun[r] >= 0)
+                outSpans[r * maxSpansPerRow + outCounts[r]++] = new BlackSpan(openRun[r], endX - openRun[r]);
+        }
     }
 }

@@ -1,8 +1,14 @@
 #nullable enable
 using System;
+using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
+using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.DataStructures;
 using Terraria.GameContent.Drawing;
@@ -13,25 +19,48 @@ using Terraria.ModLoader;
 namespace Adamantine.Core;
 
 /// <summary>
-/// Culls strictly vanilla, pitch-black (RGB=0), 4-side-occluded solid tiles in
-/// TileDrawing.DrawSingleTile (solidLayer == true).
+/// Culls strictly vanilla, pitch-black (RGB=0), 4-side-occluded solid tiles during the solid pass
+/// of TileDrawing.Draw.
 ///
-/// Vanilla DrawSingleTile never checks tileLight == (0,0,0) before running GetTileDrawData
-/// (13.3 KB), GetTileDrawTexture, outline/glow checks, and SpriteBatch/TileBatch submission.
-/// On underground/desert/dungeon screens (~70-85% pitch-black), this skips thousands of
-/// completely invisible dirt/stone/brick tiles while guaranteeing zero transparent edge silhouettes
-/// and zero interference with modded tiles, glowmasks, fullbright coating, or player highlights.
+/// Primary path (zero trampoline): in-place ILHook right after TileDrawing.IsTileDrawLayerSolid
+/// inside TileDrawing.Draw checks LightMap._colors FIRST (3 cycles on lit tiles, zero TileData
+/// reads) and skips DrawTile_LiquidBehindTile, TileLoader.PreDraw, the 50-way switch, DrawSingleTile
+/// (including Calamity's GlowMaskTileRender), and TileLoader.PostDraw when zero GlobalTile draw
+/// hooks are registered.
+/// Fallback path: On_TileDrawing.DrawSingleTile (also LightMap-first) if any GlobalTile overrides
+/// PreDraw/PostDraw or if the ILHook fails to match.
 /// </summary>
 public sealed class FastBlackSolidCullSystem : ModSystem
 {
     private const uint PitchBlackPacked = 0xFF000000u;
 
+    private static readonly MethodInfo? ShouldSkipMethod =
+        typeof(FastBlackSolidCullSystem).GetMethod(nameof(ShouldSkipSolidTileInDraw), BindingFlags.Static | BindingFlags.Public);
+
+    private static ILHook? _tileDrawCullHook;
+    private static bool _drawSingleTileHooked;
+    private static bool _zeroGlobalTileDrawHooks;
+    private static bool _ilPatchApplied;
+
     private static bool[]? _cullableType;
     private static bool[]? _opaqueNeighborType;
     private static int _vanillaTileCount;
-    private static bool _frameGuardInitialized;
-    private static bool _canCullThisFrame;
 
+    // Hoisted per-pass state (populated in OnPreDrawTiles for zero per-tile config/grid overhead)
+    private static bool _passSolidActive;
+    private static bool _canCullThisFrame;
+    private static bool _frameGuardInitialized;
+    private static int _passAx;
+    private static int _passAy;
+    private static int _passAw;
+    private static int _passAh;
+    private static Vector3[]? _passColors;
+    private static int _passMapH;
+    private static float _passGb;
+    private static int _passMaxX2;
+    private static int _passMaxY2;
+
+    internal static bool TileDrawIlCullActive => _ilPatchApplied && _zeroGlobalTileDrawHooks;
     internal static long CulledTiles { get; private set; }
     internal static long DrawnTiles { get; private set; }
 
@@ -41,13 +70,40 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             return;
 
         ResetStats();
+        AdamantineConfig.RefreshCachedFlags();
+        LightMapAccess.EnsureInitialized();
         _cullableType = null;
         _opaqueNeighborType = null;
         _vanillaTileCount = TileID.Count;
-        _frameGuardInitialized = false;
+        _zeroGlobalTileDrawHooks = false;
+        _ilPatchApplied = false;
+        _drawSingleTileHooked = false;
+        _passSolidActive = false;
         _canCullThisFrame = false;
+        _frameGuardInitialized = false;
+        _passColors = null;
+
         On_TileDrawing.PreDrawTiles += OnPreDrawTiles;
-        On_TileDrawing.DrawSingleTile += OnDrawSingleTile;
+
+        MethodInfo? drawMethod = typeof(TileDrawing).GetMethod("Draw", BindingFlags.Instance | BindingFlags.Public);
+        if (drawMethod is not null)
+        {
+            try
+            {
+                _tileDrawCullHook = new ILHook(drawMethod, static il => _ilPatchApplied = PatchTileDrawSolidCull(il));
+            }
+            catch (Exception ex)
+            {
+                Mod.Logger.Warn($"[Adamantine] Could not IL-patch TileDrawing.Draw solid cull: {ex.Message}");
+                _ilPatchApplied = false;
+            }
+        }
+
+        if (!_ilPatchApplied)
+        {
+            On_TileDrawing.DrawSingleTile += OnDrawSingleTile;
+            _drawSingleTileHooked = true;
+        }
     }
 
     public override void PostSetupContent()
@@ -56,6 +112,14 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             return;
 
         BuildLookupTables();
+        _zeroGlobalTileDrawHooks = CheckZeroGlobalTileDrawHooks();
+
+        // Only attach the per-tile DrawSingleTile detour if the zero-trampoline ILHook cannot run.
+        if (!TileDrawIlCullActive && !_drawSingleTileHooked)
+        {
+            On_TileDrawing.DrawSingleTile += OnDrawSingleTile;
+            _drawSingleTileHooked = true;
+        }
     }
 
     public override void Unload()
@@ -63,12 +127,88 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         if (!Main.dedServ)
         {
             On_TileDrawing.PreDrawTiles -= OnPreDrawTiles;
-            On_TileDrawing.DrawSingleTile -= OnDrawSingleTile;
+            if (_drawSingleTileHooked)
+            {
+                On_TileDrawing.DrawSingleTile -= OnDrawSingleTile;
+                _drawSingleTileHooked = false;
+            }
+            _tileDrawCullHook?.Dispose();
+            _tileDrawCullHook = null;
         }
+
+        _ilPatchApplied = false;
+        _zeroGlobalTileDrawHooks = false;
         _cullableType = null;
         _opaqueNeighborType = null;
-        _frameGuardInitialized = false;
+        _passSolidActive = false;
         _canCullThisFrame = false;
+        _frameGuardInitialized = false;
+        _passColors = null;
+    }
+
+    private static bool CheckZeroGlobalTileDrawHooks()
+    {
+        try
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            FieldInfo? preField = typeof(TileLoader).GetField("HookPreDraw", flags);
+            FieldInfo? postField = typeof(TileLoader).GetField("HookPostDraw", flags);
+            if (preField?.GetValue(null) is Array pre && postField?.GetValue(null) is Array post)
+            {
+                return pre.Length == 0 && post.Length == 0;
+            }
+        }
+        catch
+        {
+            // Fail safe: fall back to DrawSingleTile detour.
+        }
+        return false;
+    }
+
+    internal static bool PatchTileDrawSolidCull(ILContext il)
+    {
+        if (ShouldSkipMethod is null)
+            return false;
+
+        var c = new ILCursor(il);
+        int xLoc = -1;
+        int yLoc = -1;
+        int tileLoc = -1;
+
+        // Locate Tilemap.get_Item(x, y) -> stloc tileLoc and capture x/y local indices dynamically.
+        if (!c.TryGotoNext(MoveType.Before,
+                i => i.MatchLdloc(out xLoc),
+                i => i.MatchLdloc(out yLoc),
+                i => i.OpCode == OpCodes.Call &&
+                     i.Operand is MethodReference mr &&
+                     mr.Name == "get_Item" &&
+                     mr.DeclaringType.FullName == "Terraria.Tilemap",
+                i => i.MatchStloc(out tileLoc)))
+        {
+            return false;
+        }
+
+        // Advance to IsTileDrawLayerSolid(...) followed by ldarg.1 (solidLayer) and bne.un continueLabel.
+        ILLabel? continueLabel = null;
+        if (!c.TryGotoNext(MoveType.After,
+                i => i.OpCode == OpCodes.Call &&
+                     i.Operand is MethodReference mr &&
+                     mr.Name == "IsTileDrawLayerSolid",
+                i => i.MatchLdarg(1),
+                i => i.MatchBneUn(out continueLabel)) ||
+            continueLabel is null)
+        {
+            return false;
+        }
+
+        // Emit directly after bne.un (verified 0 incoming branches into this spot in tModLoader.dll).
+        c.Emit(OpCodes.Ldarg_1);
+        c.Emit(OpCodes.Ldloc, il.Body.Variables[xLoc]);
+        c.Emit(OpCodes.Ldloc, il.Body.Variables[yLoc]);
+        c.Emit(OpCodes.Ldloc, il.Body.Variables[tileLoc]);
+        c.Emit(OpCodes.Call, ShouldSkipMethod);
+        c.Emit(OpCodes.Brtrue, continueLabel);
+        return true;
     }
 
     private static void OnPreDrawTiles(
@@ -78,8 +218,33 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         bool forRenderTargets,
         bool intoRenderTargets)
     {
-        _canCullThisFrame = ComputeCanCullThisFrame();
+        bool canCull = ComputeCanCullThisFrame();
+        _canCullThisFrame = canCull;
         _frameGuardInitialized = true;
+
+        Vector3[] colors = null!;
+        bool active = solidLayer &&
+                      canCull &&
+                      AdamantineConfig.FastBlackSolidCullEnabled &&
+                      _cullableType is not null &&
+                      _opaqueNeighborType is not null &&
+                      LightMapAccess.TryGetActiveGridFast(
+                          out _passAx, out _passAy, out _passAw, out _passAh, out _, out _,
+                          out colors, out _passMapH);
+
+        _passSolidActive = active;
+        if (active)
+        {
+            _passColors = colors;
+            _passGb = Lighting.GlobalBrightness;
+            _passMaxX2 = Main.maxTilesX - 2;
+            _passMaxY2 = Main.maxTilesY - 2;
+        }
+        else
+        {
+            _passColors = null;
+        }
+
         orig(self, solidLayer, forRenderTargets, intoRenderTargets);
     }
 
@@ -141,6 +306,56 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         _opaqueNeighborType = opaqueNeighbor;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool ShouldSkipSolidTileInDraw(bool solidLayer, int x, int y, Tile tile)
+    {
+        if (!solidLayer || !_passSolidActive || !_zeroGlobalTileDrawHooks)
+            return false;
+
+        Vector3[]? colors = _passColors;
+        if (colors is null)
+            return false;
+
+        // LightMap-FIRST check: rejects lit tiles in ~3 cycles with zero TileData reads.
+        int lx = x - _passAx;
+        int ly = y - _passAy;
+        if ((uint)lx >= (uint)_passAw || (uint)ly >= (uint)_passAh)
+            return false;
+
+        ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
+        if (!LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _passMapH, _passGb))
+            return false;
+
+        if ((uint)(x - 1) >= (uint)_passMaxX2 || (uint)(y - 1) >= (uint)_passMaxY2)
+            return false;
+
+        bool[]? cullable = _cullableType;
+        bool[]? opaque = _opaqueNeighborType;
+        if (cullable is null || opaque is null)
+            return false;
+
+        int type = tile.TileType;
+        if ((uint)type >= (uint)_vanillaTileCount || !cullable[type])
+            return false;
+
+        if (tile.IsActuated ||
+            tile.IsTileInvisible ||
+            tile.IsTileFullbright ||
+            tile.IsHalfBlock ||
+            tile.Slope != SlopeType.Solid ||
+            tile.LiquidAmount != 0)
+            return false;
+
+        if (!IsOpaqueFullBlock(Main.tile[x - 1, y], opaque) ||
+            !IsOpaqueFullBlock(Main.tile[x + 1, y], opaque) ||
+            !IsOpaqueFullBlock(Main.tile[x, y - 1], opaque) ||
+            !IsOpaqueFullBlock(Main.tile[x, y + 1], opaque))
+            return false;
+
+        CulledTiles++;
+        return true;
+    }
+
     private static void OnDrawSingleTile(
         On_TileDrawing.orig_DrawSingleTile orig,
         TileDrawing self,
@@ -152,10 +367,9 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         int tileX,
         int tileY)
     {
-        var cfg = AdamantineConfig.Instance;
         if (solidLayer &&
+            AdamantineConfig.FastBlackSolidCullEnabled &&
             _canCullThisFrame &&
-            (cfg is null || cfg.EnableFastBlackSolidCull) &&
             ShouldCullOccludedBlackTile(tileX, tileY))
         {
             CulledTiles++;
@@ -175,6 +389,25 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool ShouldCullOccludedBlackTile(int x, int y)
     {
+        Vector3[]? colors = _passColors;
+        if (_passSolidActive && colors is not null)
+        {
+            int lx = x - _passAx;
+            int ly = y - _passAy;
+            if ((uint)lx >= (uint)_passAw || (uint)ly >= (uint)_passAh)
+                return false;
+
+            ref Vector3 cBase = ref MemoryMarshal.GetArrayDataReference(colors);
+            if (!LightMapAccess.IsTilePitchBlack(ref cBase, lx, ly, _passMapH, _passGb))
+                return false;
+        }
+        else
+        {
+            Color c = Lighting.GetColor(x, y);
+            if ((c.PackedValue & 0x00FFFFFFu) != 0u)
+                return false;
+        }
+
         bool[]? cullable = _cullableType;
         bool[]? opaque = _opaqueNeighborType;
         if (cullable is null || opaque is null)
@@ -200,14 +433,6 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             tile.LiquidAmount != 0)
             return false;
 
-        // Check tile light before reading 4 cardinal neighbors: in lit biomes (e.g. Glowing Mushroom),
-        // most Mud/Stone blocks are non-black and exit immediately without 4 extra Tilemap lookups.
-        Color c = Lighting.GetColor(x, y);
-        if ((c.PackedValue & 0x00FFFFFFu) != 0u)
-            return false;
-
-        // Require all 4 cardinal neighbors to be opaque full blocks so no edge silhouette
-        // against sky or lit walls can ever turn transparent.
         return IsOpaqueFullBlock(Main.tile[x - 1, y], opaque) &&
                IsOpaqueFullBlock(Main.tile[x + 1, y], opaque) &&
                IsOpaqueFullBlock(Main.tile[x, y - 1], opaque) &&

@@ -934,11 +934,51 @@ internal static unsafe class HeadlessTestSuite
             var swFast = Stopwatch.StartNew();
             for (int i = 0; i < iters; i++)
             {
-                LightMapAccess.TryGetActiveGrid(out Rectangle a, out Vector3[] c, out int mh);
-                FastColorSliceSystem.FillCornerColors(90 + (i & 31), 110 + (i & 15), out VertexColors v, 1f, a, c, mh, Lighting.GlobalBrightness);
+                LightMapAccess.TryGetActiveGridFast(
+                    out int ax, out int ay, out int aw, out int ah, out int awM2, out int ahM2,
+                    out Vector3[] c, out int mh);
+                FastColorSliceSystem.FillCornerColorsFlat(
+                    90 + (i & 31), 110 + (i & 15), out VertexColors v, 1f, ax, ay, aw, ah, awM2, ahM2, c, mh, Lighting.GlobalBrightness);
                 sink += v.TopLeftColor.PackedValue;
             }
             swFast.Stop();
+
+            // Verify gb == 1f specialization + all-zero 3x3 fast-path + TryGetActiveGridFast + IsTilePitchBlack
+            Lighting.GlobalBrightness = 1f;
+            var slicesFast = new Color[9];
+            var slicesVan = new Color[9];
+            foreach (var (tx, ty) in new[] { (90, 110), (100, 120), (110, 130) })
+            {
+                Lighting.GetColor9Slice(tx, ty, ref slicesVan);
+                FastColorSliceSystem.GetColor9SliceDirect(tx, ty, ref slicesFast);
+                for (int k = 0; k < 9; k++)
+                {
+                    if (slicesFast[k].PackedValue != slicesVan[k].PackedValue)
+                    {
+                        Console.WriteLine($"  FAIL: GetColor9SliceDirect(gb=1f) mismatch at ({tx},{ty})[{k}]");
+                        return false;
+                    }
+                }
+                Lighting.GetColor4Slice(tx, ty, ref slicesVan);
+                FastColorSliceSystem.GetColor4SliceDirect(tx, ty, ref slicesFast);
+                for (int k = 0; k < 4; k++)
+                {
+                    if (slicesFast[k].PackedValue != slicesVan[k].PackedValue)
+                    {
+                        Console.WriteLine($"  FAIL: GetColor4SliceDirect(gb=1f) mismatch at ({tx},{ty})[{k}]");
+                        return false;
+                    }
+                }
+                Lighting.GetCornerColors(tx, ty, out VertexColors cv, 1f);
+                FastColorSliceSystem.GetCornerColorsDirect(tx, ty, out VertexColors cf, 1f);
+                if (cv.TopLeftColor != cf.TopLeftColor || cv.TopRightColor != cf.TopRightColor ||
+                    cv.BottomLeftColor != cf.BottomLeftColor || cv.BottomRightColor != cf.BottomRightColor)
+                {
+                    Console.WriteLine($"  FAIL: GetCornerColorsDirect(gb=1f) mismatch at ({tx},{ty})");
+                    return false;
+                }
+            }
+            Lighting.GlobalBrightness = 1.2f;
 
             // Probe Lighting.GetColor(x, y) direct vs vanilla (Phase 3 decision data)
             var swVanGc = Stopwatch.StartNew();
@@ -1019,15 +1059,77 @@ internal static unsafe class HeadlessTestSuite
     private static bool TestBackgroundCullAndExtremeBloodMoon()
     {
         Console.WriteLine("[10/10] FastBackgroundCull + Extreme 50x Blood Moon (6000 Dust Cap) Stress");
-        // Background cull invariants
+        // Background cull invariants (including mixed opaque + non-wallLight case)
         if (FastBackgroundCullSystem.ShouldDrawTest(true, true, true, true, true, true, true) ||
             FastBackgroundCullSystem.ShouldDrawTest(true, false, false, false, true, false, false) ||
+            FastBackgroundCullSystem.ShouldDrawTest(true, false, false, true, true, false, false) ||
             !FastBackgroundCullSystem.ShouldDrawTest(true, false, true, true, false, true, false) ||
             !FastBackgroundCullSystem.ShouldDrawTest(false, false, false, false, true, false, false) ||
             FastBackgroundCullSystem.ShouldDrawTest(false, true, true, true, false, false, false))
         {
             Console.WriteLine("  FAIL: Background cull truth table mismatch");
             return false;
+        }
+
+        // Background 9-slice strip coalescing & exact color math checks
+        if (FastBackgroundCullSystem.CoalesceRow3CountTest(10, 10, 10) != 1 ||
+            FastBackgroundCullSystem.CoalesceRow3CountTest(10, 10, 20) != 2 ||
+            FastBackgroundCullSystem.CoalesceRow3CountTest(20, 10, 10) != 2 ||
+            FastBackgroundCullSystem.CoalesceRow3CountTest(10, 20, 10) != 3 ||
+            FastBackgroundCullSystem.CoalesceRow3CountTest(10, 20, 30) != 3)
+        {
+            Console.WriteLine("  FAIL: CoalesceRow3CountTest mismatch");
+            return false;
+        }
+        Color sc = FastBackgroundCullSystem.ScaleBgSliceTest(new Color(100, 150, 200, 255), new Color(50, 100, 250, 255), 0.5f, 1f, 0.8f);
+        Color expectedSc = new Color((byte)((byte)((100 + 50) / 2) * 0.5f), (byte)((byte)((150 + 100) / 2) * 1f), (byte)((byte)((200 + 250) / 2) * 0.8f), (byte)255);
+        if (sc.PackedValue != expectedSc.PackedValue)
+        {
+            Console.WriteLine($"  FAIL: ScaleBgSliceTest mismatch got={sc.PackedValue:X8} exp={expectedSc.PackedValue:X8}");
+            return false;
+        }
+
+        // FastRenderBlack quantized threshold + column-major vs row-major span parity
+        for (int k = 0; k <= 255; k++)
+        {
+            float lim = k / 255f;
+            if (FastRenderBlackSystem.FindMaxQuantizedUnder(lim) != k)
+            {
+                Console.WriteLine($"  FAIL: FindMaxQuantizedUnder mismatch at k={k}");
+                return false;
+            }
+        }
+        {
+            const int cw = 16, rh = 8, startX = 10;
+            int maxPerRow = (cw + 1) / 2 + 1;
+            var grid = new byte[cw * rh];
+            var rng = new Random(1337);
+            for (int i = 0; i < grid.Length; i++) grid[i] = (byte)(rng.Next(2));
+            var colSpans = new FastRenderBlackSystem.BlackSpan[rh * maxPerRow];
+            var colCounts = new int[rh];
+            FastRenderBlackSystem.ComputeSpansColumnMajorTest(grid, startX, cw, rh, colSpans, colCounts, maxPerRow);
+
+            var rowIn = new byte[cw];
+            var rowSpans = new FastRenderBlackSystem.BlackSpan[maxPerRow];
+            for (int r = 0; r < rh; r++)
+            {
+                for (int cx = 0; cx < cw; cx++) rowIn[cx] = grid[cx * rh + r];
+                int rc = FastRenderBlackSystem.ComputeSpansForRowTest(ReadOnlySpan<float>.Empty, rowIn, startX, cw, rowSpans);
+                if (rc != colCounts[r])
+                {
+                    Console.WriteLine($"  FAIL: Column-major span count mismatch at row {r}: got={colCounts[r]} exp={rc}");
+                    return false;
+                }
+                for (int s = 0; s < rc; s++)
+                {
+                    if (colSpans[r * maxPerRow + s].StartX != rowSpans[s].StartX ||
+                        colSpans[r * maxPerRow + s].Length != rowSpans[s].Length)
+                    {
+                        Console.WriteLine($"  FAIL: Column-major span mismatch at row {r} span {s}");
+                        return false;
+                    }
+                }
+            }
         }
 
         // Extreme 50x Blood Moon: 6000 active dust (1000 offscreen cosmetic, 4500 onscreen cosmetic, 500 boss customData)
@@ -1103,15 +1205,18 @@ internal static unsafe class HeadlessTestSuite
             return false;
         }
 
-        // Surface sky / solid-opaque fast-path invariants (matches ApplySurfaceLight IL)
-        if (FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 0, true, false, false, false, false, false) != 1 || // empty sky
-            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 1, true, true, false, false, true, false) != 2 ||  // opaque dirt
-            FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 1, true, false, false, false, false, false) != 0 || // has wall (may tint/block)
-            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, true, false, true, false) != 0 ||   // slope/half/invis
-            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, false, true, true, false) != 0 ||   // tileLighted
-            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, false, false, false, false) != 0 || // allows sunlight
-            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, false, false, true, true) != 0 ||   // AllowLightInWater
-            FastScanSystem.ClassifySurfaceSkipTest(false, 200, 400, 0, 0, true, false, false, false, false, false) != 0) // disabled
+        // Surface sky / opaque-wall / solid-opaque fast-path invariants (matches ApplySurfaceLight IL)
+        if (FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 0, true, true, false, false, false, false, false) != 1 ||   // empty sky
+            FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 1, true, false, false, false, false, false, false) != 2 ||  // empty w/ opaque non-emissive wall -> zero
+            FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 88, true, false, false, false, false, false, false) != 0 || // stained glass wall -> orig
+            FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 73, true, false, false, false, false, false, false) != 1 || // wall 73 -> sky
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 1, true, false, true, false, false, true, false) != 2 ||    // opaque dirt
+            FastScanSystem.ClassifySurfaceSkipTest(true, 200, 400, 0, 1, false, true, false, false, false, false, false) != 0 ||  // emissive wall -> orig
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, true, true, false, true, false) != 0 ||      // slope/half/invis
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, true, false, true, true, false) != 0 ||      // tileLighted
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, true, false, false, false, false) != 0 ||    // allows sunlight
+            FastScanSystem.ClassifySurfaceSkipTest(true, 350, 400, 0, 0, true, true, true, false, false, true, true) != 0 ||      // AllowLightInWater
+            FastScanSystem.ClassifySurfaceSkipTest(false, 200, 400, 0, 0, true, true, false, false, false, false, false) != 0)    // disabled
         {
             Console.WriteLine("  FAIL: Surface fast-path invariant mismatch");
             return false;
@@ -1139,11 +1244,27 @@ internal static unsafe class HeadlessTestSuite
         bool drawBgPatched = false;
         using (new MonoMod.RuntimeDetour.ILHook(drawBg, il => drawBgPatched = FastBackgroundCullSystem.PatchDrawBackgroundAllocations(il)))
         {
-            if (!drawBgPatched)
+            if (!drawBgPatched ||
+                FastBackgroundCullSystem.LastBgShouldDrawPatches != 2 ||
+                FastBackgroundCullSystem.LastBgCoalescePatches != 4 ||
+                FastBackgroundCullSystem.LastBgDirectLightPatches < 2)
             {
-                Console.WriteLine("  FAIL: PatchDrawBackgroundAllocations did not match both targets");
+                Console.WriteLine(
+                    $"  FAIL: PatchDrawBackgroundAllocations incomplete " +
+                    $"(alloc={drawBgPatched}, sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2, " +
+                    $"coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4, dir={FastBackgroundCullSystem.LastBgDirectLightPatches})");
                 return false;
             }
+        }
+
+        // Verify all FastScanSystem reflection bindings succeed on real tModLoader.dll.
+        FastScanSystem.EnsureBindingsForTest();
+        if (!FastScanSystem.ScanFastReady || !FastScanSystem.MiniMapFastReady || !FastScanSystem.MetricsFastReady)
+        {
+            Console.WriteLine(
+                $"  FAIL: FastScanSystem bindings incomplete " +
+                $"(scan={FastScanSystem.ScanFastReady}, mini={FastScanSystem.MiniMapFastReady}, metrics={FastScanSystem.MetricsFastReady})");
+            return false;
         }
 
         // Weather rain culling/draw classification invariants (S17)
@@ -1168,17 +1289,21 @@ internal static unsafe class HeadlessTestSuite
             Console.WriteLine("  FAIL: Missing ILHook target method(s)");
             return false;
         }
-        bool okTile = false, okWall = false, okIface = false, okSand = false;
+        bool okTile = false, okTileCull = false, okWall = false, okWallFast = false, okIface = false, okSand = false;
         int okDoDraw = 0;
         using (new MonoMod.RuntimeDetour.ILHook(tileDraw, il => okTile = FastAllocHooksSystem.PatchTileDrawStopwatch(il)))
+        using (new MonoMod.RuntimeDetour.ILHook(tileDraw, il => okTileCull = FastBlackSolidCullSystem.PatchTileDrawSolidCull(il)))
         using (new MonoMod.RuntimeDetour.ILHook(wallDraw, il => okWall = FastAllocHooksSystem.PatchWallDrawStopwatch(il)))
+        using (new MonoMod.RuntimeDetour.ILHook(wallDraw, il => okWallFast = FastAllocHooksSystem.PatchWallDrawingFastPaths(il)))
         using (new MonoMod.RuntimeDetour.ILHook(doDraw, il => okDoDraw = FastAllocHooksSystem.PatchDoDrawStopwatches(il)))
         using (new MonoMod.RuntimeDetour.ILHook(drawIface, il => okIface = FastAllocHooksSystem.PatchDrawInterfaceList(il)))
         using (new MonoMod.RuntimeDetour.ILHook(sandEmit, il => okSand = FastAllocHooksSystem.PatchSandstormEmitDust(il)))
         {
-            if (!okTile || !okWall || okDoDraw != 2 || !okIface || !okSand)
+            if (!okTile || !okTileCull || !okWall || !okWallFast || okDoDraw != 2 || !okIface || !okSand)
             {
-                Console.WriteLine($"  FAIL: Alloc ILHooks match failed (tile={okTile}, wall={okWall}, doDraw={okDoDraw}, iface={okIface}, sand={okSand})");
+                Console.WriteLine(
+                    $"  FAIL: ILHooks match failed (tile={okTile}, tileCull={okTileCull}, wall={okWall}, " +
+                    $"wallFast={okWallFast}, doDraw={okDoDraw}, iface={okIface}, sand={okSand})");
                 return false;
             }
         }
@@ -1202,7 +1327,7 @@ internal static unsafe class HeadlessTestSuite
         }
 
         Console.WriteLine(
-            $"  PASS: BgCull 5/5 + BgILHook OK + AllocILHooks 6/6 OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 8/8 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
+            $"  PASS: BgCull 6/6 + BgIL(sd={FastBackgroundCullSystem.LastBgShouldDrawPatches}/2,coal={FastBackgroundCullSystem.LastBgCoalescePatches}/4,dir={FastBackgroundCullSystem.LastBgDirectLightPatches}) + ScanBind 3/3 + TileCullIL OK + WallFastIL OK + AllocILHooks 6/6 OK + RenderBlackColMajor OK + Reuse OK + Weather 5/5 + P1/P2 stagger 7/7 + ZeroLightScan 8/8 + SurfaceScan 11/11 + HellScan 6/6 exact | BloodMoon 6000->2900 ({culledOff} offscreen, {thinned} thinned, " +
             $"{remainingCustom}/500 customData kept) in {sw.Elapsed.TotalMilliseconds * 1000.0:F1} us.");
         return true;
     }

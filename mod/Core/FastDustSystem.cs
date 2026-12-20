@@ -19,6 +19,11 @@ public sealed class FastDustSystem : ModSystem
     private const int ProtectedWords = 32; // Covers 2048 dust type IDs
     private const float GoreExtraPaddingPx = 160f;
     private static ulong[]? _protectedBitset;
+    private static bool _hasProtectedDust;
+    private static int _lastActiveDust = 400;
+    private static int _lastActiveGore = 40;
+    private static int _dustTick;
+    private static int _goreTick;
 
     internal static long TotalCulledDust { get; private set; }
     internal static long TotalThinnedDust { get; private set; }
@@ -31,6 +36,8 @@ public sealed class FastDustSystem : ModSystem
             return;
 
         _protectedBitset = new ulong[ProtectedWords];
+        _hasProtectedDust = false;
+        AdamantineConfig.RefreshCachedFlags();
         ResetStats();
     }
 
@@ -45,17 +52,21 @@ public sealed class FastDustSystem : ModSystem
         TotalThinnedDust = 0;
         TotalCulledGore = 0;
         BatchTicks = 0;
+        _lastActiveDust = 400;
+        _lastActiveGore = 40;
+        _dustTick = 0;
+        _goreTick = 0;
     }
 
     public override void PreUpdateGores()
     {
-        if (Main.dedServ)
+        if (Main.dedServ || !AdamantineConfig.FastGoreCullingEnabled)
+            return;
+
+        if (_lastActiveGore < 40 && (++_goreTick & 3) != 0)
             return;
 
         var cfg = AdamantineConfig.Instance;
-        if (cfg is not null && !cfg.EnableFastGoreCulling)
-            return;
-
         float pad = (cfg?.DustCullPaddingPx ?? 240f) + GoreExtraPaddingPx;
         CullOffScreenGore(
             Main.screenPosition.X - pad,
@@ -66,13 +77,13 @@ public sealed class FastDustSystem : ModSystem
 
     public override void PreUpdateDusts()
     {
-        if (Main.dedServ)
+        if (Main.dedServ || !AdamantineConfig.FastDustCullingEnabled || _protectedBitset is null)
+            return;
+
+        if (_lastActiveDust < 400 && (++_dustTick & 3) != 0)
             return;
 
         var cfg = AdamantineConfig.Instance;
-        if ((cfg is not null && !cfg.EnableFastDustCulling) || _protectedBitset is null)
-            return;
-
         float pad = cfg?.DustCullPaddingPx ?? 240f;
         CullAndCapDust(
             Main.screenPosition.X - pad,
@@ -80,7 +91,8 @@ public sealed class FastDustSystem : ModSystem
             Main.screenPosition.X + Main.screenWidth + pad,
             Main.screenPosition.Y + Main.screenHeight + pad,
             cfg?.MaxOnScreenCosmeticDust ?? 2400,
-            _protectedBitset);
+            _protectedBitset,
+            _hasProtectedDust);
 
         BatchTicks++;
     }
@@ -91,10 +103,11 @@ public sealed class FastDustSystem : ModSystem
         float maxX,
         float maxY,
         int maxOnScreenCosmetic,
-        ulong[] protectedBits)
+        ulong[] protectedBits,
+        bool hasProtected)
     {
         Dust[] dusts = Main.dust;
-        int limit = dusts.Length;
+        int limit = Math.Min(dusts.Length, 6000);
         int protectedLen = protectedBits.Length;
         int culledOffscreen = 0;
         int onScreenCosmetic = 0;
@@ -105,12 +118,15 @@ public sealed class FastDustSystem : ModSystem
             if (d is null || !d.active || d.customData is not null)
                 continue;
 
-            int dtype = d.type;
-            if (dtype >= 0)
+            if (hasProtected)
             {
-                int word = dtype >> 6;
-                if (word < protectedLen && (protectedBits[word] & (1UL << (dtype & 63))) != 0)
-                    continue;
+                int dtype = d.type;
+                if (dtype >= 0)
+                {
+                    int word = dtype >> 6;
+                    if (word < protectedLen && (protectedBits[word] & (1UL << (dtype & 63))) != 0)
+                        continue;
+                }
             }
 
             float x = d.position.X;
@@ -125,6 +141,7 @@ public sealed class FastDustSystem : ModSystem
             onScreenCosmetic++;
         }
 
+        _lastActiveDust = onScreenCosmetic;
         TotalCulledDust += culledOffscreen;
 
         // Soft on-screen cap: only triggers under extreme saturation (e.g. 50x Blood Moon / dense spam).
@@ -134,7 +151,7 @@ public sealed class FastDustSystem : ModSystem
         {
             int excess = onScreenCosmetic - maxOnScreenCosmetic;
             int thinned = 0;
-            int acc = onScreenCosmetic; // Ensure the first eligible particle follows evenly from index 0
+            int acc = onScreenCosmetic;
 
             for (int i = 0; i < limit && thinned < excess; i++)
             {
@@ -142,12 +159,15 @@ public sealed class FastDustSystem : ModSystem
                 if (d is null || !d.active || d.customData is not null)
                     continue;
 
-                int dtype = d.type;
-                if (dtype >= 0)
+                if (hasProtected)
                 {
-                    int word = dtype >> 6;
-                    if (word < protectedLen && (protectedBits[word] & (1UL << (dtype & 63))) != 0)
-                        continue;
+                    int dtype = d.type;
+                    if (dtype >= 0)
+                    {
+                        int word = dtype >> 6;
+                        if (word < protectedLen && (protectedBits[word] & (1UL << (dtype & 63))) != 0)
+                            continue;
+                    }
                 }
 
                 acc += excess;
@@ -159,6 +179,7 @@ public sealed class FastDustSystem : ModSystem
                 }
             }
 
+            _lastActiveDust = onScreenCosmetic - thinned;
             TotalThinnedDust += thinned;
         }
     }
@@ -168,6 +189,7 @@ public sealed class FastDustSystem : ModSystem
         Gore[] gores = Main.gore;
         int limit = Math.Min(gores.Length, Main.maxGore);
         int culled = 0;
+        int remaining = 0;
 
         for (int i = 0; i < limit; i++)
         {
@@ -182,8 +204,13 @@ public sealed class FastDustSystem : ModSystem
                 g.active = false;
                 culled++;
             }
+            else
+            {
+                remaining++;
+            }
         }
 
+        _lastActiveGore = remaining;
         TotalCulledGore += culled;
     }
 

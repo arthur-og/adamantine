@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | bench [frames] | light on|off | slices on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-6 | minimap-interval 1-6 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | bench [frames] | light on|off | slices on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -28,8 +28,8 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"Parity: samples={FastLightSystem.ParitySamples}, worst={FastLightSystem.ParityWorstMaxError:E3}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] P1 MiniMap(int={cfg?.MiniMapUpdateInterval ?? 2}): avg={FastScanSystem.AvgMiniMapMs:F2}ms peak={FastScanSystem.PeakMiniMapMs:F2}ms skip={FastScanSystem.MiniMapSkipped} | " +
-                $"P2 Metrics(int={cfg?.SceneMetricsInterval ?? 4},eff={FastScanSystem.LastEffectiveMetricsInterval}): avg={FastScanSystem.AvgMetricsMs:F2}ms peak={FastScanSystem.PeakMetricsMs:F2}ms skip={FastScanSystem.MetricsSkipped} (counts={FastScanSystem.AvgExportCountsMs:F2}/{FastScanSystem.PeakExportCountsMs:F2}ms)",
+                $"[Adamantine] P1 MiniMap(int={cfg?.MiniMapUpdateInterval ?? 4},fast={FastScanSystem.MiniMapFastFrames},zSkip={FastScanSystem.MiniMapZeroSkipped}): avg={FastScanSystem.AvgMiniMapMs:F2}ms peak={FastScanSystem.PeakMiniMapMs:F2}ms skip={FastScanSystem.MiniMapSkipped} | " +
+                $"P2 Metrics(int={cfg?.SceneMetricsInterval ?? 4},eff={FastScanSystem.LastEffectiveMetricsInterval},fast={FastScanSystem.MetricsFastFrames}): avg={FastScanSystem.AvgMetricsMs:F2}ms peak={FastScanSystem.PeakMetricsMs:F2}ms skip={FastScanSystem.MetricsSkipped} (counts={FastScanSystem.AvgExportCountsMs:F2}/{FastScanSystem.PeakExportCountsMs:F2}ms)",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] P3 Scan(ST={cfg?.SingleThreadLightScan ?? false}, fast={FastScanSystem.ScanFastFrames}/{FastScanSystem.ScanFrames}, zeroSkip={(FastScanSystem.ScanTotalTiles > 0 ? 100.0 * FastScanSystem.ScanZeroSkipped / FastScanSystem.ScanTotalTiles : 0.0):F0}%): avg={FastScanSystem.AvgScanMs:F2}ms last={FastScanSystem.LastScanMs:F2}ms peak={FastScanSystem.PeakScanMs:F2}ms",
@@ -37,12 +37,12 @@ public sealed class DiagnosticsCommand : ModCommand
             caller.Reply(
                 $"[Adamantine] Slices(4/9/c/fb): {FastColorSliceSystem.Slice4Calls}/{FastColorSliceSystem.Slice9Calls}/{FastColorSliceSystem.CornerCalls}/{FastColorSliceSystem.SliceFallbacks} | " +
                 $"PlotTile: {FastPlotTileSystem.PlotCalls} ({FastPlotTileSystem.PlotTilesVisited}) | " +
-                $"SolidCull: {FastBlackSolidCullSystem.CulledTiles}/{FastBlackSolidCullSystem.CulledTiles + FastBlackSolidCullSystem.DrawnTiles} | " +
-                $"BgCull: {FastBackgroundCullSystem.BgCulled}/{FastBackgroundCullSystem.BgChecked}(bg0={FastBackgroundCullSystem.DrawBgZeroAllocActive},il={FastAllocHooksSystem.PatchedCount})",
+                $"SolidCull(IL={FastBlackSolidCullSystem.TileDrawIlCullActive}): {FastBlackSolidCullSystem.CulledTiles}/{FastBlackSolidCullSystem.CulledTiles + FastBlackSolidCullSystem.DrawnTiles} | " +
+                $"WallCull(IL={FastAllocHooksSystem.WallFastCullActive}): {FastAllocHooksSystem.WallCulled}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms par={FastRenderBlackSystem.DrawBlackParallelFrames}/{FastRenderBlackSystem.DrawBlackFrames} | " +
-                $"RenderWalls: {FastRenderBlackSystem.RenderWallsFrames}",
+                $"[Adamantine] BgCull: {FastBackgroundCullSystem.BgCulled}/{FastBackgroundCullSystem.BgChecked}(bg0={FastBackgroundCullSystem.DrawBgZeroAllocActive},coal={FastBackgroundCullSystem.DrawBgCoalesceActive},saved={FastBackgroundCullSystem.BgSliceDrawsSaved},il={FastAllocHooksSystem.PatchedCount}) | " +
+                $"DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms | RenderWalls: {FastRenderBlackSystem.RenderWallsFrames}",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] SpatialGrid: ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, customColliding={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
@@ -69,47 +69,55 @@ public sealed class DiagnosticsCommand : ModCommand
 
             case "light" when args.Length >= 2 && config is not null:
                 config.EnableFastLight = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
                 caller.Reply($"[Adamantine] EnableFastLight = {config.EnableFastLight}", Color.LightGreen);
                 break;
 
             case "slices" when args.Length >= 2 && config is not null:
                 config.EnableFastColorSlice = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
                 FastColorSliceSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastColorSlice = {config.EnableFastColorSlice} (stats reset)", Color.LightGreen);
                 break;
 
             case "plot" when args.Length >= 2 && config is not null:
                 config.EnableFastPlotTile = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
                 FastPlotTileSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastPlotTile = {config.EnableFastPlotTile} (stats reset)", Color.LightGreen);
                 break;
 
             case "black" when args.Length >= 2 && config is not null:
                 config.EnableFastRenderBlack = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
                 FastRenderBlackSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastRenderBlack = {config.EnableFastRenderBlack} (stats reset)", Color.LightGreen);
                 break;
 
             case "cull" when args.Length >= 2 && config is not null:
                 config.EnableFastBlackSolidCull = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
                 FastBlackSolidCullSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastBlackSolidCull = {config.EnableFastBlackSolidCull} (stats reset)", Color.LightGreen);
                 break;
 
             case "bg" when args.Length >= 2 && config is not null:
                 config.EnableFastBackgroundCull = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
                 FastBackgroundCullSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastBackgroundCull = {config.EnableFastBackgroundCull} (stats reset)", Color.LightGreen);
                 break;
 
             case "gore" when args.Length >= 2 && config is not null:
                 config.EnableFastGoreCulling = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
                 FastDustSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastGoreCulling = {config.EnableFastGoreCulling} (stats reset)", Color.LightGreen);
                 break;
 
             case "weather" when args.Length >= 2 && config is not null:
                 config.EnableFastWeather = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                AdamantineConfig.RefreshCachedFlags();
                 FastWeatherSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastWeather = {config.EnableFastWeather} (stats reset)", Color.LightGreen);
                 break;
@@ -121,14 +129,14 @@ public sealed class DiagnosticsCommand : ModCommand
                 break;
 
             case "metrics-interval" when args.Length >= 2 && config is not null && int.TryParse(args[1], out int mi):
-                config.SceneMetricsInterval = Math.Clamp(mi, 1, 6);
+                config.SceneMetricsInterval = Math.Clamp(mi, 1, 16);
                 FastScanSystem.InvalidateCaches();
                 FastScanSystem.ResetStats();
                 caller.Reply($"[Adamantine] SceneMetricsInterval = {config.SceneMetricsInterval} (stats reset)", Color.LightGreen);
                 break;
 
             case "minimap-interval" when args.Length >= 2 && config is not null && int.TryParse(args[1], out int mmi):
-                config.MiniMapUpdateInterval = Math.Clamp(mmi, 1, 6);
+                config.MiniMapUpdateInterval = Math.Clamp(mmi, 1, 12);
                 FastScanSystem.InvalidateCaches();
                 FastScanSystem.ResetStats();
                 caller.Reply($"[Adamantine] MiniMapUpdateInterval = {config.MiniMapUpdateInterval} (stats reset)", Color.LightGreen);

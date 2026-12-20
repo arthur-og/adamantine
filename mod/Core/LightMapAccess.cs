@@ -2,6 +2,7 @@
 using System;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.Graphics.Light;
@@ -27,6 +28,13 @@ internal static class LightMapAccess
     // or on Clear(), eliminating repeated delegate calls inside GetColor4Slice/9Slice/CornerColors).
     private static LightingEngine? _cachedEngine;
     private static Rectangle _cachedArea;
+    private static int _cachedAreaX;
+    private static int _cachedAreaY;
+    private static int _cachedAreaW;
+    private static int _cachedAreaH;
+    private static int _cachedAreaWMinus2;
+    private static int _cachedAreaHMinus2;
+    private static LightMode _cachedMode;
     private static Vector3[]? _cachedColors;
     private static int _cachedHeight;
     private static bool _gridCacheValid;
@@ -85,8 +93,74 @@ internal static class LightMapAccess
     {
         _gridCacheValid = false;
         _cachedEngine = null;
+        _cachedArea = default;
+        _cachedAreaX = 0;
+        _cachedAreaY = 0;
+        _cachedAreaW = 0;
+        _cachedAreaH = 0;
+        _cachedAreaWMinus2 = 0;
+        _cachedAreaHMinus2 = 0;
         _cachedColors = null;
         _cachedHeight = 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryGetActiveGridFast(
+        out int ax,
+        out int ay,
+        out int aw,
+        out int ah,
+        out int awM2,
+        out int ahM2,
+        out Vector3[] colors,
+        out int height)
+    {
+        Vector3[]? cached = _cachedColors;
+        if (_gridCacheValid && Lighting.Mode == _cachedMode && cached is not null)
+        {
+            ax = _cachedAreaX;
+            ay = _cachedAreaY;
+            aw = _cachedAreaW;
+            ah = _cachedAreaH;
+            awM2 = _cachedAreaWMinus2;
+            ahM2 = _cachedAreaHMinus2;
+            colors = cached;
+            height = _cachedHeight;
+            return true;
+        }
+
+        if (TryGetActiveGrid(out _, out colors, out height))
+        {
+            ax = _cachedAreaX;
+            ay = _cachedAreaY;
+            aw = _cachedAreaW;
+            ah = _cachedAreaH;
+            awM2 = _cachedAreaWMinus2;
+            ahM2 = _cachedAreaHMinus2;
+            return true;
+        }
+
+        ax = 0;
+        ay = 0;
+        aw = 0;
+        ah = 0;
+        awM2 = 0;
+        ahM2 = 0;
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsTilePitchBlack(ref Vector3 cBase, int lx, int ly, int mapHeight, float gb)
+    {
+        Vector3 c = Unsafe.Add(ref cBase, lx * mapHeight + ly);
+        if (c.X == 0f && c.Y == 0f && c.Z == 0f)
+            return true;
+
+        // Exact vanilla float->int truncation order so non-zero sub-1/255 glow still counts as black.
+        float r = 255f * c.X * gb;
+        float g = 255f * c.Y * gb;
+        float b = 255f * c.Z * gb;
+        return (int)r <= 0 && (int)g <= 0 && (int)b <= 0;
     }
 
     internal static bool TryGetActiveGrid(out Rectangle area, out Vector3[] colors, out int height)
@@ -130,6 +204,13 @@ internal static class LightMapAccess
 
         _cachedEngine = engine;
         _cachedArea = rect;
+        _cachedAreaX = rect.X;
+        _cachedAreaY = rect.Y;
+        _cachedAreaW = rect.Width;
+        _cachedAreaH = rect.Height;
+        _cachedAreaWMinus2 = rect.Width - 2;
+        _cachedAreaHMinus2 = rect.Height - 2;
+        _cachedMode = Lighting.Mode;
         _cachedColors = buf;
         _cachedHeight = h;
         _gridCacheValid = true;
