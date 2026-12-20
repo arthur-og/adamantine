@@ -60,6 +60,8 @@ public sealed class FastScanSystem : ModSystem
     private static bool _metricsFastReady;
     private static bool[]? _tileHasModNearbyEffects;
     private static bool[]? _tileHasMusicBox;
+    private static bool[]? _isSpecialBiomeTile;
+    private static bool[]? _isSpecialVisualTile;
     private static int _cachedMusicBoxKeyCount = -1;
 
     // Reusable immutable context for ParallelForAction during ExportTo (zero closure alloc)
@@ -272,6 +274,8 @@ public sealed class FastScanSystem : ModSystem
         _metricsFastReady = false;
         _tileHasModNearbyEffects = null;
         _tileHasMusicBox = null;
+        _isSpecialBiomeTile = null;
+        _isSpecialVisualTile = null;
         _cachedMusicBoxKeyCount = -1;
 
         _ctxScanner = null;
@@ -576,6 +580,24 @@ public sealed class FastScanSystem : ModSystem
             }
         }
         _tileHasModNearbyEffects = modNearby;
+
+        // Precompute single-lookup special tile mask for BiomeScan (99.5% of terrain tiles skip all branches).
+        var specialBiome = new bool[tileCount];
+        bool[] isDesertSand = TileID.Sets.isDesertBiomeSand;
+        short[] orePriority = Main.tileOreFinderPriority;
+        for (int t = 0; t < tileCount; t++)
+        {
+            if (modNearby[t] ||
+                ((uint)t < (uint)isDesertSand.Length && isDesertSand[t]) ||
+                ((uint)t < (uint)orePriority.Length && orePriority[t] != 0) ||
+                IsFargoNearbyTile(t, false, null) ||
+                t is 42 or 49 or 91 or 215 or 372 or 405 or 506 or 646)
+            {
+                specialBiome[t] = true;
+            }
+        }
+        _isSpecialBiomeTile = specialBiome;
+
         RefreshMusicBoxTable();
     }
 
@@ -596,6 +618,26 @@ public sealed class FastScanSystem : ModSystem
             }
             _cachedMusicBoxKeyCount = map.Count;
         }
+
+        // Precompute single-lookup special tile mask for VisualScan (99%+ of terrain tiles skip all branches).
+        var specialVisual = new bool[tileCount];
+        bool[]? modNearby = _tileHasModNearbyEffects;
+        bool[] clockSet = TileID.Sets.Clock;
+        bool[] torchSet = TileID.Sets.Torch;
+        bool[] frameImportant = Main.tileFrameImportant;
+        for (int t = 0; t < tileCount; t++)
+        {
+            if ((modNearby is not null && (uint)t < (uint)modNearby.Length && modNearby[t]) ||
+                _tileHasMusicBox[t] ||
+                ((uint)t < (uint)clockSet.Length && clockSet[t]) ||
+                ((uint)t < (uint)frameImportant.Length && frameImportant[t]) ||
+                IsFargoNearbyTile(t, true, torchSet) ||
+                t is 139 or 207 or 410 or 480 or 509 or 657 or 658)
+            {
+                specialVisual[t] = true;
+            }
+        }
+        _isSpecialVisualTile = specialVisual;
     }
 
     internal static bool ScanFastReady => _scanFastReady;
@@ -1512,6 +1554,15 @@ public sealed class FastScanSystem : ModSystem
         ItemID.BannerEffect[] bannerStrength = ItemID.Sets.BannerStrength;
         bool[] npcBannerBuff = self.NPCBannerBuff;
 
+        bool[]? specialBiome = _isSpecialBiomeTile;
+        bool[]? specialVisual = _isSpecialVisualTile;
+        int specialBiomeLen = specialBiome?.Length ?? 0;
+        int specialVisualLen = specialVisual?.Length ?? 0;
+        bool[] frameImportant = Main.tileFrameImportant;
+        int frameImpLen = frameImportant.Length;
+        bool fastBiomeSkip = otherLen == 0 && specialBiome is not null;
+        bool fastVisualSkip = otherLen == 0 && specialVisual is not null;
+
         if (settings.BiomeScanCenterPositionInWorld.HasValue)
         {
             Point center = settings.BiomeScanCenterPositionInWorld.Value.ToTileCoordinates();
@@ -1522,11 +1573,12 @@ public sealed class FastScanSystem : ModSystem
                 Main.buffScanAreaHeight));
 
             bool anyActiveBiomeTile = false;
+            Tilemap tiles = Main.tile;
             for (int x = rect.Left; x < rect.Right; x++)
             {
                 for (int y = rect.Top; y < rect.Bottom; y++)
                 {
-                    Tile tile = Main.tile[x, y];
+                    Tile tile = tiles[x, y];
                     if (!tile.HasTile)
                     {
                         if (tile.LiquidAmount > 0)
@@ -1536,6 +1588,12 @@ public sealed class FastScanSystem : ModSystem
 
                     anyActiveBiomeTile = true;
                     ushort type = tile.TileType;
+                    if (fastBiomeSkip && (uint)type < (uint)specialBiomeLen && !specialBiome![type])
+                    {
+                        tileCounts[type]++;
+                        continue;
+                    }
+
                     if (!isDesertSand[type] || !WorldGen.oceanDepths(x, y))
                         tileCounts[type]++;
 
@@ -1610,15 +1668,19 @@ public sealed class FastScanSystem : ModSystem
         if (settings.VisualScanArea.HasValue)
         {
             Rectangle vRect = WorldUtils.ClampToWorld(settings.VisualScanArea.Value);
+            Tilemap tiles = Main.tile;
             for (int x = vRect.Left; x < vRect.Right; x++)
             {
                 for (int y = vRect.Top; y < vRect.Bottom; y++)
                 {
-                    Tile tile = Main.tile[x, y];
+                    Tile tile = tiles[x, y];
                     if (!tile.HasTile)
                         continue;
 
                     ushort type = tile.TileType;
+                    if (fastVisualSkip && (uint)type < (uint)specialVisualLen && !specialVisual![type])
+                        continue;
+
                     if (clockSet[type])
                         self.HasClock = true;
 
@@ -1681,7 +1743,9 @@ public sealed class FastScanSystem : ModSystem
                     if ((uint)type < (uint)modNearbyLen && modNearby![type])
                         TileLoader.GetTile(type)?.NearbyEffects(x, y, closer: true);
 
-                    if (workshopHook is not null)
+                    // UnCalamityModMusic.WorkshopDetection only queries crafting stations (all tileFrameImportant == true);
+                    // skipping terrain blocks eliminates ~15,000 List<Vector2>.Add calls & ~10 MB/s of GC churn per second.
+                    if (workshopHook is not null && (uint)type < (uint)frameImpLen && frameImportant[type])
                         workshopHook(x, y, type, true);
 
                     if (fargoHook is not null && IsFargoNearbyTile(type, true, torchSet))
