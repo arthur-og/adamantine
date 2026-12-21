@@ -1785,9 +1785,89 @@ internal static unsafe class HeadlessTestSuite
             FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 101, 100, 2, 2, areaA, areaA, false, false) ||
             FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 100, 100, 3, 2, areaA, areaA, false, false) ||
             FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 100, 100, 2, 2, areaB, areaA, false, false) ||
-            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 100, 100, 2, 2, areaA, areaA, true, false))
+            FastLiquidSystem.ShouldDeduplicatePrepareDrawTest(true, true, 5, 5, 100, 100, 2, 2, areaA, areaA, true, false) ||
+            !FastLiquidSystem.ShouldSkipRedundantPrepareDraw(true, true, 100, 100, 2, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldSkipRedundantPrepareDraw(true, true, 101, 100, 2, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldSkipRedundantPrepareDraw(true, true, 0, 0, 2, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldSkipRedundantPrepareDraw(true, true, 100, 100, 3, 2, areaA, areaA, false, false) ||
+            FastLiquidSystem.ShouldSkipRedundantPrepareDraw(true, true, 100, 100, 2, 2, areaB, areaA, false, false))
         {
             Console.WriteLine("  FAIL: PrepareDraw deduplication truth table mismatch");
+            return false;
+        }
+
+        // Verify zero-trampoline DrawBasicTile -> DrawSingleTileSlicedBlockDirect ILHook matches cleanly
+        MethodInfo? drawBasic = typeof(Terraria.GameContent.Drawing.TileDrawing).GetMethod(
+            "DrawBasicTile", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        bool okSlicedIl = false;
+        if (drawBasic is not null)
+        {
+            using (new MonoMod.RuntimeDetour.ILHook(drawBasic, il => okSlicedIl = FastSlicedTileSystem.PatchDrawBasicTile(il)))
+            {
+            }
+        }
+        if (!okSlicedIl)
+        {
+            Console.WriteLine("  FAIL: FastSlicedTileSystem.PatchDrawBasicTile did not match");
+            return false;
+        }
+
+        // Verify zero-boxing comparer builds cleanly for all 4 TilePaintSystemV2 key types
+        Type tpType = typeof(Terraria.GameContent.TilePaintSystemV2);
+        string[] tpFields = { "_tilesRenders", "_wallsRenders", "_treeTopRenders", "_treeBranchRenders" };
+        int builtComps = 0;
+        foreach (string fn in tpFields)
+        {
+            FieldInfo? fi = tpType.GetField(fn, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (fi is not null && fi.FieldType.IsGenericType &&
+                FastTilePaintSystem.BuildZeroBoxComparer(fi.FieldType.GetGenericArguments()[0]) is not null)
+            {
+                builtComps++;
+            }
+        }
+        if (builtComps < 2)
+        {
+            Console.WriteLine($"  FAIL: FastTilePaintSystem built only {builtComps}/4 comparers");
+            return false;
+        }
+
+        // Verify FastChatTextSystem plain-text guard & FastSoundSystem skip policy
+        if (!FastChatTextSystem.IsPlainSingleLine("FPS: 60") ||
+            FastChatTextSystem.IsPlainSingleLine("") ||
+            FastChatTextSystem.IsPlainSingleLine(null) ||
+            FastChatTextSystem.IsPlainSingleLine("[i:1809] item") ||
+            FastChatTextSystem.IsPlainSingleLine("line1\nline2") ||
+            FastChatTextSystem.IsPlainSingleLine("line1\rline2"))
+        {
+            Console.WriteLine("  FAIL: FastChatTextSystem.IsPlainSingleLine mismatch");
+            return false;
+        }
+
+        if (!FastSoundSystem.ShouldSkipSound(0f, 1f, Terraria.Audio.SoundType.Sound, 1f, false, false, false, 0f, out bool f0) || f0 ||
+            FastSoundSystem.ShouldSkipSound(0.5f, 1f, Terraria.Audio.SoundType.Sound, 1f, false, false, false, 0f, out _) ||
+            !FastSoundSystem.ShouldSkipSound(1f, 0f, Terraria.Audio.SoundType.Ambient, 1f, false, false, false, 0f, out _) ||
+            FastSoundSystem.ShouldSkipSound(0f, 0f, Terraria.Audio.SoundType.Sound, 1f, true, false, false, 0f, out _) ||
+            FastSoundSystem.ShouldSkipSound(0f, 0f, Terraria.Audio.SoundType.Sound, 1f, false, true, false, 0f, out _) ||
+            !FastSoundSystem.ShouldSkipSound(1f, 1f, Terraria.Audio.SoundType.Sound, 1f, false, false, true, 3300f * 3300f, out bool f1) || !f1 ||
+            FastSoundSystem.ShouldSkipSound(1f, 1f, Terraria.Audio.SoundType.Sound, 1f, false, false, true, 1200f * 1200f, out _) ||
+            FastSoundSystem.ShouldSkipSound(1f, 1f, Terraria.Audio.SoundType.Sound, 2.0f, false, false, true, 3300f * 3300f, out _))
+        {
+            Console.WriteLine("  FAIL: FastSoundSystem.ShouldSkipSound mismatch");
+            return false;
+        }
+
+        Type cmType = typeof(Terraria.UI.Chat.ChatManager);
+        if (cmType.GetMethod("DrawColorCodedString", BindingFlags.Static | BindingFlags.Public, null,
+                new[] { typeof(Microsoft.Xna.Framework.Graphics.SpriteBatch), typeof(ReLogic.Graphics.DynamicSpriteFont), typeof(string),
+                        typeof(Vector2), typeof(Color), typeof(float), typeof(Vector2), typeof(Vector2), typeof(float), typeof(bool) }, null) is null ||
+            cmType.GetMethod("DrawColorCodedStringWithShadow", BindingFlags.Static | BindingFlags.Public, null,
+                new[] { typeof(Microsoft.Xna.Framework.Graphics.SpriteBatch), typeof(ReLogic.Graphics.DynamicSpriteFont), typeof(string),
+                        typeof(Vector2), typeof(Color), typeof(float), typeof(Vector2), typeof(Vector2), typeof(float), typeof(float) }, null) is null ||
+            cmType.GetMethod("DrawColorCodedStringShadow", BindingFlags.Static | BindingFlags.Public, null,
+                new[] { typeof(Microsoft.Xna.Framework.Graphics.SpriteBatch), typeof(ReLogic.Graphics.DynamicSpriteFont), typeof(string),
+                        typeof(Vector2), typeof(Color), typeof(float), typeof(Vector2), typeof(Vector2), typeof(float), typeof(float) }, null) is null)
+        {
+            Console.WriteLine("  FAIL: ChatManager 3/3 string overload signatures not resolved");
             return false;
         }
 

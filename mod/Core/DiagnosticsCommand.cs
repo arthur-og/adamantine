@@ -42,16 +42,17 @@ public sealed class DiagnosticsCommand : ModCommand
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] BgCull: {FastBackgroundCullSystem.BgCulled}/{FastBackgroundCullSystem.BgChecked}(bg0={FastBackgroundCullSystem.DrawBgZeroAllocActive},dirt={FastBackgroundCullSystem.LastBgDirtCullPatches}/2,coal={FastBackgroundCullSystem.DrawBgCoalesceActive},saved={FastBackgroundCullSystem.BgSliceDrawsSaved},il={FastAllocHooksSystem.PatchedCount}) | " +
-                $"SlicedTile: {FastSlicedTileSystem.SlicedTiles}(saved={FastSlicedTileSystem.SliceDrawsSaved},fb={FastSlicedTileSystem.SlicedFallbacks}) | " +
-                $"Liquid(il={FastLiquidSystem.DrawNormalLiquidsPatched}): prep={FastLiquidSystem.PrepareDrawRuns}(dedup={FastLiquidSystem.PrepareDrawDeduped}) | " +
+                $"SlicedTile(il={FastSlicedTileSystem.DirectIlPatched}): {FastSlicedTileSystem.SlicedTiles}(saved={FastSlicedTileSystem.SliceDrawsSaved},fb={FastSlicedTileSystem.SlicedFallbacks}) | " +
+                $"Liquid(il={FastLiquidSystem.DrawNormalLiquidsPatched},wm={FastLiquidSystem.WaveMaskUploads}/{FastLiquidSystem.WaveMaskSkipped}): prep={FastLiquidSystem.PrepareDrawRuns}(dedup={FastLiquidSystem.PrepareDrawDeduped}) | " +
+                $"Paint={FastTilePaintSystem.PatchedDictCount}/4 | " +
                 $"DrawBlack: avg={FastRenderBlackSystem.AvgDrawBlackMs:F2}ms peak={FastRenderBlackSystem.PeakDrawBlackMs:F2}ms | RenderWalls: {FastRenderBlackSystem.RenderWallsFrames}",
                 Color.LightGray);
             caller.Reply(
                 $"[Adamantine] SpatialGrid(IL={SpatialGridSystem.DamageIlPatched}): ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, skip={SpatialGridSystem.DamageEmptySkips}, filt={SpatialGridSystem.DamageFilteredScans}, fb={SpatialGridSystem.DamageCustomFallbacks}/{SpatialGridSystem.DamageOobFallbacks}, custom={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
-                $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore} | Rain(d/s/c): {FastWeatherSystem.RainDrawn}/{FastWeatherSystem.RainSkippedDraw}/{FastWeatherSystem.RainCulled}",
+                $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore}, ndSkip={FastDustSystem.NewDustOffscreenSkipped}/{FastDustSystem.NewDustCapSkipped} | Rain(d/s/c): {FastWeatherSystem.RainDrawn}/{FastWeatherSystem.RainSkippedDraw}/{FastWeatherSystem.RainCulled}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | Compat(calVal={FastModCompatSystem.CalValExCacheActive}/{FastModCompatSystem.CalValExCacheHits},scene={FastModCompatSystem.SceneEffectReuseActive}/{FastModCompatSystem.SceneEffectListReuses}) | Steam: {SteamPresenceSystem.Status}",
+                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | Compat(calVal={FastModCompatSystem.CalValExCacheActive}/{FastModCompatSystem.CalValExCacheHits},scene={FastModCompatSystem.SceneEffectReuseActive}/{FastModCompatSystem.SceneEffectListReuses}) | Chat({FastChatTextSystem.HookedCount}/3,{FastChatTextSystem.FastPathDraws}) | Sound(ok={FastSoundSystem.IsHooked},m={FastSoundSystem.SkippedMuted},f={FastSoundSystem.SkippedFar}) | Steam: {SteamPresenceSystem.Status}",
                 Color.LightGray);
             return;
         }

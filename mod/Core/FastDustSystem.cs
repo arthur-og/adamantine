@@ -39,6 +39,13 @@ public sealed class FastDustSystem : ModSystem
     private static bool _hasProtectedDust;
     private static int _lastActiveDust = 400;
     private static int _lastActiveGore = 40;
+    private static int _estimatedActiveDust;
+    private static int _effectiveDustCap = 2400;
+    private static float _dustViewMinX;
+    private static float _dustViewMinY;
+    private static float _dustViewMaxX;
+    private static float _dustViewMaxY;
+    private static bool _dustViewBoundsValid;
     private static int _dustTick;
     private static int _goreTick;
     private static int _bossProbeTick;
@@ -51,6 +58,8 @@ public sealed class FastDustSystem : ModSystem
     internal static long TotalCulledDust { get; private set; }
     internal static long TotalThinnedDust { get; private set; }
     internal static long TotalCulledGore { get; private set; }
+    internal static long NewDustOffscreenSkipped { get; private set; }
+    internal static long NewDustCapSkipped { get; private set; }
     internal static long BatchTicks { get; private set; }
 
     public override void Load()
@@ -68,6 +77,7 @@ public sealed class FastDustSystem : ModSystem
         IL_Main.DrawDust += OnIlDrawDust;
         IL_Main.DrawGore += OnIlDrawGore;
         IL_Main.DoDraw += OnIlDoDrawCombatText;
+        On_Dust.NewDust += OnDustNewDust;
     }
 
     public override void OnWorldUnload()
@@ -76,6 +86,8 @@ public sealed class FastDustSystem : ModSystem
         _bossProbeTick = 0;
         _lastActiveDust = 400;
         _lastActiveGore = 40;
+        _estimatedActiveDust = 0;
+        _dustViewBoundsValid = false;
     }
 
     public override void Unload()
@@ -85,12 +97,65 @@ public sealed class FastDustSystem : ModSystem
             IL_Main.DrawDust -= OnIlDrawDust;
             IL_Main.DrawGore -= OnIlDrawGore;
             IL_Main.DoDraw -= OnIlDoDrawCombatText;
+            On_Dust.NewDust -= OnDustNewDust;
         }
         DrawDustIlPatched = false;
         DrawGoreIlPatched = false;
         DrawCombatTextIlPatched = false;
         _protectedBitset = null;
         _isBossActive = false;
+        _dustViewBoundsValid = false;
+    }
+
+    private static int OnDustNewDust(
+        On_Dust.orig_NewDust orig,
+        Vector2 Position,
+        int Width,
+        int Height,
+        int Type,
+        float SpeedX,
+        float SpeedY,
+        int Alpha,
+        Color newColor,
+        float Scale)
+    {
+        if (AdamantineConfig.FastDustCullingEnabled && !Main.gameMenu && _dustViewBoundsValid)
+        {
+            // Never suppress protected dust types (telegraphs/gameplay cues)
+            bool isProtected = false;
+            if (_hasProtectedDust && _protectedBitset is not null && Type >= 0)
+            {
+                int word = Type >> 6;
+                if (word < _protectedBitset.Length && (_protectedBitset[word] & (1UL << (Type & 63))) != 0)
+                    isProtected = true;
+            }
+
+            if (!isProtected)
+            {
+                // 1. Off-screen early reject: avoids O(6000) Main.dust scan, WorldGen & RNG for particles
+                //    that PreUpdateDusts() would cull on the next tick anyway.
+                if (Position.X + Width < _dustViewMinX || Position.X > _dustViewMaxX ||
+                    Position.Y + Height < _dustViewMinY || Position.Y > _dustViewMaxY)
+                {
+                    NewDustOffscreenSkipped++;
+                    return Math.Min(6000, Main.dust.Length - 1);
+                }
+
+                // 2. Heavy-saturation early reject: when already >2x effective cosmetic cap,
+                //    skip throwaway spawns instead of scanning saturated slots just to thin them next tick.
+                int cap = _effectiveDustCap;
+                if (cap > 0 && _estimatedActiveDust >= cap * 2)
+                {
+                    NewDustCapSkipped++;
+                    return Math.Min(6000, Main.dust.Length - 1);
+                }
+            }
+        }
+
+        int idx = orig(Position, Width, Height, Type, SpeedX, SpeedY, Alpha, newColor, Scale);
+        if (idx < 6000)
+            _estimatedActiveDust++;
+        return idx;
     }
 
     private static void OnIlDrawDust(ILContext il)
@@ -308,9 +373,13 @@ public sealed class FastDustSystem : ModSystem
         TotalCulledDust = 0;
         TotalThinnedDust = 0;
         TotalCulledGore = 0;
+        NewDustOffscreenSkipped = 0;
+        NewDustCapSkipped = 0;
         BatchTicks = 0;
         _lastActiveDust = 400;
         _lastActiveGore = 40;
+        _estimatedActiveDust = 0;
+        _dustViewBoundsValid = false;
         _dustTick = 0;
         _goreTick = 0;
     }
@@ -357,18 +426,26 @@ public sealed class FastDustSystem : ModSystem
         if (Main.dedServ || !AdamantineConfig.FastDustCullingEnabled || _protectedBitset is null)
             return;
 
+        var cfg = AdamantineConfig.Instance;
+        float pad = cfg?.DustCullPaddingPx ?? 240f;
+        ComputeExpandedViewBounds(pad, out float minX, out float minY, out float maxX, out float maxY);
+        // Always refresh spawn-guard bounds every tick so teleports/dashes never hit stale screen coords.
+        _dustViewMinX = minX - 128f;
+        _dustViewMinY = minY - 128f;
+        _dustViewMaxX = maxX + 128f;
+        _dustViewMaxY = maxY + 128f;
+        _dustViewBoundsValid = true;
+
         if (_lastActiveDust < 400 && (++_dustTick & 3) != 0)
             return;
 
-        var cfg = AdamantineConfig.Instance;
         RefreshBossActive();
-        float pad = cfg?.DustCullPaddingPx ?? 240f;
         int effectiveCap = ComputeEffectiveDustCap(
             cfg?.MaxOnScreenCosmeticDust ?? 2400,
             cfg?.BossCosmeticDustCap ?? 800,
             AdamantineConfig.BossAutoBoostEnabled,
             _isBossActive);
-        ComputeExpandedViewBounds(pad, out float minX, out float minY, out float maxX, out float maxY);
+        _effectiveDustCap = effectiveCap;
         CullAndCapDust(
             minX,
             minY,
@@ -426,6 +503,7 @@ public sealed class FastDustSystem : ModSystem
         }
 
         _lastActiveDust = onScreenCosmetic;
+        _estimatedActiveDust = onScreenCosmetic;
         TotalCulledDust += culledOffscreen;
 
         // Soft on-screen cap: only triggers under extreme saturation (e.g. 50x Blood Moon / dense spam).
@@ -464,6 +542,7 @@ public sealed class FastDustSystem : ModSystem
             }
 
             _lastActiveDust = onScreenCosmetic - thinned;
+            _estimatedActiveDust = _lastActiveDust;
             TotalThinnedDust += thinned;
         }
     }

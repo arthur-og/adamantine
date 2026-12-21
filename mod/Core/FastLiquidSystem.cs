@@ -27,7 +27,11 @@ namespace Adamantine.Core;
 /// </summary>
 public sealed class FastLiquidSystem : ModSystem
 {
+    private delegate void OrigSetWaveMaskData(LiquidRenderer self, ref Microsoft.Xna.Framework.Graphics.Texture2D? texture);
+    private delegate void HookSetWaveMaskData(OrigSetWaveMaskData orig, LiquidRenderer self, ref Microsoft.Xna.Framework.Graphics.Texture2D? texture);
+
     private static ILHook? _drawNormalLiquidsHook;
+    private static Hook? _setWaveMaskDataHook;
     private static Func<LiquidRenderer, int>? _getAnimationFrame;
 
     // Monotonic frame counter incremented inside FastAllocHooksSystem.RestartDoDrawStopwatch1()
@@ -40,12 +44,17 @@ public sealed class FastLiquidSystem : ModSystem
     private static int _lastPrepAnimFrame = -1;
     private static Rectangle _lastPrepDrawArea;
     private static bool _lastPrepDrawToScreen;
+    private static bool _waveMaskDirty = true;
+    private static Microsoft.Xna.Framework.Graphics.Texture2D? _lastWaveMaskTex;
 
     internal static bool DrawNormalLiquidsPatched { get; private set; }
+    internal static bool SetWaveMaskHooked { get; private set; }
     internal static int LastLiquidCornerPatches { get; private set; }
     internal static int LastLiquidLilyPadPatches { get; private set; }
     internal static long PrepareDrawRuns { get; private set; }
     internal static long PrepareDrawDeduped { get; private set; }
+    internal static long WaveMaskUploads { get; private set; }
+    internal static long WaveMaskSkipped { get; private set; }
 
     private static readonly MethodInfo? GetCornerColorsDirectMethod =
         typeof(FastColorSliceSystem).GetMethod(nameof(FastColorSliceSystem.GetCornerColorsDirect), BindingFlags.Static | BindingFlags.Public);
@@ -82,6 +91,25 @@ public sealed class FastLiquidSystem : ModSystem
 
         On_LiquidRenderer.PrepareDraw += OnPrepareDraw;
 
+        MethodInfo? setWaveMask = typeof(LiquidRenderer).GetMethod(
+            "SetWaveMaskData",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (setWaveMask is not null)
+        {
+            try
+            {
+                _setWaveMaskDataHook = new Hook(setWaveMask, (HookSetWaveMaskData)OnSetWaveMaskData);
+                SetWaveMaskHooked = true;
+            }
+            catch (Exception ex)
+            {
+                SetWaveMaskHooked = false;
+                Mod.Logger.Warn($"[Adamantine] Could not hook LiquidRenderer.SetWaveMaskData: {ex.Message}");
+            }
+            if (SetWaveMaskHooked)
+                Mod.Logger.Info("[Adamantine] FastLiquid: SetWaveMaskData dirty-gate hook active.");
+        }
+
         MethodInfo? drawNormal = typeof(LiquidRenderer).GetMethod(
             "DrawNormalLiquids",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -104,12 +132,15 @@ public sealed class FastLiquidSystem : ModSystem
         if (!Main.dedServ)
         {
             On_LiquidRenderer.PrepareDraw -= OnPrepareDraw;
+            _setWaveMaskDataHook?.Dispose();
+            _setWaveMaskDataHook = null;
             _drawNormalLiquidsHook?.Dispose();
             _drawNormalLiquidsHook = null;
         }
 
         _getAnimationFrame = null;
         DrawNormalLiquidsPatched = false;
+        SetWaveMaskHooked = false;
         ResetDedupState();
     }
 
@@ -122,6 +153,8 @@ public sealed class FastLiquidSystem : ModSystem
     {
         PrepareDrawRuns = 0;
         PrepareDrawDeduped = 0;
+        WaveMaskUploads = 0;
+        WaveMaskSkipped = 0;
     }
 
     private static void ResetDedupState()
@@ -133,6 +166,30 @@ public sealed class FastLiquidSystem : ModSystem
         _lastPrepAnimFrame = -1;
         _lastPrepDrawArea = default;
         _lastPrepDrawToScreen = false;
+        _waveMaskDirty = true;
+        _lastWaveMaskTex = null;
+    }
+
+    private static void OnSetWaveMaskData(
+        OrigSetWaveMaskData orig,
+        LiquidRenderer self,
+        ref Microsoft.Xna.Framework.Graphics.Texture2D? texture)
+    {
+        if (AdamantineConfig.FastLiquidEnabled &&
+            !_waveMaskDirty &&
+            ReferenceEquals(self, _lastPrepRenderer) &&
+            texture is not null &&
+            ReferenceEquals(texture, _lastWaveMaskTex) &&
+            !texture.IsDisposed)
+        {
+            WaveMaskSkipped++;
+            return;
+        }
+
+        orig(self, ref texture);
+        _waveMaskDirty = false;
+        _lastWaveMaskTex = texture;
+        WaveMaskUploads++;
     }
 
     private static void OnPrepareDraw(On_LiquidRenderer.orig_PrepareDraw orig, LiquidRenderer self, Rectangle drawArea)
@@ -144,10 +201,11 @@ public sealed class FastLiquidSystem : ModSystem
             uint upd = Main.GameUpdateCount;
             bool dts = Main.drawToScreen;
 
-            if (ShouldDeduplicatePrepareDrawTest(
+            // Within the same GameUpdateCount tick (e.g. >60 FPS or RenderBackground+RenderWater in one frame),
+            // liquid animation and world tiles do not change, so PrepareDraw & wave-mask GPU upload are exact no-ops.
+            if (ShouldSkipRedundantPrepareDraw(
                     true,
                     ReferenceEquals(self, _lastPrepRenderer),
-                    seq, _lastPrepFrameSeq,
                     upd, _lastPrepUpdateCount,
                     animFrame, _lastPrepAnimFrame,
                     drawArea, _lastPrepDrawArea,
@@ -164,12 +222,36 @@ public sealed class FastLiquidSystem : ModSystem
             _lastPrepAnimFrame = animFrame;
             _lastPrepDrawArea = drawArea;
             _lastPrepDrawToScreen = dts;
+            _waveMaskDirty = true;
             PrepareDrawRuns++;
             return;
         }
 
         orig(self, drawArea);
+        _waveMaskDirty = true;
         PrepareDrawRuns++;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool ShouldSkipRedundantPrepareDraw(
+        bool enabled,
+        bool sameRenderer,
+        uint updateCount,
+        uint lastUpdateCount,
+        int animFrame,
+        int lastAnimFrame,
+        Rectangle area,
+        Rectangle lastArea,
+        bool drawToScreen,
+        bool lastDrawToScreen)
+    {
+        return enabled &&
+               sameRenderer &&
+               updateCount > 0 &&
+               updateCount == lastUpdateCount &&
+               animFrame == lastAnimFrame &&
+               area == lastArea &&
+               drawToScreen == lastDrawToScreen;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -5,6 +5,10 @@ using System.Runtime.CompilerServices;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
+using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.DataStructures;
 using Terraria.GameContent.Drawing;
@@ -26,12 +30,21 @@ public sealed class FastSlicedTileSystem : ModSystem
 {
     private const uint WhitePacked = 0xFFFFFFFFu;
 
+    private static readonly MethodInfo? DirectSlicedMethod =
+        typeof(FastSlicedTileSystem).GetMethod(nameof(DrawSingleTileSlicedBlockDirect), BindingFlags.Static | BindingFlags.Public);
+
+    private delegate void SlicedBlockDel(TileDrawing self, Vector2 normalTilePosition, int tileX, int tileY, TileDrawInfo drawData);
+
+    private static ILHook? _drawBasicTileIlHook;
+    private static bool _fallbackDetourHooked;
     private static Func<TileDrawing, Color>? _getHighQualityReq;
     private static Func<TileDrawing, Color>? _getMedQualityReq;
     private static Func<ushort, short, bool>? _shouldTileShine;
+    private static SlicedBlockDel? _vanillaSliced;
     private static bool _ready;
 
     internal static bool IsReady => _ready;
+    internal static bool DirectIlPatched { get; private set; }
     internal static long SlicedTiles { get; private set; }
     internal static long SliceDrawsSaved { get; private set; }
     internal static long SlicedFallbacks { get; private set; }
@@ -45,19 +58,75 @@ public sealed class FastSlicedTileSystem : ModSystem
         AdamantineConfig.RefreshCachedFlags();
         LightMapAccess.EnsureInitialized();
         BindInternals();
-        On_TileDrawing.DrawSingleTile_SlicedBlock += OnDrawSingleTileSlicedBlock;
+        DirectIlPatched = false;
+        _fallbackDetourHooked = false;
+
+        MethodInfo? drawBasic = typeof(TileDrawing).GetMethod(
+            "DrawBasicTile",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (drawBasic is not null && DirectSlicedMethod is not null)
+        {
+            try
+            {
+                _drawBasicTileIlHook = new ILHook(drawBasic, static il => DirectIlPatched = PatchDrawBasicTile(il));
+            }
+            catch (Exception ex)
+            {
+                DirectIlPatched = false;
+                Mod.Logger.Warn($"[Adamantine] Could not IL-patch TileDrawing.DrawBasicTile sliced call: {ex.Message}");
+            }
+            if (DirectIlPatched)
+                Mod.Logger.Info("[Adamantine] FastSlicedTile: zero-trampoline DrawBasicTile ILHook active.");
+        }
+
+        if (!DirectIlPatched)
+        {
+            On_TileDrawing.DrawSingleTile_SlicedBlock += OnDrawSingleTileSlicedBlock;
+            _fallbackDetourHooked = true;
+        }
     }
 
     public override void Unload()
     {
         if (!Main.dedServ)
         {
-            On_TileDrawing.DrawSingleTile_SlicedBlock -= OnDrawSingleTileSlicedBlock;
+            _drawBasicTileIlHook?.Dispose();
+            _drawBasicTileIlHook = null;
+            if (_fallbackDetourHooked)
+            {
+                On_TileDrawing.DrawSingleTile_SlicedBlock -= OnDrawSingleTileSlicedBlock;
+                _fallbackDetourHooked = false;
+            }
         }
+        DirectIlPatched = false;
         _getHighQualityReq = null;
         _getMedQualityReq = null;
         _shouldTileShine = null;
+        _vanillaSliced = null;
         _ready = false;
+    }
+
+    internal static bool PatchDrawBasicTile(ILContext il)
+    {
+        if (DirectSlicedMethod is null)
+            return false;
+
+        int patched = 0;
+        // Strictly in-place single-instruction swap (zero instructions added/removed).
+        for (int i = 0; i < il.Instrs.Count; i++)
+        {
+            Instruction ins = il.Instrs[i];
+            if ((ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt) &&
+                ins.Operand is MethodReference mr &&
+                mr.Name == "DrawSingleTile_SlicedBlock" &&
+                mr.DeclaringType.FullName == "Terraria.GameContent.Drawing.TileDrawing")
+            {
+                ins.OpCode = OpCodes.Call;
+                ins.Operand = DirectSlicedMethod;
+                patched++;
+            }
+        }
+        return patched > 0;
     }
 
     internal static void EnsureBindingsForTest() => BindInternals();
@@ -88,6 +157,8 @@ public sealed class FastSlicedTileSystem : ModSystem
             _getHighQualityReq = LightMapAccess.CompileFieldGetter<TileDrawing, Color>(highField);
             _getMedQualityReq = LightMapAccess.CompileFieldGetter<TileDrawing, Color>(medField);
             _shouldTileShine = shineMethod.CreateDelegate<Func<ushort, short, bool>>();
+            MethodInfo? slicedMethod = typeof(TileDrawing).GetMethod("DrawSingleTile_SlicedBlock", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            _vanillaSliced = slicedMethod?.CreateDelegate<SlicedBlockDel>();
             _ready = true;
         }
         catch
@@ -95,8 +166,35 @@ public sealed class FastSlicedTileSystem : ModSystem
             _getHighQualityReq = null;
             _getMedQualityReq = null;
             _shouldTileShine = null;
+            _vanillaSliced = null;
             _ready = false;
         }
+    }
+
+    public static void DrawSingleTileSlicedBlockDirect(
+        TileDrawing self,
+        Vector2 normalTilePosition,
+        int tileX,
+        int tileY,
+        TileDrawInfo drawData)
+    {
+        if (!AdamantineConfig.FastSlicedTileEnabled ||
+            !_ready ||
+            Main.spriteBatch is null ||
+            drawData?.drawTexture is null ||
+            drawData.colorSlices is null ||
+            drawData.colorSlices.Length < 9 ||
+            !LightMapAccess.TryGetActiveGridFast(
+                out int ax, out int ay, out int aw, out int ah, out int awM2, out int ahM2,
+                out Vector3[] colors, out int mapH))
+        {
+            SlicedFallbacks++;
+            if (drawData is not null)
+                _vanillaSliced?.Invoke(self, normalTilePosition, tileX, tileY, drawData);
+            return;
+        }
+
+        DrawSingleTileSlicedBlockCore(self, normalTilePosition, tileX, tileY, drawData, ax, ay, aw, ah, awM2, ahM2, colors, mapH);
     }
 
     private static void OnDrawSingleTileSlicedBlock(
@@ -121,6 +219,20 @@ public sealed class FastSlicedTileSystem : ModSystem
             orig(self, normalTilePosition, tileX, tileY, drawData);
             return;
         }
+
+        DrawSingleTileSlicedBlockCore(self, normalTilePosition, tileX, tileY, drawData, ax, ay, aw, ah, awM2, ahM2, colors, mapH);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void DrawSingleTileSlicedBlockCore(
+        TileDrawing self,
+        Vector2 normalTilePosition,
+        int tileX,
+        int tileY,
+        TileDrawInfo drawData,
+        int ax, int ay, int aw, int ah, int awM2, int ahM2,
+        Vector3[] colors, int mapH)
+    {
 
         Color tl = drawData.tileLight;
         Color highReq = _getHighQualityReq!(self);
@@ -271,6 +383,20 @@ public sealed class FastSlicedTileSystem : ModSystem
         bool shines,
         ushort typeCache)
     {
+        if (!hasTint && !actuated && !shines)
+        {
+            int rr = (int)((slice.X + center.X) * 127.5f);
+            int gg = (int)((slice.Y + center.Y) * 127.5f);
+            int bb = (int)((slice.Z + center.Z) * 127.5f);
+            if ((uint)rr > 255u) rr = rr < 0 ? 0 : 255;
+            if ((uint)gg > 255u) gg = gg < 0 ? 0 : 255;
+            if ((uint)bb > 255u) bb = bb < 0 ? 0 : 255;
+            return new Color
+            {
+                PackedValue = unchecked((uint)(rr | (gg << 8) | (bb << 16) | -16777216)),
+            };
+        }
+
         Vector3 v = new Vector3(
             (slice.X + center.X) * 0.5f,
             (slice.Y + center.Y) * 0.5f,
@@ -335,9 +461,73 @@ public sealed class FastSlicedTileSystem : ModSystem
             return 5 + topSaved;
         }
 
+        // Vertical column coalescing (saves 2-6 SpriteBatch.Draw calls on horizontal light gradients).
+        bool leftU = p0 == p3 && p3 == p6;
+        bool colMidU = p1 == p4 && p4 == p7;
+        bool rightU = p2 == p5 && p5 == p8;
+        if (leftU && colMidU && rightU)
+        {
+            sb.Draw(tex, pos, new Rectangle(fx, fy, 4, 16), c0, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            sb.Draw(tex, new Vector2(pos.X + 4f, pos.Y), new Rectangle(fx + 4, fy, 8, 16), c1, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            sb.Draw(tex, new Vector2(pos.X + 12f, pos.Y), new Rectangle(fx + 12, fy, 4, 16), c2, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            return 6;
+        }
+        if (leftU && colMidU && p0 == p1)
+        {
+            sb.Draw(tex, pos, new Rectangle(fx, fy, 12, 16), c0, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            return 5 + EmitTileCol3(sb, tex, pos.X + 12f, pos.Y, fx + 12, fy, 4, c2, c5, c8);
+        }
+        if (colMidU && rightU && p1 == p2)
+        {
+            int leftSaved = EmitTileCol3(sb, tex, pos.X, pos.Y, fx, fy, 4, c0, c3, c6);
+            sb.Draw(tex, new Vector2(pos.X + 4f, pos.Y), new Rectangle(fx + 4, fy, 12, 16), c1, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            return 5 + leftSaved;
+        }
+
         return EmitTileRow3(sb, tex, pos.X, pos.Y, fx, fy, 4, c0, c1, c2)
              + EmitTileRow3(sb, tex, pos.X, pos.Y + 4f, fx, fy + 4, 8, c3, c4, c5)
              + EmitTileRow3(sb, tex, pos.X, pos.Y + 12f, fx, fy + 12, 4, c6, c7, c8);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int EmitTileCol3(
+        SpriteBatch sb,
+        Texture2D tex,
+        float dx,
+        float dy,
+        int sx,
+        int sy,
+        int w,
+        Color top,
+        Color mid,
+        Color bot)
+    {
+        uint pt = top.PackedValue;
+        uint pm = mid.PackedValue;
+        uint pb = bot.PackedValue;
+
+        if (pt == pm && pm == pb)
+        {
+            sb.Draw(tex, new Vector2(dx, dy), new Rectangle(sx, sy, w, 16), top, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            return 2;
+        }
+        if (pt == pm)
+        {
+            sb.Draw(tex, new Vector2(dx, dy), new Rectangle(sx, sy, w, 12), top, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            sb.Draw(tex, new Vector2(dx, dy + 12f), new Rectangle(sx, sy + 12, w, 4), bot, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            return 1;
+        }
+        if (pm == pb)
+        {
+            sb.Draw(tex, new Vector2(dx, dy), new Rectangle(sx, sy, w, 4), top, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            sb.Draw(tex, new Vector2(dx, dy + 4f), new Rectangle(sx, sy + 4, w, 12), mid, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+            return 1;
+        }
+
+        sb.Draw(tex, new Vector2(dx, dy), new Rectangle(sx, sy, w, 4), top, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+        sb.Draw(tex, new Vector2(dx, dy + 4f), new Rectangle(sx, sy + 4, w, 8), mid, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+        sb.Draw(tex, new Vector2(dx, dy + 12f), new Rectangle(sx, sy + 12, w, 4), bot, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+        return 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -492,9 +682,39 @@ public sealed class FastSlicedTileSystem : ModSystem
             return c + 1;
         }
 
+        bool leftU = p0 == p3 && p3 == p6;
+        bool colMidU = p1 == p4 && p4 == p7;
+        bool rightU = p2 == p5 && p5 == p8;
+        if (leftU && colMidU && rightU)
+        {
+            emitRect(0, 0, 4, 16, p0);
+            emitRect(4, 0, 8, 16, p1);
+            emitRect(12, 0, 4, 16, p2);
+            return 3;
+        }
+        if (leftU && colMidU && p0 == p1)
+        {
+            emitRect(0, 0, 12, 16, p0);
+            return 1 + EmitTestCol3(12, 4, p2, p5, p8, emitRect);
+        }
+        if (colMidU && rightU && p1 == p2)
+        {
+            int c = EmitTestCol3(0, 4, p0, p3, p6, emitRect);
+            emitRect(4, 0, 12, 16, p1);
+            return c + 1;
+        }
+
         return EmitTestRow3(0, 4, p0, p1, p2, emitRect)
              + EmitTestRow3(4, 8, p3, p4, p5, emitRect)
              + EmitTestRow3(12, 4, p6, p7, p8, emitRect);
+    }
+
+    private static int EmitTestCol3(int x, int w, uint pt, uint pm, uint pb, Action<int, int, int, int, uint> emitRect)
+    {
+        if (pt == pm && pm == pb) { emitRect(x, 0, w, 16, pt); return 1; }
+        if (pt == pm) { emitRect(x, 0, w, 12, pt); emitRect(x, 12, w, 4, pb); return 2; }
+        if (pm == pb) { emitRect(x, 0, w, 4, pt); emitRect(x, 4, w, 12, pm); return 2; }
+        emitRect(x, 0, w, 4, pt); emitRect(x, 4, w, 8, pm); emitRect(x, 12, w, 4, pb); return 3;
     }
 
     private static int EmitTestRow3(int y, int h, uint pl, uint pm, uint pr, Action<int, int, int, int, uint> emitRect)

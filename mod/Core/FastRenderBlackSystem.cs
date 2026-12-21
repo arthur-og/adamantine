@@ -56,6 +56,7 @@ public sealed class FastRenderBlackSystem : ModSystem
 
     private static ModBiome? _sunkenSeaBiome;
     private static bool _sunkenSeaMissing;
+    private static DepthStencilState? _vanillaDepthStencilState;
     private static BlackSpan[] _spans = Array.Empty<BlackSpan>();
     private static int[] _rowSpanCounts = Array.Empty<int>();
     private static int[] _runStart = Array.Empty<int>();
@@ -135,6 +136,8 @@ public sealed class FastRenderBlackSystem : ModSystem
         _spans = Array.Empty<BlackSpan>();
         _rowSpanCounts = Array.Empty<int>();
         _runStart = Array.Empty<int>();
+        _vanillaDepthStencilState?.Dispose();
+        _vanillaDepthStencilState = null;
     }
 
     internal static void ResetStats()
@@ -183,12 +186,12 @@ public sealed class FastRenderBlackSystem : ModSystem
     public static DepthStencilState GetRenderBlackDepthStencilState() =>
         AdamantineConfig.FastRenderBlackEnabled
             ? DepthStencilState.Default
-            : new DepthStencilState { DepthBufferEnable = true };
+            : (_vanillaDepthStencilState ??= new DepthStencilState { DepthBufferEnable = true });
 
     public static DepthStencilState GetRenderWallsDepthStencilState()
     {
         if (!AdamantineConfig.FastRenderWallsEnabled)
-            return new DepthStencilState { DepthBufferEnable = true };
+            return _vanillaDepthStencilState ??= new DepthStencilState { DepthBufferEnable = true };
 
         RenderWallsFrames++;
         return DepthStencilState.Default;

@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Adamantine.Config;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -97,15 +98,15 @@ public sealed class FastModCompatSystem : ModSystem
             return orig();
 
         long now = Stopwatch.GetTimestamp();
-        if (now < _calValExNextCheckTick)
+        if (now < Interlocked.Read(ref _calValExNextCheckTick))
         {
             CalValExCacheHits++;
-            return _calValExCachedResult;
+            return Volatile.Read(ref _calValExCachedResult);
         }
 
         bool val = orig();
-        _calValExCachedResult = val;
-        _calValExNextCheckTick = now + Stopwatch.Frequency; // 1 second TTL
+        Volatile.Write(ref _calValExCachedResult, val);
+        Interlocked.Exchange(ref _calValExNextCheckTick, now + Stopwatch.Frequency); // 1 second TTL
         return val;
     }
 

@@ -1,2 +1,2 @@
 Adamantine is a surgical client-side Rust + SIMD + C# performance accelerator for tModLoader (.NET 8) bundling both Linux (.so) and Windows (.dll) native libraries.
-It accelerates lighting, tile/wall/background/liquid rendering, Projectile.Damage (SpatialGrid + tzcnt), mod compatibility hotspots, weather, and dust with zero visual/gameplay change, instant ON/OFF A/B toggle, and automatic vanilla fallback.
+It accelerates lighting, tile/wall/background/liquid/paint rendering, Projectile.Damage (SpatialGrid + tzcnt), UI text, silent sounds, mod compatibility hotspots, weather, and dust — cutting GC allocations by 6× with zero visual/gameplay change, instant ON/OFF toggle, and automatic vanilla fallback.

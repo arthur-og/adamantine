@@ -88,6 +88,9 @@ public sealed class AutoTestHarnessSystem : ModSystem
         public int Gc0;
         public int Gc1;
         public int Gc2;
+        public double AllocKbPerFrame;
+        public double GcHeapMb;
+        public double RssMb;
         public int ActiveNpcs;
         public int ActiveProjs;
         public double BlurAvgUs;
@@ -239,6 +242,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
     private static int _updateCountAcc;
     private static int _drawCountAcc;
     private static int _gc0Start, _gc1Start, _gc2Start;
+    private static long _allocBytesStart;
+    private static Process? _selfProc;
     private static int _spikeCount;
     private static Color[]? _vanillaBackbuffer;
     private static int _vanillaBbW, _vanillaBbH;
@@ -713,6 +718,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
         Main.snowMoon = spec.FrostMoon;
         Main.pumpkinMoon = spec.PumpkinMoon;
         Main.playerInventory = spec.InventoryOpen;
+        Main.mapFullscreen = false;
+        Lighting.Mode = LightMode.Color;
         Main.GameZoomTarget = 1.0f;
 
         if (spec.GoblinInvasion)
@@ -994,6 +1001,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _gc0Start = GC.CollectionCount(0);
         _gc1Start = GC.CollectionCount(1);
         _gc2Start = GC.CollectionCount(2);
+        _allocBytesStart = GC.GetTotalAllocatedBytes(false);
+        _selfProc ??= Process.GetCurrentProcess();
     }
 
     private static void CompleteCurrentPass()
@@ -1011,6 +1020,16 @@ public sealed class AutoTestHarnessSystem : ModSystem
         double avgUpd = _updateCountAcc > 0 ? _updateTicksAcc * 1000.0 / (Stopwatch.Frequency * (double)_updateCountAcc) : 0.0;
         double avgDraw = _drawCountAcc > 0 ? _drawTicksAcc * 1000.0 / (Stopwatch.Frequency * (double)_drawCountAcc) : 0.0;
 
+        long allocDelta = Math.Max(0L, GC.GetTotalAllocatedBytes(false) - _allocBytesStart);
+        double rssMb = 0.0;
+        try
+        {
+            _selfProc?.Refresh();
+            if (_selfProc is not null)
+                rssMb = _selfProc.WorkingSet64 / (1024.0 * 1024.0);
+        }
+        catch { }
+
         var m = new PassMetrics
         {
             AvgDtMs = avgDt,
@@ -1026,6 +1045,9 @@ public sealed class AutoTestHarnessSystem : ModSystem
             Gc0 = GC.CollectionCount(0) - _gc0Start,
             Gc1 = GC.CollectionCount(1) - _gc1Start,
             Gc2 = GC.CollectionCount(2) - _gc2Start,
+            AllocKbPerFrame = _measureFrames > 0 ? allocDelta / (1024.0 * _measureFrames) : 0.0,
+            GcHeapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0),
+            RssMb = rssMb,
             ActiveNpcs = CountActiveNpcs(),
             ActiveProjs = CountActiveProjectiles(),
             BlurAvgUs = FastLightSystem.AvgBlurUs,
@@ -1053,8 +1075,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
             _results.Add(_currentResult);
             double speedup = m.AvgWorkMs > 0.001 ? _currentResult.Vanilla.AvgWorkMs / m.AvgWorkMs : 1.0;
             Console.WriteLine(
-                $"  => {spec.Id,-18} | Vanilla: work={_currentResult.Vanilla.AvgWorkMs:F2}ms ({_currentResult.Vanilla.Fps:F1} FPS) | " +
-                $"Adamantine: work={m.AvgWorkMs:F2}ms ({m.Fps:F1} FPS) | Speedup={speedup:F2}x | Spikes={_currentResult.Vanilla.Spikes}->{m.Spikes}" +
+                $"  => {spec.Id,-18} | Vanilla: work={_currentResult.Vanilla.AvgWorkMs:F2}ms ({_currentResult.Vanilla.Fps:F1} FPS) alloc={_currentResult.Vanilla.AllocKbPerFrame:F0}KB/f | " +
+                $"Adamantine: work={m.AvgWorkMs:F2}ms ({m.Fps:F1} FPS) alloc={m.AllocKbPerFrame:F0}KB/f rss={m.RssMb:F0}MB gc={m.Gc0}/{m.Gc1}/{m.Gc2} | Speedup={speedup:F2}x | Spikes={_currentResult.Vanilla.Spikes}->{m.Spikes}" +
                 (_currentResult.HasVisualDiff ? $" | VisDiff: maxCh={_currentResult.MaxChannelDiff}, diffPx={_currentResult.DiffPixelPct:F2}%" : ""));
 
             _scenarioIdx++;
@@ -1162,7 +1184,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
         string jsonPath = Path.Combine(_outDir, "report.json");
 
         var csv = new StringBuilder();
-        csv.AppendLine("scenario,van_work_ms,adm_work_ms,work_speedup,van_fps,adm_fps,van_upd_ms,adm_upd_ms,van_draw_ms,adm_draw_ms,van_p99_ms,adm_p99_ms,van_spikes,adm_spikes,adm_npcs,adm_projs,vis_max_ch,vis_diff_pct");
+        csv.AppendLine("scenario,van_work_ms,adm_work_ms,work_speedup,van_fps,adm_fps,van_upd_ms,adm_upd_ms,van_draw_ms,adm_draw_ms,van_p50_ms,adm_p50_ms,van_p95_ms,adm_p95_ms,van_p99_ms,adm_p99_ms,van_max_ms,adm_max_ms,van_spikes,adm_spikes,van_alloc_kbf,adm_alloc_kbf,van_gc_mb,adm_gc_mb,van_rss_mb,adm_rss_mb,van_gc0,van_gc1,van_gc2,adm_gc0,adm_gc1,adm_gc2,adm_blur_us,adm_solid_cull,adm_wall_cull,adm_sp_skip,adm_sp_filt,adm_npcs,adm_projs,vis_max_ch,vis_diff_pct");
 
         var json = new StringBuilder();
         json.AppendLine("{");
@@ -1189,13 +1211,23 @@ public sealed class AutoTestHarnessSystem : ModSystem
 
             csv.AppendLine(string.Format(
                 CultureInfo.InvariantCulture,
-                "{0},{1:F3},{2:F3},{3:F3},{4:F2},{5:F2},{6:F3},{7:F3},{8:F3},{9:F3},{10:F3},{11:F3},{12},{13},{14},{15},{16},{17:F3}",
+                "{0},{1:F3},{2:F3},{3:F3},{4:F2},{5:F2},{6:F3},{7:F3},{8:F3},{9:F3},{10:F3},{11:F3},{12:F3},{13:F3},{14:F3},{15:F3},{16:F3},{17:F3},{18},{19},{20:F1},{21:F1},{22:F1},{23:F1},{24:F1},{25:F1},{26},{27},{28},{29},{30},{31},{32:F1},{33},{34},{35},{36},{37},{38},{39},{40:F3}",
                 r.Id, r.Vanilla.AvgWorkMs, r.Adamantine.AvgWorkMs, sp,
                 r.Vanilla.Fps, r.Adamantine.Fps,
                 r.Vanilla.AvgUpdateMs, r.Adamantine.AvgUpdateMs,
                 r.Vanilla.AvgDrawMs, r.Adamantine.AvgDrawMs,
+                r.Vanilla.P50DtMs, r.Adamantine.P50DtMs,
+                r.Vanilla.P95DtMs, r.Adamantine.P95DtMs,
                 r.Vanilla.P99DtMs, r.Adamantine.P99DtMs,
+                r.Vanilla.MaxDtMs, r.Adamantine.MaxDtMs,
                 r.Vanilla.Spikes, r.Adamantine.Spikes,
+                r.Vanilla.AllocKbPerFrame, r.Adamantine.AllocKbPerFrame,
+                r.Vanilla.GcHeapMb, r.Adamantine.GcHeapMb,
+                r.Vanilla.RssMb, r.Adamantine.RssMb,
+                r.Vanilla.Gc0, r.Vanilla.Gc1, r.Vanilla.Gc2,
+                r.Adamantine.Gc0, r.Adamantine.Gc1, r.Adamantine.Gc2,
+                r.Adamantine.BlurAvgUs, r.Adamantine.SolidCulled, r.Adamantine.WallCulled,
+                r.Adamantine.SpatialSkips, r.Adamantine.SpatialFiltered,
                 r.Adamantine.ActiveNpcs, r.Adamantine.ActiveProjs,
                 r.HasVisualDiff ? r.MaxChannelDiff : -1,
                 r.HasVisualDiff ? r.DiffPixelPct : -1.0));
@@ -1203,12 +1235,16 @@ public sealed class AutoTestHarnessSystem : ModSystem
             string comma = i + 1 < _results.Count ? "," : "";
             json.AppendLine(string.Format(
                 CultureInfo.InvariantCulture,
-                "    {{ \"id\": \"{0}\", \"vanWorkMs\": {1:F3}, \"admWorkMs\": {2:F3}, \"speedup\": {3:F3}, \"vanFps\": {4:F2}, \"admFps\": {5:F2}, \"vanUpdMs\": {6:F3}, \"admUpdMs\": {7:F3}, \"vanDrawMs\": {8:F3}, \"admDrawMs\": {9:F3}, \"vanSpikes\": {10}, \"admSpikes\": {11}, \"npcs\": {12}, \"projs\": {13}, \"visMaxCh\": {14}, \"visDiffPct\": {15:F3} }}{16}",
+                "    {{ \"id\": \"{0}\", \"vanWorkMs\": {1:F3}, \"admWorkMs\": {2:F3}, \"speedup\": {3:F3}, \"vanFps\": {4:F2}, \"admFps\": {5:F2}, \"vanUpdMs\": {6:F3}, \"admUpdMs\": {7:F3}, \"vanDrawMs\": {8:F3}, \"admDrawMs\": {9:F3}, \"vanP99Ms\": {10:F3}, \"admP99Ms\": {11:F3}, \"vanSpikes\": {12}, \"admSpikes\": {13}, \"vanAllocKbF\": {14:F1}, \"admAllocKbF\": {15:F1}, \"vanGcMb\": {16:F1}, \"admGcMb\": {17:F1}, \"vanRssMb\": {18:F1}, \"admRssMb\": {19:F1}, \"npcs\": {20}, \"projs\": {21}, \"visMaxCh\": {22}, \"visDiffPct\": {23:F3} }}{24}",
                 r.Id, r.Vanilla.AvgWorkMs, r.Adamantine.AvgWorkMs, sp,
                 r.Vanilla.Fps, r.Adamantine.Fps,
                 r.Vanilla.AvgUpdateMs, r.Adamantine.AvgUpdateMs,
                 r.Vanilla.AvgDrawMs, r.Adamantine.AvgDrawMs,
+                r.Vanilla.P99DtMs, r.Adamantine.P99DtMs,
                 r.Vanilla.Spikes, r.Adamantine.Spikes,
+                r.Vanilla.AllocKbPerFrame, r.Adamantine.AllocKbPerFrame,
+                r.Vanilla.GcHeapMb, r.Adamantine.GcHeapMb,
+                r.Vanilla.RssMb, r.Adamantine.RssMb,
                 r.Adamantine.ActiveNpcs, r.Adamantine.ActiveProjs,
                 r.HasVisualDiff ? r.MaxChannelDiff : -1,
                 r.HasVisualDiff ? r.DiffPixelPct : -1.0,
@@ -1249,6 +1285,16 @@ public sealed class AutoTestHarnessSystem : ModSystem
         {
             if (Main.gore[i] is not null)
                 Main.gore[i].active = false;
+        }
+        for (int i = 0; i < Main.maxItems; i++)
+        {
+            if (Main.item[i] is not null)
+                Main.item[i].active = false;
+        }
+        for (int i = 0; i < Main.maxCombatText; i++)
+        {
+            if (Main.combatText[i] is not null)
+                Main.combatText[i].active = false;
         }
     }
 

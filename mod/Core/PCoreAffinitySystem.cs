@@ -247,10 +247,16 @@ public sealed class PCoreAffinitySystem : ModSystem
                 _pinned = false;
                 try
                 {
-                    if (OperatingSystem.IsLinux() && _originalMask is not null)
+                    if (OperatingSystem.IsLinux())
                     {
-                        _ = sched_setaffinity(0, CpuSetBytes, _originalMask);
-                        RestoreSiblingThreads();
+                        lock (AffinityLock)
+                        {
+                            if (_originalMask is not null)
+                            {
+                                _ = sched_setaffinity(0, CpuSetBytes, _originalMask);
+                                RestoreSiblingThreads();
+                            }
+                        }
                     }
                     else if (OperatingSystem.IsWindows() && _winOriginalMask != 0)
                     {
