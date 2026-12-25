@@ -1,6 +1,6 @@
 [h1]Adamantine — Native Performance Accelerator (Client-Side)[/h1]
 
-Surgical CPU & rendering accelerator for tModLoader (.NET 8) designed for [b]zero visual change[/b], [b]zero gameplay change[/b], and full compatibility with Calamity, Fargo's, Catalyst, Luminance, HEROsMod, MagicStorage, and HighFPSSupport.
+Surgical CPU & rendering accelerator for tModLoader (.NET 8) designed for [b]zero visual change[/b], [b]zero gameplay change[/b], and full compatibility with Calamity, Fargo's (Mutant & Souls 2.0), Spirit Reforged, Catalyst, Luminance, HEROsMod, MagicStorage, SummonersAssociation, and HighFPSSupport.
 
 [h2]What It Accelerates[/h2]
 [list]
@@ -9,12 +9,12 @@ Surgical CPU & rendering accelerator for tModLoader (.NET 8) designed for [b]zer
 [*][b]GetColor4Slice / GetColor9Slice / GetCornerColors[/b] — direct column-major LightMap reads with cached active grid (2.8–16× faster, bit-exact).
 [*][b]Fast Sliced Tile Coalescing[/b] — zero-trampoline [code]DrawBasicTile[/code] ILHook merging identical-color 9-slice and 4-slice tile sub-quads horizontally and vertically (4.2–4.4× faster, 84% draw reduction, bit-exact).
 [*][b]Zero-Boxing TilePaintSystemV2 ([code]FastTilePaintSystem[/code])[/b] — eliminates struct-boxing GC churn across all 4 painted/styled tile, wall, and tree render dictionaries (restored cleanly on unload).
-[*][b]Zero-Alloc Plain-Text UI ([code]FastChatTextSystem[/code])[/b] — bypasses [code]Regex.Split[/code] and [code]ParseMessage[/code] for plain single-line strings across all 3 [code]ChatManager[/code] draw overloads.
-[*][b]Liquid Rendering, PrepareDraw Dedup & Wave-Mask Dirty Gate[/b] — deduplicates redundant [code]LiquidRenderer.PrepareDraw[/code] calls per game tick, skips redundant [code]SetWaveMaskData[/code] GPU uploads, and accelerates corner lighting inside [code]DrawNormalLiquids[/code].
+[*][b]Zero-Alloc Plain-Text & Regex-Free UI ([code]FastChatTextSystem[/code])[/b] — bypasses [code]Regex.Split[/code] and [code]ParseMessage[/code] for plain single-line strings across all 3 [code]ChatManager[/code] draw overloads, and replaces [code]Regex.Split[/code] inside [code]DrawColorCodedString(TextSnippet[])[/code] with a zero-regex newline splitter and cached space splitting.
+[*][b]Liquid Rendering, PrepareDraw Dedup & Wave-Mask Dirty Gate[/b] — deduplicates redundant [code]LiquidRenderer.PrepareDraw[/code] calls per game tick, skips redundant [code]SetWaveMaskData[/code] GPU uploads, and accelerates corner lighting inside [code]DrawNormalLiquids[/code] while preserving Spirit Reforged diagonal ocean sunbeams ([code]WaterAlpha.ModifyColors[/code]).
 [*][b]Background, Wall & Pitch-Black Solid Tile Culling[/b] — zero-alloc Main.DrawBackground() ILHook, 3×3-safe pitch-black wall culling, Fast FullTile & Wall Outline passes, and 4-side-occluded vanilla/modded solid terrain culling (preserves glow masks, surface seams, and Aether Shimmer).
 [*][b]Utils.PlotTileArea & RenderBlack/RenderWalls[/b] — zero-allocation O(V) BFS (300–390× faster, 0 B allocated), static DepthStencilState reuse, and parallel DrawBlack span calculation (delegates to vanilla inside Calamity Sunken Sea).
 [*][b]SpatialGrid Projectile Collision Filter (Rust 256-bit Bitset + [code]tzcnt[/code])[/b] — accelerates [code]Projectile.Damage[/code] NPC scans in bullet-hell boss fights with a re-entrant stack-local cursor and [code]tzcnt[/code] set-bit iteration (O(1) empty-cell skip, multiplayer [code]netOffset + 16px[/code] safety pad, automatically excludes all special vanilla/modded [code]Colliding[/code] projectiles).
-[*][b]Modpack Hotspot Accelerators ([code]FastModCompatSystem[/code])[/b] — eliminates verified third-party & tModLoader CPU churn with zero behavior change: 1s TTL cache for [code]CalValEX.CalPaintOverride.TexturesActive[/code] (removes per-NPC [code]DateTime.Now[/code] calls), zero-alloc [code][ThreadStatic][/code] list reuse in [code]SceneEffectLoader.UpdateSceneEffect[/code], and [code]frameImportant[/code] filtering for [code]UnCalamityModMusic.WorkshopDetection[/code].
+[*][b]Modpack Hotspot Accelerators ([code]FastModCompatSystem[/code])[/b] — eliminates verified third-party & tModLoader CPU churn with zero behavior change: [code]CalValEX[/code] 1s TTL cache, zero-alloc [code]SceneEffectLoader.UpdateSceneEffect[/code], [code]UnCalamityModMusic[/code] filtering, [code]HEROsMod[/code] UI batching, [code]SlopeCollision[/code] & [code]TeleportPylonsSystem[/code] fast-paths, [code]SummonersAssociation[/code] thread-static pooling, plus targeted zero-trampoline IL/cache patches for Fargo's Mutant/Souls 2.0 and Spirit Reforged.
 [*][b]Rain, Dust, Gore, Sound & CombatText Guards[/b] — zoom-aware [code]±128px[/code] off-screen Rain/Gore/Dust/CombatText draw culling, [code]Dust.NewDust[/code] off-screen & saturation early-reject, silent/far [code]SoundPlayer.Play_Inner[/code] early-exit (never touches audible, looped, or callback sounds), and exact single-pass cosmetic dust cap (preserves 100% of customData boss telegraphs).
 [*][b]Hybrid CPU P/E-Core Isolation (Linux & Windows) & Steam Presence Fix[/b] — pins the Main Thread to P-cores on hybrid CPUs (Linux & Windows), isolates Linux workers/GL threads onto fast E-cores, and fixes Steam co-op join presence.
 [*][b]Optional Boss Fight Auto-Boost & Live Diagnostics[/b] — opt-in boss-only cosmetic dust cap & rain suppression (preserves 100% of customData boss telegraphs), plus [code]/adamantine profile [frames][/code], [code]/adamantine top[/code], [code]/adamantine status[/code], and [code]/adamantine bench[/code].
@@ -23,6 +23,11 @@ Surgical CPU & rendering accelerator for tModLoader (.NET 8) designed for [b]zer
 
 [h2]Measured Headless GPU A/B Results (1920×1200, power-saver)[/h2]
 [list]
+[*][b]41-Scenario 26-Mod Fargo's Souls + Spirit Reforged Suite (v0.1.3):[/b] [b]2.09×[/b] median / [b]2.07×[/b] mean work speedup (range 1.39–2.44×), [b]1.39×[/b] median FPS ratio, [b]spikes 1135 → 257 (−77.4%, 13/41 zero-spike)[/b], [b]GC alloc −58.7% median (−37.5% to −81.7%, mean 134.7 → 53.2 KB/f)[/b], clean GC scenarios [b]24/41 → 35/41[/b]
+[*][b]26-Mod — Dungeon:[/b] 7.37 ms (68.2 FPS) → [b]3.13 ms (120.0 FPS)[/b] — [b]2.35×[/b], spikes 1 → 0, alloc 107.5 → 39.8 KB/f
+[*][b]26-Mod — Worm Boss Cluster:[/b] 19.32 ms (40.1 FPS) → [b]7.93 ms (62.1 FPS)[/b] — [b]2.44×[/b], spikes 135 → 21, alloc 288.8 → 85.9 KB/f
+[*][b]26-Mod — Projectile Barrage:[/b] 17.44 ms (36.5 FPS) → [b]8.64 ms (55.9 FPS)[/b] — [b]2.02×[/b], spikes 168 → 35, alloc 273.7 → 75.7 KB/f
+[*][b]26-Mod — Ocean Water / Spirit Ocean:[/b] [b]1.92×[/b] / [b]1.76×[/b] work speedup, spikes 1/8 → [b]0/0[/b] (Spirit Reforged diagonal sunbeams preserved)
 [*][b]42-Scenario Vanilla Suite (v0.1.2):[/b] [b]1.88×[/b] geomean frame work speedup, [b]spikes 565 → 0[/b] across all 42 scenarios, [b]GC allocations 96.4 → 16.0 KB/f (−83.4%, 6.04× less GC)[/b], GCs 19 → 1
 [*][b]27-Mod Calamity Modpack — Dark Cave:[/b] 22.61 ms (41.6 FPS) → [b]9.60 ms (80.6 FPS)[/b] — [b]2.36×[/b], spikes 94 → 0, alloc −56.6%
 [*][b]27-Mod Calamity Modpack — Surface Forest:[/b] 24.04 ms (39.5 FPS) → [b]11.47 ms (70.6 FPS)[/b] — [b]2.09×[/b], spikes 72 → 0

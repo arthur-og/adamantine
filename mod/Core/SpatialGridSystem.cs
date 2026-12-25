@@ -430,6 +430,12 @@ public sealed class SpatialGridSystem : ModSystem
         }
 
         LastActiveNpcCount = count;
+        if (count == 0)
+        {
+            // Skip clearing 80 KB bitset buffer and FFI call when no NPCs are active.
+            _hasValidGrid = false;
+            return;
+        }
 
         fixed (AdmNpcBounds* pNpcs = _npcScratch)
         fixed (ulong* pBits = _bitsets)

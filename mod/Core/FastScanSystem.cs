@@ -104,6 +104,14 @@ public sealed class FastScanSystem : ModSystem
     private static Action<int, int, int, bool>[]? _cachedNearbyHooksRef;
     private static Action<int, int, int, bool>? _workshopNearbyHook;
     private static Action<int, int, int, bool>? _fargoNearbyHook;
+    private static Action<int, int, int, bool>? _fargoSoulsEmodeHook;
+    private static Action<int, int, int, bool>? _spiritMossHook;
+    private static Action<int, int, int, bool>? _spiritStargrassHook;
+    private static Action<int, int, int, bool>? _spiritTileEventsHook;
+    private static FieldInfo? _spiritTileEventsOnNearbyField;
+    private static Func<bool>? _getSpiritInNeonMoss;
+    private static Func<bool>? _getSoulsEternityModeForScan;
+    private static int[]? _fargoBuffStationTileToItem;
     private static Action<int, int, int, bool>[]? _otherNearbyHooks;
     private static bool _ctxWaterEmitsLight;
     private static int _ctxSurfaceY;
@@ -181,6 +189,14 @@ public sealed class FastScanSystem : ModSystem
         _cachedNearbyHooksRef = null;
         _workshopNearbyHook = null;
         _fargoNearbyHook = null;
+        _fargoSoulsEmodeHook = null;
+        _spiritMossHook = null;
+        _spiritStargrassHook = null;
+        _spiritTileEventsHook = null;
+        _spiritTileEventsOnNearbyField = null;
+        _getSpiritInNeonMoss = null;
+        _getSoulsEternityModeForScan = null;
+        _fargoBuffStationTileToItem = null;
         _otherNearbyHooks = null;
         BindTileLightScannerHelpers();
         BindMiniMapHelpers();
@@ -296,6 +312,14 @@ public sealed class FastScanSystem : ModSystem
         _cachedNearbyHooksRef = null;
         _workshopNearbyHook = null;
         _fargoNearbyHook = null;
+        _fargoSoulsEmodeHook = null;
+        _spiritMossHook = null;
+        _spiritStargrassHook = null;
+        _spiritTileEventsHook = null;
+        _spiritTileEventsOnNearbyField = null;
+        _getSpiritInNeonMoss = null;
+        _getSoulsEternityModeForScan = null;
+        _fargoBuffStationTileToItem = null;
         _otherNearbyHooks = null;
         _ctxWaterEmitsLight = false;
     }
@@ -508,7 +532,11 @@ public sealed class FastScanSystem : ModSystem
     internal static int ClassifyNearbyHookType(string? typeName) => typeName switch
     {
         "UnCalamityModMusic.Common.WorkshopDetection" => 1,
-        "Fargowiltas.Tiles.FargoGlobalTile" => 2,
+        "Fargowiltas.Tiles.FargoGlobalTile" or "Fargowiltas.Content.Items.Tiles.FargoGlobalTile" => 2,
+        "FargowiltasSouls.Content.Items.Placables.EModeGlobalTile" => 3,
+        "SpiritReforged.Content.Underground.Moss.MossAmbience" => 4,
+        "SpiritReforged.Content.Forest.Stargrass.StargrassTreeGlowEffects" => 5,
+        "SpiritReforged.Common.TileCommon.TileEvents" => 6,
         _ => 0,
     };
 
@@ -516,6 +544,9 @@ public sealed class FastScanSystem : ModSystem
     internal static bool IsFargoNearbyTile(int type, bool closer, bool[]? torchSet)
     {
         if (type is 125 or 287 or 354 or 377 or 464)
+            return true;
+        int[]? stations = _fargoBuffStationTileToItem;
+        if (stations is not null && (uint)type < (uint)stations.Length && stations[type] != -1)
             return true;
         return closer && torchSet is not null && (uint)type < (uint)torchSet.Length && torchSet[type];
     }
@@ -527,6 +558,10 @@ public sealed class FastScanSystem : ModSystem
 
         Action<int, int, int, bool>? workshop = null;
         Action<int, int, int, bool>? fargo = null;
+        Action<int, int, int, bool>? fargoEmode = null;
+        Action<int, int, int, bool>? spiritMoss = null;
+        Action<int, int, int, bool>? spiritStargrass = null;
+        Action<int, int, int, bool>? spiritTileEvents = null;
         List<Action<int, int, int, bool>>? others = null;
 
         for (int i = 0; i < hookNearby.Length; i++)
@@ -541,6 +576,18 @@ public sealed class FastScanSystem : ModSystem
                 case 2 when fargo is null:
                     fargo = d;
                     break;
+                case 3 when fargoEmode is null:
+                    fargoEmode = d;
+                    break;
+                case 4 when spiritMoss is null:
+                    spiritMoss = d;
+                    break;
+                case 5 when spiritStargrass is null:
+                    spiritStargrass = d;
+                    break;
+                case 6 when spiritTileEvents is null:
+                    spiritTileEvents = d;
+                    break;
                 default:
                     others ??= new List<Action<int, int, int, bool>>();
                     others.Add(d);
@@ -550,12 +597,44 @@ public sealed class FastScanSystem : ModSystem
 
         _workshopNearbyHook = workshop;
         _fargoNearbyHook = fargo;
+        _fargoSoulsEmodeHook = fargoEmode;
+        _spiritMossHook = spiritMoss;
+        _spiritStargrassHook = spiritStargrass;
+        _spiritTileEventsHook = spiritTileEvents;
         _otherNearbyHooks = others is null ? Array.Empty<Action<int, int, int, bool>>() : others.ToArray();
         _cachedNearbyHooksRef = hookNearby;
     }
 
     private static void BuildSceneMetricsTables()
     {
+        _fargoBuffStationTileToItem = null;
+        _spiritTileEventsOnNearbyField = null;
+        _getSpiritInNeonMoss = null;
+        _getSoulsEternityModeForScan = null;
+        const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        try
+        {
+            if (ModLoader.TryGetMod("Fargowiltas", out Mod? fargo) && fargo.Code is not null)
+            {
+                Type? setsType = fargo.Code.GetType("Fargowiltas.Common.Systems.Collections.FargoTileSets");
+                _fargoBuffStationTileToItem = setsType?.GetField("BuffStationTileToItem", sflags)?.GetValue(null) as int[];
+            }
+            if (ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) && souls.Code is not null)
+            {
+                MethodInfo? emodeGetter = souls.Code.GetType("FargowiltasSouls.Core.ModeHandler")?.GetProperty("EternityMode", sflags)?.GetMethod;
+                if (emodeGetter is not null)
+                    _getSoulsEternityModeForScan = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), emodeGetter);
+            }
+            if (ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) && spirit.Code is not null)
+            {
+                _spiritTileEventsOnNearbyField = spirit.Code.GetType("SpiritReforged.Common.TileCommon.TileEvents")?.GetField("OnNearby", sflags);
+                MethodInfo? neonGetter = spirit.Code.GetType("SpiritReforged.Content.Underground.Moss.NeonMossScene")?.GetProperty("InNeonMoss", sflags)?.GetMethod;
+                if (neonGetter is not null)
+                    _getSpiritInNeonMoss = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), neonGetter);
+            }
+        }
+        catch { }
+
         int tileCount = TileLoader.TileCount;
         var modNearby = new bool[tileCount];
         for (int t = TileID.Count; t < tileCount; t++)
@@ -591,7 +670,7 @@ public sealed class FastScanSystem : ModSystem
                 ((uint)t < (uint)isDesertSand.Length && isDesertSand[t]) ||
                 ((uint)t < (uint)orePriority.Length && orePriority[t] != 0) ||
                 IsFargoNearbyTile(t, false, null) ||
-                t is 42 or 49 or 91 or 215 or 372 or 405 or 506 or 646)
+                t is 5 or 42 or 49 or 91 or 215 or 237 or 372 or 405 or 506 or 646)
             {
                 specialBiome[t] = true;
             }
@@ -632,7 +711,7 @@ public sealed class FastScanSystem : ModSystem
                 ((uint)t < (uint)clockSet.Length && clockSet[t]) ||
                 ((uint)t < (uint)frameImportant.Length && frameImportant[t]) ||
                 IsFargoNearbyTile(t, true, torchSet) ||
-                t is 139 or 207 or 410 or 480 or 509 or 657 or 658)
+                t is 5 or 139 or 207 or 237 or 410 or 480 or 509 or 657 or 658)
             {
                 specialVisual[t] = true;
             }
@@ -1534,6 +1613,16 @@ public sealed class FastScanSystem : ModSystem
         EnsureNearbyHooksClassified(hookNearby);
         Action<int, int, int, bool>? workshopHook = _workshopNearbyHook;
         Action<int, int, int, bool>? fargoHook = _fargoNearbyHook;
+        Action<int, int, int, bool>? fargoEmodeHook = _fargoSoulsEmodeHook;
+        if (fargoEmodeHook is not null && _getSoulsEternityModeForScan is not null && !_getSoulsEternityModeForScan())
+            fargoEmodeHook = null;
+        Action<int, int, int, bool>? spiritMossHook = _spiritMossHook;
+        if (spiritMossHook is not null && (Main.gamePaused || (_getSpiritInNeonMoss is not null && !_getSpiritInNeonMoss())))
+            spiritMossHook = null;
+        Action<int, int, int, bool>? spiritStargrassHook = _spiritStargrassHook;
+        Action<int, int, int, bool>? spiritTileEventsHook = _spiritTileEventsHook;
+        if (spiritTileEventsHook is not null && _spiritTileEventsOnNearbyField is not null && _spiritTileEventsOnNearbyField.GetValue(null) is null)
+            spiritTileEventsHook = null;
         Action<int, int, int, bool>[] otherHooks = _otherNearbyHooks ?? Array.Empty<Action<int, int, int, bool>>();
         int otherLen = otherHooks.Length;
         bool[] torchSet = TileID.Sets.Torch;
@@ -1560,8 +1649,8 @@ public sealed class FastScanSystem : ModSystem
         int specialVisualLen = specialVisual?.Length ?? 0;
         bool[] frameImportant = Main.tileFrameImportant;
         int frameImpLen = frameImportant.Length;
-        bool fastBiomeSkip = otherLen == 0 && specialBiome is not null;
-        bool fastVisualSkip = otherLen == 0 && specialVisual is not null;
+        bool fastBiomeSkip = otherLen == 0 && spiritTileEventsHook is null && specialBiome is not null;
+        bool fastVisualSkip = otherLen == 0 && spiritTileEventsHook is null && spiritMossHook is null && specialVisual is not null;
 
         if (settings.BiomeScanCenterPositionInWorld.HasValue)
         {
@@ -1655,6 +1744,15 @@ public sealed class FastScanSystem : ModSystem
 
                     if (fargoHook is not null && IsFargoNearbyTile(type, false, torchSet))
                         fargoHook(x, y, type, false);
+
+                    if (fargoEmodeHook is not null && type == 237)
+                        fargoEmodeHook(x, y, type, false);
+
+                    if (spiritStargrassHook is not null && type == 5)
+                        spiritStargrassHook(x, y, type, false);
+
+                    if (spiritTileEventsHook is not null)
+                        spiritTileEventsHook(x, y, type, false);
 
                     for (int h = 0; h < otherLen; h++)
                         otherHooks[h](x, y, type, false);
@@ -1750,6 +1848,18 @@ public sealed class FastScanSystem : ModSystem
 
                     if (fargoHook is not null && IsFargoNearbyTile(type, true, torchSet))
                         fargoHook(x, y, type, true);
+
+                    if (fargoEmodeHook is not null && type == 237)
+                        fargoEmodeHook(x, y, type, true);
+
+                    if (spiritMossHook is not null)
+                        spiritMossHook(x, y, type, true);
+
+                    if (spiritStargrassHook is not null && type == 5)
+                        spiritStargrassHook(x, y, type, true);
+
+                    if (spiritTileEventsHook is not null)
+                        spiritTileEventsHook(x, y, type, true);
 
                     for (int h = 0; h < otherLen; h++)
                         otherHooks[h](x, y, type, true);

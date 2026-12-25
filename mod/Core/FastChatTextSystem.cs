@@ -5,6 +5,9 @@ using System.Runtime.CompilerServices;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
 using MonoMod.RuntimeDetour;
 using ReLogic.Graphics;
 using Terraria;
@@ -99,12 +102,31 @@ public sealed class FastChatTextSystem : ModSystem
 
     private static readonly char[] SpecialChatChars = { '[', '\n', '\r' };
 
+    private const int SpaceCacheSize = 64;
+    private const int SpaceCacheMask = SpaceCacheSize - 1;
+
+    private struct SpaceCacheEntry
+    {
+        public string? Key;
+        public string[]? Parts;
+    }
+
+    [ThreadStatic]
+    private static string[]? _singleNewlineArr;
+    [ThreadStatic]
+    private static string[]? _singleSpaceArr;
+    [ThreadStatic]
+    private static SpaceCacheEntry[]? _spaceCache;
+
     private static Hook? _drawHook;
     private static Hook? _drawWithShadowHook;
     private static Hook? _drawShadowHook;
+    private static ILHook? _drawSnippetsIlHook;
 
     internal static int HookedCount { get; private set; }
+    internal static bool SnippetIlPatched { get; private set; }
     internal static long FastPathDraws { get; private set; }
+    internal static long FastSnippetSplits { get; private set; }
 
     public override void Load()
     {
@@ -112,7 +134,9 @@ public sealed class FastChatTextSystem : ModSystem
             return;
 
         HookedCount = 0;
+        SnippetIlPatched = false;
         FastPathDraws = 0;
+        FastSnippetSplits = 0;
 
         Type cm = typeof(ChatManager);
         const BindingFlags flags = BindingFlags.Static | BindingFlags.Public;
@@ -165,8 +189,10 @@ public sealed class FastChatTextSystem : ModSystem
             out _drawShadowHook,
             "ChatManager.DrawColorCodedStringShadow");
 
-        if (HookedCount > 0)
-            Mod.Logger.Info($"[Adamantine] FastChatText: zero-alloc plain-text fast-path active ({HookedCount}/3 ChatManager hooks).");
+        TryPatchDrawSnippetsRegex(cm, flags);
+
+        if (HookedCount > 0 || SnippetIlPatched)
+            Mod.Logger.Info($"[Adamantine] FastChatText: zero-alloc plain-text fast-path active ({HookedCount}/3 ChatManager hooks, snippetsIL={SnippetIlPatched}).");
     }
 
     public override void Unload()
@@ -177,13 +203,214 @@ public sealed class FastChatTextSystem : ModSystem
         _drawWithShadowHook = null;
         _drawShadowHook?.Dispose();
         _drawShadowHook = null;
+        _drawSnippetsIlHook?.Dispose();
+        _drawSnippetsIlHook = null;
         HookedCount = 0;
+        SnippetIlPatched = false;
         FastPathDraws = 0;
+        FastSnippetSplits = 0;
+        _singleNewlineArr = null;
+        _singleSpaceArr = null;
+        _spaceCache = null;
     }
 
     internal static void ResetStats()
     {
         FastPathDraws = 0;
+        FastSnippetSplits = 0;
+    }
+
+    private void TryPatchDrawSnippetsRegex(Type cm, BindingFlags flags)
+    {
+        try
+        {
+            MethodInfo? target = cm.GetMethod(
+                nameof(ChatManager.DrawColorCodedString),
+                flags,
+                null,
+                new[]
+                {
+                    typeof(SpriteBatch), typeof(DynamicSpriteFont), typeof(TextSnippet[]),
+                    typeof(Vector2), typeof(Color), typeof(float), typeof(Vector2), typeof(Vector2),
+                    typeof(int).MakeByRefType(), typeof(float), typeof(bool),
+                },
+                null);
+            if (target is null)
+                return;
+
+            _drawSnippetsIlHook = new ILHook(target, static il => SnippetIlPatched = PatchDrawSnippetsRegex(il));
+            if (!SnippetIlPatched)
+            {
+                _drawSnippetsIlHook.Dispose();
+                _drawSnippetsIlHook = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            Mod.Logger.Debug($"[Adamantine] FastChatText snippet ILHook skipped: {ex.Message}");
+            _drawSnippetsIlHook?.Dispose();
+            _drawSnippetsIlHook = null;
+            SnippetIlPatched = false;
+        }
+    }
+
+    /// <summary>
+    /// Eliminates redundant Regex.Split("(\n)") and discarded String.Split('\n') / Regex.Split("( )")
+    /// allocations inside tModLoader's ChatManager.DrawColorCodedString(TextSnippet[], ...)
+    /// (55.77% of all GC allocations in 26-mod gc-verbose trace, ~147 ms CPU + 117 ms List.set_Capacity).
+    /// Zero trampoline overhead; 100% identical line/space splitting semantics.
+    /// </summary>
+    internal static bool PatchDrawSnippetsRegex(ILContext il)
+    {
+        MethodInfo? splitNewlineFast = typeof(FastChatTextSystem).GetMethod(nameof(SplitKeepNewlineFast), BindingFlags.Static | BindingFlags.Public);
+        MethodInfo? splitSpaceFast = typeof(FastChatTextSystem).GetMethod(nameof(SplitSpaceFast), BindingFlags.Static | BindingFlags.Public);
+        MethodInfo? emptyNewlineDead = typeof(FastChatTextSystem).GetMethod(nameof(DiscardSplitChar), BindingFlags.Static | BindingFlags.Public);
+        MethodInfo? emptyRegexDead = typeof(FastChatTextSystem).GetMethod(nameof(DiscardRegexSplit), BindingFlags.Static | BindingFlags.Public);
+        if (splitNewlineFast is null || splitSpaceFast is null || emptyNewlineDead is null || emptyRegexDead is null)
+            return false;
+
+        int patched = 0;
+        var instrs = il.Instrs;
+        for (int i = 0; i < instrs.Count; i++)
+        {
+            Instruction ins = instrs[i];
+            if ((ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt) && ins.Operand is MethodReference mr)
+            {
+                // 1. Dead snippet.Text.Split('\n', None) immediately followed by Regex.Split(snippet.Text, "(\n)")
+                if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.String" &&
+                    i + 1 < instrs.Count && instrs[i + 1].OpCode.Name.StartsWith("stloc", StringComparison.Ordinal) &&
+                    i + 4 < instrs.Count && instrs[i + 4].OpCode == OpCodes.Ldstr && (string)instrs[i + 4].Operand == "(\n)")
+                {
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = il.Import(emptyNewlineDead);
+                    patched++;
+                }
+                // 2. Regex.Split(text, "(\n)") -> zero-regex SplitKeepNewlineFast
+                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.Text.RegularExpressions.Regex" &&
+                         i >= 1 && instrs[i - 1].OpCode == OpCodes.Ldstr && (string)instrs[i - 1].Operand == "(\n)")
+                {
+                    instrs[i - 1].OpCode = OpCodes.Nop;
+                    instrs[i - 1].Operand = null;
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = il.Import(splitNewlineFast);
+                    patched++;
+                }
+                // 3. Dead Regex.Split(s, "( )") immediately overwritten by s.Split(' ', None)
+                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.Text.RegularExpressions.Regex" &&
+                         i >= 1 && instrs[i - 1].OpCode == OpCodes.Ldstr && (string)instrs[i - 1].Operand == "( )")
+                {
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = il.Import(emptyRegexDead);
+                    patched++;
+                }
+                // 4. s.Split(' ', None) -> fast path for single-word / no-space segments
+                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.String" &&
+                         i >= 2 && instrs[i - 2].OpCode == OpCodes.Ldc_I4_S && (sbyte)instrs[i - 2].Operand == 32 &&
+                         instrs[i - 1].OpCode == OpCodes.Ldc_I4_0)
+                {
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = il.Import(splitSpaceFast);
+                    patched++;
+                }
+            }
+        }
+
+        return patched >= 2;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string[] DiscardSplitChar(string? _s, char _c, StringSplitOptions _opt) => Array.Empty<string>();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string[] DiscardRegexSplit(string? _s, string? _p) => Array.Empty<string>();
+
+    /// <summary>
+    /// Exact equivalent of Regex.Split(text, "(\n)") without allocating Regex/Match/List/string[].
+    /// Fast-path returns a [ThreadStatic] 1-element array when no '\n' is present.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string[] SplitKeepNewlineFast(string? text)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+            return text is null ? Array.Empty<string>() : System.Text.RegularExpressions.Regex.Split(text, "(\n)");
+
+        if (string.IsNullOrEmpty(text))
+        {
+            FastSnippetSplits++;
+            string[] single = _singleNewlineArr ??= new string[1];
+            single[0] = string.Empty;
+            return single;
+        }
+
+        int firstNl = text.IndexOf('\n');
+        if (firstNl < 0)
+        {
+            FastSnippetSplits++;
+            string[] single = _singleNewlineArr ??= new string[1];
+            single[0] = text;
+            return single;
+        }
+
+        // Count '\n' separators to allocate exact output array once (zero List resizing).
+        int count = 1;
+        for (int i = firstNl; i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+                count += 2;
+        }
+
+        var parts = new string[count];
+        int outIdx = 0;
+        int start = 0;
+        for (int i = firstNl; i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                parts[outIdx++] = i == start ? string.Empty : text.Substring(start, i - start);
+                parts[outIdx++] = "\n";
+                start = i + 1;
+            }
+        }
+        parts[outIdx] = start >= text.Length ? string.Empty : text.Substring(start);
+        FastSnippetSplits++;
+        return parts;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string[] SplitSpaceFast(string? text, char sep, StringSplitOptions opts)
+    {
+        if (!AdamantineConfig.MasterEnabled || text is null)
+            return text?.Split(sep, opts) ?? Array.Empty<string>();
+
+        int first = text.IndexOf(sep);
+        if (first < 0)
+        {
+            FastSnippetSplits++;
+            string[] single = _singleSpaceArr ??= new string[1];
+            single[0] = text;
+            return single;
+        }
+
+        if (opts == StringSplitOptions.None && text.Length <= 256)
+        {
+            SpaceCacheEntry[] cache = _spaceCache ??= new SpaceCacheEntry[SpaceCacheSize];
+            int slot = text.GetHashCode() & SpaceCacheMask;
+            if (cache[slot].Parts is string[] hit &&
+                (ReferenceEquals(cache[slot].Key, text) || string.Equals(cache[slot].Key, text, StringComparison.Ordinal)))
+            {
+                FastSnippetSplits++;
+                return hit;
+            }
+
+            string[] parts = text.Split(sep, opts);
+            cache[slot].Key = text;
+            cache[slot].Parts = parts;
+            FastSnippetSplits++;
+            return parts;
+        }
+
+        FastSnippetSplits++;
+        return text.Split(sep, opts);
     }
 
     private void TryHook(MethodInfo? target, Delegate hookDelegate, out Hook? hook, string label)

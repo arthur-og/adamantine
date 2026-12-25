@@ -57,7 +57,7 @@ public sealed class FastLiquidSystem : ModSystem
     internal static long WaveMaskSkipped { get; private set; }
 
     private static readonly MethodInfo? GetCornerColorsDirectMethod =
-        typeof(FastColorSliceSystem).GetMethod(nameof(FastColorSliceSystem.GetCornerColorsDirect), BindingFlags.Static | BindingFlags.Public);
+        typeof(FastColorSliceSystem).GetMethod(nameof(FastColorSliceSystem.GetCornerColorsForLiquidDirect), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? DrawTileInWaterFastMethod =
         typeof(FastLiquidSystem).GetMethod(nameof(DrawTileInWaterFast), BindingFlags.Static | BindingFlags.Public);
 

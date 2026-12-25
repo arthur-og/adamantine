@@ -69,6 +69,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
         public bool RapidMapToggle { get; init; }
         public bool CycleLightingModes { get; init; }
         public bool StaticVisualParity { get; init; }
+        public bool ModpackBosses { get; init; }
         public int ExtraMobTarget { get; init; }
         public int ExtraDustPerTick { get; init; }
     }
@@ -172,6 +173,23 @@ public sealed class AutoTestHarnessSystem : ModSystem
         "zoom_extremes",
     };
 
+    private static readonly string[] ModpackFargoSpiritPreset =
+    {
+        "surface_forest",
+        "savanna",
+        "salt_flats",
+        "spirit_ocean",
+        "squirrel_workshop",
+        "cursed_coffin",
+        "cave_dark",
+        "underworld",
+        "inventory_open",
+        "fargo_boss",
+        "proj_barrage",
+        "worm_boss_cluster",
+        "blood_moon_50x",
+    };
+
     private static readonly string[] FullPreset =
     {
         "surface_forest",
@@ -229,6 +247,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
     private static int _measureFrames = 300;
     private static string _outDir = "";
     private static string _worldSeed = "adamantine-bench-v1";
+    private static string _worldSize = "small";
+    private static string _passMode = "ab"; // ab | adm | van
     private static bool _captureVisualDiff = true;
 
     private static int _scenarioIdx;
@@ -279,7 +299,11 @@ public sealed class AutoTestHarnessSystem : ModSystem
             ?? Path.Combine(Main.SavePath, "autotest-out");
         _worldSeed = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_WORLD_SEED")
             ?? "adamantine-bench-v1";
-        _captureVisualDiff = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_VISUAL_DIFF") != "0";
+        _worldSize = (Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_WORLD_SIZE") ?? "small").Trim().ToLowerInvariant();
+        _passMode = (Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_PASS_MODE") ?? "ab").Trim().ToLowerInvariant();
+        if (_passMode != "adm" && _passMode != "van")
+            _passMode = "ab";
+        _captureVisualDiff = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_VISUAL_DIFF") != "0" && _passMode == "ab";
 
         _queue = ResolveQueue(specEnv.Trim());
         _dtSamples = new double[_measureFrames];
@@ -289,7 +313,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
         Main.soundVolume = 0f;
         Main.ambientVolume = 0f;
 
-        Console.WriteLine($"[Adamantine AutoTest] Enabled: {_queue.Count} scenarios, warmup={_warmupFrames}f, measure={_measureFrames}f, out={_outDir}");
+        Console.WriteLine($"[Adamantine AutoTest] Enabled: {_queue.Count} scenarios, warmup={_warmupFrames}f, measure={_measureFrames}f, worldSize={_worldSize}, passMode={_passMode}, out={_outDir}");
 
         if (!_hooksAttached)
         {
@@ -359,6 +383,13 @@ public sealed class AutoTestHarnessSystem : ModSystem
         Add(new ScenarioSpec { Id = "custom_colliding_barrage", BiomeKey = "surface_forest", IsNight = true, BossCount = 3, CustomCollidingBarrage = true });
         Add(new ScenarioSpec { Id = "oob_projectiles", BiomeKey = "surface_forest", IsNight = true, BossCount = 3, OobProjectiles = true });
         Add(new ScenarioSpec { Id = "boss_minions_and_gore", BiomeKey = "surface_forest", IsNight = true, BossCount = 3, GoreAndTextSpam = true });
+        // Fargo's Souls 2.0 + Spirit Reforged targeted scenarios (fallback gracefully when mods absent)
+        Add(new ScenarioSpec { Id = "savanna", BiomeKey = "savanna", StaticVisualParity = true });
+        Add(new ScenarioSpec { Id = "salt_flats", BiomeKey = "salt_flats", StaticVisualParity = true });
+        Add(new ScenarioSpec { Id = "spirit_ocean", BiomeKey = "spirit_ocean", StaticVisualParity = true });
+        Add(new ScenarioSpec { Id = "squirrel_workshop", BiomeKey = "squirrel_workshop", StaticVisualParity = true });
+        Add(new ScenarioSpec { Id = "cursed_coffin", BiomeKey = "cursed_coffin", StaticVisualParity = true });
+        Add(new ScenarioSpec { Id = "fargo_boss", BiomeKey = "surface_forest", IsNight = true, ModpackBosses = true, ProjectileBarrage = true });
         return d;
     }
 
@@ -372,6 +403,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
             "combat" => CombatPreset,
             "events" => EventsPreset,
             "stability" => StabilityPreset,
+            "fargo_spirit" or "modpack" => ModpackFargoSpiritPreset,
             "full" or "all" => FullPreset,
             _ => specEnv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         };
@@ -427,7 +459,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
                 {
                     DiscoverBiomes();
                     _scenarioIdx = 0;
-                    _passIdx = 0;
+                    _passIdx = _passMode == "adm" ? 1 : 0;
                     _stage = HarnessStage.SetupScenarioPass;
                 }
                 return;
@@ -530,9 +562,15 @@ public sealed class AutoTestHarnessSystem : ModSystem
         WorldFileData? wfd = FindBenchWorld();
         if (wfd is null)
         {
-            Console.WriteLine($"[Adamantine AutoTest] Generating disposable Small world (seed={_worldSeed})...");
-            Main.maxTilesX = 4200;
-            Main.maxTilesY = 1200;
+            (int wx, int wy) = _worldSize switch
+            {
+                "large" => (8400, 2400),
+                "medium" => (6400, 1800),
+                _ => (4200, 1200),
+            };
+            Console.WriteLine($"[Adamantine AutoTest] Generating disposable {_worldSize} world ({wx}x{wy}, seed={_worldSeed})...");
+            Main.maxTilesX = wx;
+            Main.maxTilesY = wy;
             Main.worldName = "AdamantineBench";
             Main.GameMode = GameModeID.Normal;
             Main.ActiveWorldFileData = WorldFile.CreateMetadata(Main.worldName, cloudSave: false, Main.GameMode);
@@ -580,7 +618,9 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _biomeCoords["space_sky"] = new Point(Main.spawnTileX, 45);
         _biomeCoords["cave_dark"] = new Point(Main.spawnTileX, Math.Clamp(rock + 90, rock + 30, h - 250));
         _biomeCoords["underworld"] = new Point(Main.spawnTileX, h - 120);
-        _biomeCoords["ocean_water"] = new Point(140, Math.Max(60, surf - 25));
+        Point? westOcean = FindOceanWaterSurface(80, 420, surf, fromRight: false);
+        Point? eastOcean = FindOceanWaterSurface(w - 420, w - 80, surf, fromRight: true);
+        _biomeCoords["ocean_water"] = westOcean ?? new Point(140, Math.Max(60, surf - 25));
         _biomeCoords["dungeon"] = new Point(Math.Clamp(Main.dungeonX, 120, w - 120), Math.Clamp(Main.dungeonY + 12, 80, h - 220));
 
         Point? snow = null, desert = null, jungle = null, evil = null, hallow = null, mushroom = null;
@@ -635,21 +675,200 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _biomeCoords["hallow"] = hallow.Value;
         _biomeCoords["mushroom_glow"] = mushroom ?? _biomeCoords["cave_dark"];
 
+        // Dynamic Spirit Reforged + Fargo's Souls 2.0 landmark discovery
+        DiscoverModpackBiomes(w, h, surf, rock, spawn, eastOcean ?? _biomeCoords["ocean_water"]);
+
         // Ensure clean air pockets at underground test spots so the player doesn't suffocate or clip
         ClearAirPocket(_biomeCoords["cave_dark"], 4, 3);
         ClearAirPocket(_biomeCoords["underworld"], 4, 3);
         ClearAirPocket(_biomeCoords["mushroom_glow"], 4, 3);
         ClearAirPocket(_biomeCoords["dungeon"], 4, 3);
+        if (_biomeCoords.TryGetValue("cursed_coffin", out Point cc))
+        {
+            ClearAirPocket(cc, 6, 4);
+            PlaceTestTorch(cc.X - 4, cc.Y - 2);
+            PlaceTestTorch(cc.X + 4, cc.Y - 2);
+            PlaceTestTorch(cc.X - 4, cc.Y + 2);
+            PlaceTestTorch(cc.X + 4, cc.Y + 2);
+        }
 
-        Console.WriteLine($"[Adamantine AutoTest] Discovered {_biomeCoords.Count} biome landmarks.");
+        Console.WriteLine(
+            $"[Adamantine AutoTest] Discovered {_biomeCoords.Count} biome landmarks " +
+            $"(ocean_water={_biomeCoords["ocean_water"].X},{_biomeCoords["ocean_water"].Y}, " +
+            $"spirit_ocean={_biomeCoords["spirit_ocean"].X},{_biomeCoords["spirit_ocean"].Y}).");
+    }
+
+    private static void DiscoverModpackBiomes(int w, int h, int surf, int rock, Point spawn, Point ocean)
+    {
+        var savannaTiles = new HashSet<ushort>();
+        var saltTiles = new HashSet<ushort>();
+        var coffinTiles = new HashSet<ushort>();
+        var squirrelTiles = new HashSet<ushort>();
+
+        if (ModLoader.TryGetMod("SpiritReforged", out Mod? spirit))
+        {
+            for (ushort t = TileID.Count; t < TileLoader.TileCount; t++)
+            {
+                ModTile? mt = TileLoader.GetTile(t);
+                if (mt is null || mt.Mod != spirit)
+                    continue;
+                string n = mt.Name;
+                if (n.Equals("SaltBlock", StringComparison.OrdinalIgnoreCase) ||
+                    n.Contains("SaltBlockReflective", StringComparison.OrdinalIgnoreCase) ||
+                    n.Contains("SaltBlockDull", StringComparison.OrdinalIgnoreCase))
+                    saltTiles.Add(t);
+                else if (n.Contains("SavannaGrass", StringComparison.OrdinalIgnoreCase) ||
+                         n.Contains("SavannaDirt", StringComparison.OrdinalIgnoreCase))
+                    savannaTiles.Add(t);
+            }
+        }
+
+        if (ModLoader.TryGetMod("FargowiltasSouls", out Mod? fargo))
+        {
+            for (ushort t = TileID.Count; t < TileLoader.TileCount; t++)
+            {
+                ModTile? mt = TileLoader.GetTile(t);
+                if (mt is null || mt.Mod != fargo)
+                    continue;
+                string n = mt.Name;
+                if (n.Contains("Coffin", StringComparison.OrdinalIgnoreCase) ||
+                    n.Contains("Cursed", StringComparison.OrdinalIgnoreCase))
+                    coffinTiles.Add(t);
+                else if (n.Contains("Squirrel", StringComparison.OrdinalIgnoreCase) ||
+                         n.Contains("Workshop", StringComparison.OrdinalIgnoreCase))
+                    squirrelTiles.Add(t);
+            }
+        }
+
+        Point? savanna = null, saltFlats = null, coffin = null, squirrel = null;
+        bool needAny = savannaTiles.Count > 0 || saltTiles.Count > 0 || coffinTiles.Count > 0 || squirrelTiles.Count > 0;
+        if (needAny)
+        {
+            for (int x = 140; x < w - 140; x += 4)
+            {
+                int yStart = Math.Max(40, surf - 140);
+                int yEnd = Math.Min(h - 180, rock + 240);
+                for (int y = yStart; y < yEnd; y += 3)
+                {
+                    Tile t = Main.tile[x, y];
+                    if (!t.HasTile)
+                        continue;
+                    ushort type = t.TileType;
+                    if (savanna is null && y < surf + 80 && savannaTiles.Contains(type))
+                        savanna = new Point(x, FindSurfaceAirY(x, y));
+                    else if (saltFlats is null && y < surf + 80 && saltTiles.Contains(type))
+                        saltFlats = new Point(x, FindSurfaceAirY(x, y));
+                    else if (coffin is null && coffinTiles.Contains(type))
+                        coffin = new Point(x, Math.Max(60, y - 3));
+                    else if (squirrel is null && squirrelTiles.Contains(type))
+                        squirrel = new Point(x, FindSurfaceAirY(x, y));
+                }
+            }
+        }
+
+        // Also check Squirrel NPC location if tile match missed
+        if (squirrel is null && ModLoader.TryGetMod("Fargowiltas", out _))
+        {
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC n = Main.npc[i];
+                if (n is { active: true } && n.ModNPC?.Name.Contains("Squirrel", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    squirrel = new Point((int)(n.Center.X / 16f), Math.Max(60, (int)(n.Center.Y / 16f) - 2));
+                    break;
+                }
+            }
+        }
+
+        _biomeCoords["savanna"] = savanna ?? spawn;
+        _biomeCoords["salt_flats"] = saltFlats ?? spawn;
+        _biomeCoords["spirit_ocean"] = ocean;
+        _biomeCoords["cursed_coffin"] = coffin ?? _biomeCoords["desert_sandstorm"];
+        _biomeCoords["squirrel_workshop"] = squirrel ?? spawn;
+
+        Console.WriteLine(
+            $"[Adamantine AutoTest] Modpack landmarks: savanna={(savanna.HasValue ? $"{savanna.Value.X},{savanna.Value.Y}" : "fallback")} " +
+            $"salt_flats={(saltFlats.HasValue ? $"{saltFlats.Value.X},{saltFlats.Value.Y}" : "fallback")} " +
+            $"coffin={(coffin.HasValue ? $"{coffin.Value.X},{coffin.Value.Y}" : "fallback")} " +
+            $"squirrel={(squirrel.HasValue ? $"{squirrel.Value.X},{squirrel.Value.Y}" : "fallback")}");
+    }
+
+    private static Point? FindOceanWaterSurface(int xStart, int xEnd, int surf, bool fromRight)
+    {
+        int minX = Math.Clamp(Math.Min(xStart, xEnd), 45, Main.maxTilesX - 45);
+        int maxX = Math.Clamp(Math.Max(xStart, xEnd), 45, Main.maxTilesX - 45);
+        int yTop = Math.Max(45, surf - 140);
+        int yBot = Math.Min(Main.maxTilesY - 220, surf + 120);
+
+        int step = fromRight ? -4 : 4;
+        int start = fromRight ? maxX : minX;
+        int end = fromRight ? minX : maxX;
+
+        for (int x = start; fromRight ? x >= end : x <= end; x += step)
+        {
+            for (int y = yTop; y < yBot; y++)
+            {
+                Tile t = Main.tile[x, y];
+                if (t.HasTile && Main.tileSolid[t.TileType])
+                    break; // Hit dry land / hill before finding ocean water
+
+                if (t.LiquidAmount > 128 && t.LiquidType == LiquidID.Water)
+                {
+                    // Require at least 8 vertical tiles of water so we pick real ocean water, not a puddle
+                    int depth = 0;
+                    for (int dy = 1; dy <= 10 && y + dy < Main.maxTilesY - 10; dy++)
+                    {
+                        Tile below = Main.tile[x, y + dy];
+                        if (!below.HasTile && below.LiquidAmount > 128 && below.LiquidType == LiquidID.Water)
+                            depth++;
+                        else
+                            break;
+                    }
+                    if (depth >= 8)
+                        return new Point(x, Math.Max(55, y - 4));
+                    break;
+                }
+            }
+        }
+        return null;
     }
 
     private static int FindSurfaceAirY(int x, int startY)
     {
-        int y = Math.Clamp(startY, 60, Main.maxTilesY - 220);
-        while (y > 50 && Main.tile[x, y].HasTile)
-            y--;
-        return Math.Max(55, y - 3);
+        int tx = Math.Clamp(x, 25, Main.maxTilesX - 25);
+        int top = Math.Max(45, Math.Min(startY, (int)Main.worldSurface) - 140);
+        int bottom = Math.Clamp(Math.Max(startY + 40, (int)Main.worldSurface + 80), top + 20, Main.maxTilesY - 220);
+
+        // Scan downward from sky to hit the true sunlit surface (avoid stopping inside dark caves/water).
+        int openAirRun = 0;
+        for (int y = top; y <= bottom; y++)
+        {
+            Tile t = Main.tile[tx, y];
+            if (!t.HasTile && t.LiquidAmount == 0)
+            {
+                openAirRun++;
+                continue;
+            }
+            if (t.HasTile && Main.tileSolid[t.TileType] && openAirRun >= 10)
+                return Math.Max(55, y - 4);
+            openAirRun = 0;
+        }
+
+        int fallbackY = Math.Clamp(startY, 60, Main.maxTilesY - 220);
+        while (fallbackY > 50 && Main.tile[tx, fallbackY].HasTile)
+            fallbackY--;
+        return Math.Max(55, fallbackY - 3);
+    }
+
+    private static void PlaceTestTorch(int x, int y)
+    {
+        if (x <= 20 || x >= Main.maxTilesX - 20 || y <= 20 || y >= Main.maxTilesY - 20)
+            return;
+        Tile t = Main.tile[x, y];
+        t.HasTile = true;
+        t.TileType = TileID.Torches;
+        t.TileFrameX = 0;
+        t.TileFrameY = 0;
     }
 
     private static void ClearAirPocket(Point center, int rx, int ry)
@@ -671,7 +890,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
     private static void SetupCurrentPass()
     {
         ScenarioSpec spec = _queue[_scenarioIdx];
-        if (_passIdx == 0)
+        if (_passIdx == 0 || _passMode == "adm")
         {
             _currentResult = new ScenarioResult { Id = spec.Id };
             _vanillaBackbuffer = null;
@@ -763,6 +982,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
 
         // Spawn deterministic bosses / mobs / stress fixtures
         SpawnBosses(spec.BossCount, plr.Center);
+        if (spec.ModpackBosses)
+            SpawnModpackBosses(plr.Center);
         if (spec.WormCluster)
         {
             var src = Entity.GetSource_NaturalSpawn();
@@ -1063,7 +1284,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
             CaptureOrCompareBackbuffer(spec, _passIdx == 0);
         }
 
-        if (_passIdx == 0)
+        if (_passIdx == 0 && _passMode == "ab")
         {
             _currentResult!.Vanilla = m;
             _passIdx = 1;
@@ -1071,16 +1292,19 @@ public sealed class AutoTestHarnessSystem : ModSystem
         }
         else
         {
-            _currentResult!.Adamantine = m;
+            if (_passMode == "van")
+                _currentResult!.Vanilla = m;
+            else
+                _currentResult!.Adamantine = m;
             _results.Add(_currentResult);
-            double speedup = m.AvgWorkMs > 0.001 ? _currentResult.Vanilla.AvgWorkMs / m.AvgWorkMs : 1.0;
+            double speedup = _passMode == "ab" && m.AvgWorkMs > 0.001 ? _currentResult.Vanilla.AvgWorkMs / m.AvgWorkMs : 1.0;
             Console.WriteLine(
                 $"  => {spec.Id,-18} | Vanilla: work={_currentResult.Vanilla.AvgWorkMs:F2}ms ({_currentResult.Vanilla.Fps:F1} FPS) alloc={_currentResult.Vanilla.AllocKbPerFrame:F0}KB/f | " +
                 $"Adamantine: work={m.AvgWorkMs:F2}ms ({m.Fps:F1} FPS) alloc={m.AllocKbPerFrame:F0}KB/f rss={m.RssMb:F0}MB gc={m.Gc0}/{m.Gc1}/{m.Gc2} | Speedup={speedup:F2}x | Spikes={_currentResult.Vanilla.Spikes}->{m.Spikes}" +
                 (_currentResult.HasVisualDiff ? $" | VisDiff: maxCh={_currentResult.MaxChannelDiff}, diffPx={_currentResult.DiffPixelPct:F2}%" : ""));
 
             _scenarioIdx++;
-            _passIdx = 0;
+            _passIdx = _passMode == "adm" ? 1 : 0;
             if (_scenarioIdx < _queue.Count)
             {
                 _stage = HarnessStage.SetupScenarioPass;
@@ -1296,6 +1520,31 @@ public sealed class AutoTestHarnessSystem : ModSystem
             if (Main.combatText[i] is not null)
                 Main.combatText[i].active = false;
         }
+    }
+
+    private static void SpawnModpackBosses(Vector2 center)
+    {
+        var spawned = new List<string>();
+        var src = Entity.GetSource_NaturalSpawn();
+        string[] fargoNames = { "TrojanSquirrel", "CursedCoffin", "DeviBoss", "BanishedBaron", "Lifelight" };
+        if (ModLoader.TryGetMod("FargowiltasSouls", out Mod? fargo))
+        {
+            for (int i = 0; i < fargoNames.Length; i++)
+            {
+                if (fargo.TryFind<ModNPC>(fargoNames[i], out ModNPC? mn))
+                {
+                    float ang = (float)(i * (2.0 * Math.PI / fargoNames.Length));
+                    int sx = (int)(center.X + MathF.Cos(ang) * 340f);
+                    int sy = (int)(center.Y + MathF.Sin(ang) * 200f - 140f);
+                    NPC.NewNPC(src, sx, sy, mn.Type);
+                    spawned.Add(fargoNames[i]);
+                    if (spawned.Count >= 3)
+                        break;
+                }
+            }
+        }
+        if (spawned.Count == 0)
+            SpawnBosses(3, center);
     }
 
     private static void SpawnBosses(int count, Vector2 center)

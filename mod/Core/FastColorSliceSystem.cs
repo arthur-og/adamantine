@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Adamantine.Config;
@@ -25,6 +26,11 @@ namespace Adamantine.Core;
 public sealed class FastColorSliceSystem : ModSystem
 {
     private const uint BlackPacked = 0xFF000000u;
+
+    private delegate void SpiritModifyWaterColorsDelegate(int x, int y, ref VertexColors colors, bool partial);
+    private static Func<bool>? _getSpiritWaterAlphaIsLiquid;
+    private static SpiritModifyWaterColorsDelegate? _spiritWaterAlphaModifyColors;
+    internal static bool SpiritWaterAlphaBound => _getSpiritWaterAlphaIsLiquid is not null && _spiritWaterAlphaModifyColors is not null;
 
     internal static long Slice4Calls { get; private set; }
     internal static long Slice9Calls { get; private set; }
@@ -52,10 +58,50 @@ public sealed class FastColorSliceSystem : ModSystem
         On_Lighting.GetCornerColors += OnGetCornerColors;
     }
 
+    public override void PostSetupContent()
+    {
+        if (Main.dedServ)
+            return;
+
+        _getSpiritWaterAlphaIsLiquid = null;
+        _spiritWaterAlphaModifyColors = null;
+        try
+        {
+            if (ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) && spirit.Code is not null)
+            {
+                Type? waType = spirit.Code.GetType("SpiritReforged.Common.Visuals.WaterAlpha");
+                FieldInfo? fIsLiquid = waType?.GetField("IsLiquid", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                MethodInfo? mModify = waType?.GetMethod(
+                    "ModifyColors",
+                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                    null,
+                    new[] { typeof(int), typeof(int), typeof(VertexColors).MakeByRefType(), typeof(bool) },
+                    null);
+                if (fIsLiquid is not null && fIsLiquid.FieldType == typeof(bool) && mModify is not null)
+                {
+                    _getSpiritWaterAlphaIsLiquid = System.Linq.Expressions.Expression.Lambda<Func<bool>>(
+                        System.Linq.Expressions.Expression.Field(null, fIsLiquid)).Compile();
+                    _spiritWaterAlphaModifyColors = (SpiritModifyWaterColorsDelegate)Delegate.CreateDelegate(
+                        typeof(SpiritModifyWaterColorsDelegate), mModify);
+                    Mod.Logger.Info("[Adamantine] FastColorSlice: bound SpiritReforged WaterAlpha.ModifyColors (zero-trampoline ocean sunbeams preserved).");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _getSpiritWaterAlphaIsLiquid = null;
+            _spiritWaterAlphaModifyColors = null;
+            Mod.Logger.Debug($"[Adamantine] SpiritReforged WaterAlpha binding skipped: {ex.Message}");
+        }
+    }
+
     public override void Unload()
     {
         if (Main.dedServ)
             return;
+
+        _getSpiritWaterAlphaIsLiquid = null;
+        _spiritWaterAlphaModifyColors = null;
 
         On_Lighting.GetColor4Slice_int_int_refColorArray -= OnGetColor4SliceColor;
         On_Lighting.GetColor4Slice_int_int_refVector3Array -= OnGetColor4SliceVector;
@@ -86,6 +132,29 @@ public sealed class FastColorSliceSystem : ModSystem
         }
 
         FillCornerColorsFlat(centerX, centerY, out vertices, scale, ax, ay, aw, ah, awM2, ahM2, colors, height, Lighting.GlobalBrightness);
+        CornerCalls++;
+    }
+
+    /// <summary>
+    /// Zero-trampoline corner-color path for LiquidRenderer.DrawNormalLiquids.
+    /// Preserves SpiritReforged's WaterAlpha.ModifyColors ocean sunbeams/transparency when active.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void GetCornerColorsForLiquidDirect(int centerX, int centerY, out VertexColors vertices, float scale)
+    {
+        if (!AdamantineConfig.FastColorSliceEnabled ||
+            !LightMapAccess.TryGetActiveGridFast(
+                out int ax, out int ay, out int aw, out int ah, out int awM2, out int ahM2,
+                out Vector3[] colors, out int height))
+        {
+            SliceFallbacks++;
+            Lighting.GetCornerColors(centerX, centerY, out vertices, scale);
+            return;
+        }
+
+        FillCornerColorsFlat(centerX, centerY, out vertices, scale, ax, ay, aw, ah, awM2, ahM2, colors, height, Lighting.GlobalBrightness);
+        if (_getSpiritWaterAlphaIsLiquid is not null && _spiritWaterAlphaModifyColors is not null && _getSpiritWaterAlphaIsLiquid())
+            _spiritWaterAlphaModifyColors(centerX, centerY, ref vertices, false);
         CornerCalls++;
     }
 
