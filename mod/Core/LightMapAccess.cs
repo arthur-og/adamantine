@@ -171,7 +171,7 @@ internal static class LightMapAccess
         if (_gridCacheValid)
         {
             ILightingEngine? cur = _getActiveEngine!();
-            if (ReferenceEquals(cur, _cachedEngine) && _cachedColors is not null)
+            if (Lighting.Mode == _cachedMode && ReferenceEquals(cur, _cachedEngine) && _cachedColors is not null)
             {
                 area = _cachedArea;
                 colors = _cachedColors;

@@ -136,8 +136,15 @@ public sealed class FastRenderBlackSystem : ModSystem
         _spans = Array.Empty<BlackSpan>();
         _rowSpanCounts = Array.Empty<int>();
         _runStart = Array.Empty<int>();
-        _vanillaDepthStencilState?.Dispose();
+        DepthStencilState? dss = _vanillaDepthStencilState;
         _vanillaDepthStencilState = null;
+        if (dss is not null)
+        {
+            Main.QueueMainThreadAction(() =>
+            {
+                try { dss.Dispose(); } catch { /* ignore */ }
+            });
+        }
     }
 
     internal static void ResetStats()

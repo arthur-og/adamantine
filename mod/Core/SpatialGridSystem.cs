@@ -14,8 +14,10 @@ using Terraria.ModLoader;
 namespace Adamantine.Core;
 
 /// <summary>
-/// Rebuilds a per-tick 256-bit (4x u64) NPC spatial hash grid in 1 batched FFI call.
-/// Consumers query the shared bitset inline in C# with zero per-projectile FFI crossings.
+/// Rebuilds a per-tick 256-bit (4x u64) NPC spatial hash grid using an L1-resident C# dirty-cell
+/// clear (~2-4 KB/tick, zero P/Invoke lock overhead; native adm_spatial_rebuild remains exported in
+/// ABI v1 and parity-tested in HeadlessTestSuite Suite 3). Consumers query the shared bitset inline
+/// inside Projectile.Damage via stack-local SpatialCursor and BitOperations.TrailingZeroCount.
 /// </summary>
 public sealed class SpatialGridSystem : ModSystem
 {
@@ -27,6 +29,9 @@ public sealed class SpatialGridSystem : ModSystem
 
     private static AdmNpcBounds[]? _npcScratch;
     private static ulong[]? _bitsets;
+    private static int[]? _dirtyCells;
+    private static bool[]? _cellMarked;
+    private static int _dirtyCount;
     private static bool[]? _hasCustomColliding;
     private static float _originX;
     private static float _originY;
@@ -73,6 +78,9 @@ public sealed class SpatialGridSystem : ModSystem
 
         _npcScratch = new AdmNpcBounds[Main.maxNPCs];
         _bitsets = new ulong[GridW * GridH * WordsPerCell];
+        _dirtyCells = new int[GridW * GridH];
+        _cellMarked = new bool[GridW * GridH];
+        _dirtyCount = 0;
         _hasCustomColliding = null;
         _hasGlobalCollidingHook = false;
         _hasValidGrid = false;
@@ -121,9 +129,13 @@ public sealed class SpatialGridSystem : ModSystem
             }
         }
 
+        Type[] collidingParamTypes = { typeof(Rectangle), typeof(Rectangle) };
         MethodInfo? baseColliding = typeof(ModProjectile).GetMethod(
             nameof(ModProjectile.Colliding),
-            BindingFlags.Instance | BindingFlags.Public);
+            BindingFlags.Instance | BindingFlags.Public,
+            binder: null,
+            types: collidingParamTypes,
+            modifiers: null);
 
         for (int type = 0; type < count; type++)
         {
@@ -134,11 +146,23 @@ public sealed class SpatialGridSystem : ModSystem
             if (mp is null || baseColliding is null)
                 continue;
 
-            MethodInfo? impl = mp.GetType().GetMethod(
-                nameof(ModProjectile.Colliding),
-                BindingFlags.Instance | BindingFlags.Public);
-            if (impl is not null && impl.DeclaringType != typeof(ModProjectile))
+            try
             {
+                MethodInfo? impl = mp.GetType().GetMethod(
+                    nameof(ModProjectile.Colliding),
+                    BindingFlags.Instance | BindingFlags.Public,
+                    binder: null,
+                    types: collidingParamTypes,
+                    modifiers: null);
+                if (impl is not null && impl.DeclaringType != typeof(ModProjectile))
+                {
+                    custom[type] = true;
+                    flagged++;
+                }
+            }
+            catch
+            {
+                // Fail safe: exclude projectile type if reflection cannot inspect Colliding cleanly.
                 custom[type] = true;
                 flagged++;
             }
@@ -170,6 +194,20 @@ public sealed class SpatialGridSystem : ModSystem
     {
         _hasValidGrid = false;
         LastActiveNpcCount = 0;
+        if (_bitsets is not null && _dirtyCells is not null && _cellMarked is not null)
+        {
+            for (int d = 0; d < _dirtyCount; d++)
+            {
+                int cell = _dirtyCells[d];
+                _cellMarked[cell] = false;
+                int off = cell * WordsPerCell;
+                _bitsets[off + 0] = 0;
+                _bitsets[off + 1] = 0;
+                _bitsets[off + 2] = 0;
+                _bitsets[off + 3] = 0;
+            }
+        }
+        _dirtyCount = 0;
     }
 
     public override void Unload()
@@ -179,6 +217,9 @@ public sealed class SpatialGridSystem : ModSystem
         DamageIlPatched = false;
         _npcScratch = null;
         _bitsets = null;
+        _dirtyCells = null;
+        _cellMarked = null;
+        _dirtyCount = 0;
         _hasCustomColliding = null;
         _hasGlobalCollidingHook = false;
         _hasValidGrid = false;
@@ -382,32 +423,61 @@ public sealed class SpatialGridSystem : ModSystem
         return (uint)t < (uint)custom.Length && !custom[t];
     }
 
-    public override unsafe void PreUpdateProjectiles()
+    public override void PreUpdateProjectiles()
     {
         _hasValidGrid = false;
         if (Main.dedServ)
             return;
 
-        if (!AdamantineConfig.SpatialGridEnabled || !EngineHost.IsInitialized)
+        if (!AdamantineConfig.SpatialGridEnabled)
+        {
+            FastModCompatSystem.SyncSummonersProjectileAiHook(true);
+            return;
+        }
+
+        ulong[]? bits = _bitsets;
+        int[]? dirty = _dirtyCells;
+        bool[]? marked = _cellMarked;
+        if (bits is null || dirty is null || marked is null)
             return;
 
-        if (_npcScratch is null || _bitsets is null)
-            return;
+        // Clear only the cells touched on the previous tick (~2-4 KB in L1 instead of 80 KB zero-fill + RWLock/PInvoke).
+        int prevDirty = _dirtyCount;
+        for (int d = 0; d < prevDirty; d++)
+        {
+            int cell = dirty[d];
+            marked[cell] = false;
+            int off = cell * WordsPerCell;
+            bits[off + 0] = 0;
+            bits[off + 1] = 0;
+            bits[off + 2] = 0;
+            bits[off + 3] = 0;
+        }
+        int dirtyCount = 0;
 
         // Anchor grid around current camera on client
         Vector2 center = Main.screenPosition + new Vector2(Main.screenWidth * 0.5f, Main.screenHeight * 0.5f);
+        float originX = center.X - (GridW * CellSize * 0.5f);
+        float originY = center.Y - (GridH * CellSize * 0.5f);
+        _originX = originX;
+        _originY = originY;
 
-        _originX = center.X - (GridW * CellSize * 0.5f);
-        _originY = center.Y - (GridH * CellSize * 0.5f);
-
+        const int maxCx = GridW - 1;
+        const int maxCy = GridH - 1;
         int count = 0;
+        int minionTargetType = FastModCompatSystem.CachedMinionTargetType;
+        bool hasMinionTarget = false;
         NPC[] npcs = Main.npc;
-        int limit = Math.Min(npcs.Length, Main.maxNPCs);
+        int limit = Math.Min(npcs.Length, Math.Min(Main.maxNPCs, 256));
         for (int i = 0; i < limit; i++)
         {
             NPC npc = npcs[i];
             if (npc is null || !npc.active)
                 continue;
+
+            count++;
+            if (npc.type == minionTargetType)
+                hasMinionTarget = true;
 
             // Union npc.position with npc.position + npc.netOffset (+ 16px safety pad) so MP netOffset never misses.
             float x0 = npc.position.X;
@@ -419,43 +489,47 @@ public sealed class SpatialGridSystem : ModSystem
             float maxX = MathF.Max(x0, x0 + ox) + npc.width + 16f;
             float maxY = MathF.Max(y0, y0 + oy) + npc.height + 16f;
 
-            _npcScratch[count++] = new AdmNpcBounds
+            if (!float.IsFinite(minX) || !float.IsFinite(minY) || !float.IsFinite(maxX) || !float.IsFinite(maxY) ||
+                maxX < minX || maxY < minY)
             {
-                MinX = minX,
-                MinY = minY,
-                MaxX = maxX,
-                MaxY = maxY,
-                NpcIndex = (uint)i,
-            };
-        }
+                continue;
+            }
 
-        LastActiveNpcCount = count;
-        if (count == 0)
-        {
-            // Skip clearing 80 KB bitset buffer and FFI call when no NPCs are active.
-            _hasValidGrid = false;
-            return;
-        }
+            int cx0 = (int)MathF.Floor((minX - originX) * InvCellSize);
+            int cy0 = (int)MathF.Floor((minY - originY) * InvCellSize);
+            int cx1 = (int)MathF.Floor((maxX - originX) * InvCellSize);
+            int cy1 = (int)MathF.Floor((maxY - originY) * InvCellSize);
+            if (cx1 < 0 || cy1 < 0 || cx0 > maxCx || cy0 > maxCy)
+                continue;
 
-        fixed (AdmNpcBounds* pNpcs = _npcScratch)
-        fixed (ulong* pBits = _bitsets)
-        {
-            if (EngineHost.TrySpatialRebuild(
-                    pNpcs,
-                    (uint)count,
-                    _originX,
-                    _originY,
-                    CellSize,
-                    GridW,
-                    GridH,
-                    pBits,
-                    (uint)_bitsets.Length,
-                    out _))
+            if (cx0 < 0) cx0 = 0;
+            if (cy0 < 0) cy0 = 0;
+            if (cx1 > maxCx) cx1 = maxCx;
+            if (cy1 > maxCy) cy1 = maxCy;
+
+            int word = i >> 6;
+            ulong bit = 1UL << (i & 63);
+            for (int cy = cy0; cy <= cy1; cy++)
             {
-                _hasValidGrid = true;
-                RebuiltTicks++;
+                int rowBase = cy * GridW;
+                for (int cx = cx0; cx <= cx1; cx++)
+                {
+                    int cell = rowBase + cx;
+                    if (!marked[cell])
+                    {
+                        marked[cell] = true;
+                        dirty[dirtyCount++] = cell;
+                    }
+                    bits[cell * WordsPerCell + word] |= bit;
+                }
             }
         }
+
+        _dirtyCount = dirtyCount;
+        LastActiveNpcCount = count;
+        _hasValidGrid = true;
+        RebuiltTicks++;
+        FastModCompatSystem.SyncSummonersProjectileAiHook(hasMinionTarget);
     }
 
     /// <summary>
@@ -472,6 +546,8 @@ public sealed class SpatialGridSystem : ModSystem
         w0 = w1 = w2 = w3 = 0;
         if (!_hasValidGrid || _bitsets is null)
             return false;
+        if (LastActiveNpcCount == 0)
+            return true;
 
         int x0 = (int)MathF.Floor((hitbox.Left - _originX) * InvCellSize);
         int y0 = (int)MathF.Floor((hitbox.Top - _originY) * InvCellSize);

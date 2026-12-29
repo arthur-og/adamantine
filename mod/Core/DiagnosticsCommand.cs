@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | top | profile [frames] | on|off|toggle | button on|off | bossboost on|off | bench [frames] | light on|off | spatial on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | cull on|off | bg on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | top | profile [frames] | on|off|toggle | button on|off | bossboost on|off | bench [frames] | light on|off | spatial on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | walls on|off | scan on|off | cull on|off | bg on|off | dust on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -19,7 +19,7 @@ public sealed class DiagnosticsCommand : ModCommand
         {
             var cfg = AdamantineConfig.Instance;
             caller.Reply(
-                $"[Adamantine] Master: {(AdamantineConfig.MasterEnabled ? "ON" : "OFF")} | Bridge: {NativeBridge.LastStatus} | Workers: {EngineHost.WorkerThreads} | " +
+                $"[Adamantine v{Adamantine.Instance?.Version}] Master: {(AdamantineConfig.MasterEnabled ? "ON" : "OFF")} | Bridge: {NativeBridge.LastStatus} | Workers: {EngineHost.WorkerThreads} | " +
                 $"FastLight: {(cfg?.EnableFastLight ?? true)} (disabledByErr={FastLightSystem.SessionDisabledByError})",
                 Color.LightCyan);
             caller.Reply(
@@ -34,10 +34,13 @@ public sealed class DiagnosticsCommand : ModCommand
             caller.Reply(
                 $"[Adamantine] P3 Scan(ST={cfg?.SingleThreadLightScan ?? false}, fast={FastScanSystem.ScanFastFrames}/{FastScanSystem.ScanFrames}, skip={(FastScanSystem.LastFrameZeroSkipActive ? "on" : "off")}{(FastScanSystem.HerosLightHackWhitelisted ? ",heros=wl" : "")}, zeroSkip={(FastScanSystem.ScanTotalTiles > 0 ? 100.0 * FastScanSystem.ScanZeroSkipped / FastScanSystem.ScanTotalTiles : 0.0):F0}%): avg={FastScanSystem.AvgScanMs:F2}ms last={FastScanSystem.LastScanMs:F2}ms peak={FastScanSystem.PeakScanMs:F2}ms",
                 Color.LightGray);
+            string solidCullCount = FastBlackSolidCullSystem.TileDrawIlCullActive && FastBlackSolidCullSystem.DrawnTiles == 0
+                ? $"culled={FastBlackSolidCullSystem.CulledTiles}"
+                : $"{FastBlackSolidCullSystem.CulledTiles}/{FastBlackSolidCullSystem.CulledTiles + FastBlackSolidCullSystem.DrawnTiles}";
             caller.Reply(
                 $"[Adamantine] Slices(4/9/c/fb): {FastColorSliceSystem.Slice4Calls}/{FastColorSliceSystem.Slice9Calls}/{FastColorSliceSystem.CornerCalls}/{FastColorSliceSystem.SliceFallbacks} | " +
                 $"PlotTile: {FastPlotTileSystem.PlotCalls} ({FastPlotTileSystem.PlotTilesVisited}) | " +
-                $"SolidCull(IL={FastBlackSolidCullSystem.TileDrawIlCullActive},mod={FastBlackSolidCullSystem.ModdedCullableTileTypes}): {FastBlackSolidCullSystem.CulledTiles}/{FastBlackSolidCullSystem.CulledTiles + FastBlackSolidCullSystem.DrawnTiles} | " +
+                $"SolidCull(IL={FastBlackSolidCullSystem.TileDrawIlCullActive},mod={FastBlackSolidCullSystem.ModdedCullableTileTypes}): {solidCullCount} | " +
                 $"WallCull(IL={FastAllocHooksSystem.WallFastCullActive},ft={FastAllocHooksSystem.WallFullTileFastActive},out={FastAllocHooksSystem.WallOutlinesFastActive},wl={FastAllocHooksSystem.WallLoaderFastActive}): {FastAllocHooksSystem.WallCulled}",
                 Color.LightGray);
             caller.Reply(
@@ -52,7 +55,7 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore}, ndSkip={FastDustSystem.NewDustOffscreenSkipped}/{FastDustSystem.NewDustCapSkipped} | Rain(d/s/c): {FastWeatherSystem.RainDrawn}/{FastWeatherSystem.RainSkippedDraw}/{FastWeatherSystem.RainCulled}",
                 Color.LightGray);
             caller.Reply(
-                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | Compat(calVal={FastModCompatSystem.CalValExCacheActive}/{FastModCompatSystem.CalValExCacheHits},scene={FastModCompatSystem.SceneEffectReuseActive}/{FastModCompatSystem.SceneEffectListReuses}) | Chat({FastChatTextSystem.HookedCount}/3,{FastChatTextSystem.FastPathDraws}) | Sound(ok={FastSoundSystem.IsHooked},m={FastSoundSystem.SkippedMuted},f={FastSoundSystem.SkippedFar}) | Steam: {SteamPresenceSystem.Status}",
+                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | Compat(calVal={FastModCompatSystem.CalValExCacheActive}/{FastModCompatSystem.CalValExCacheHits},scene={FastModCompatSystem.SceneEffectReuseActive}/{FastModCompatSystem.SceneEffectListReuses},slope={FastModCompatSystem.SlopeCollisionZeroAllocActive},pylon={FastModCompatSystem.PylonCheckFastActive}) | Chat({FastChatTextSystem.HookedCount}/3,il={FastChatTextSystem.SnippetIlPatched},{FastChatTextSystem.FastPathDraws}/{FastChatTextSystem.FastSnippetSplits}) | Sound(ok={FastSoundSystem.IsHooked},m={FastSoundSystem.SkippedMuted},f={FastSoundSystem.SkippedFar}) | Steam: {SteamPresenceSystem.Status}",
                 Color.LightGray);
             return;
         }
@@ -104,20 +107,19 @@ public sealed class DiagnosticsCommand : ModCommand
                 AdamantineToggleUiSystem.ToggleMasterWithFeedback(!AdamantineConfig.MasterEnabled);
                 break;
 
-            case "button" when args.Length >= 2:
-                bool showButton = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "button" when args.Length >= 2 && TryParseOnOff(args[1], out bool showButton):
                 AdamantineConfig.SetShowToggleButton(showButton);
                 caller.Reply($"[Adamantine] ShowToggleButton = {showButton}", Color.LightGreen);
                 break;
 
-            case "bossboost" when args.Length >= 2 && config is not null:
-                config.EnableBossAutoBoost = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "bossboost" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool bossBoost):
+                config.EnableBossAutoBoost = bossBoost;
                 AdamantineConfig.RefreshCachedFlags();
                 caller.Reply($"[Adamantine] Boss Fight Auto-Boost = {(config.EnableBossAutoBoost ? "ON" : "OFF")} (bossDustCap={config.BossCosmeticDustCap})", Color.LightGreen);
                 break;
 
-            case "spatial" when args.Length >= 2 && config is not null:
-                config.EnableSpatialGrid = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "spatial" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool spatialOn):
+                config.EnableSpatialGrid = spatialOn;
                 AdamantineConfig.RefreshCachedFlags();
                 SpatialGridSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableSpatialGrid = {config.EnableSpatialGrid} (stats reset)", Color.LightGreen);
@@ -143,78 +145,101 @@ public sealed class DiagnosticsCommand : ModCommand
                     caller.Reply("[Adamantine] Benchmark is already running.", Color.Yellow);
                 break;
 
-            case "light" when args.Length >= 2 && config is not null:
-                config.EnableFastLight = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "light" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool lightOn):
+                config.EnableFastLight = lightOn;
                 AdamantineConfig.RefreshCachedFlags();
                 caller.Reply($"[Adamantine] EnableFastLight = {config.EnableFastLight}", Color.LightGreen);
                 break;
 
-            case "slices" when args.Length >= 2 && config is not null:
-                config.EnableFastColorSlice = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "slices" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool slicesOn):
+                config.EnableFastColorSlice = slicesOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastColorSliceSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastColorSlice = {config.EnableFastColorSlice} (stats reset)", Color.LightGreen);
                 break;
 
-            case "plot" when args.Length >= 2 && config is not null:
-                config.EnableFastPlotTile = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "plot" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool plotOn):
+                config.EnableFastPlotTile = plotOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastPlotTileSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastPlotTile = {config.EnableFastPlotTile} (stats reset)", Color.LightGreen);
                 break;
 
-            case "black" when args.Length >= 2 && config is not null:
-                config.EnableFastRenderBlack = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "black" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool blackOn):
+                config.EnableFastRenderBlack = blackOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastRenderBlackSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastRenderBlack = {config.EnableFastRenderBlack} (stats reset)", Color.LightGreen);
                 break;
 
-            case "cull" when args.Length >= 2 && config is not null:
-                config.EnableFastBlackSolidCull = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "walls" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool wallsOn):
+                config.EnableFastRenderWalls = wallsOn;
+                AdamantineConfig.RefreshCachedFlags();
+                FastRenderBlackSystem.ResetStats();
+                FastAllocHooksSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastRenderWalls = {config.EnableFastRenderWalls} (stats reset)", Color.LightGreen);
+                break;
+
+            case "scan" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool scanOn):
+                config.EnableFastLightScan = scanOn;
+                AdamantineConfig.RefreshCachedFlags();
+                FastScanSystem.InvalidateCaches();
+                FastScanSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastLightScan = {config.EnableFastLightScan} (stats reset)", Color.LightGreen);
+                break;
+
+            case "cull" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool cullOn):
+                config.EnableFastBlackSolidCull = cullOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastBlackSolidCullSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastBlackSolidCull = {config.EnableFastBlackSolidCull} (stats reset)", Color.LightGreen);
                 break;
 
-            case "sliced" when args.Length >= 2 && config is not null:
-                config.EnableFastSlicedTile = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "sliced" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool slicedOn):
+                config.EnableFastSlicedTile = slicedOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastSlicedTileSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastSlicedTile = {config.EnableFastSlicedTile} (stats reset)", Color.LightGreen);
                 break;
 
-            case "liquid" when args.Length >= 2 && config is not null:
-                config.EnableFastLiquid = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "liquid" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool liquidOn):
+                config.EnableFastLiquid = liquidOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastLiquidSystem.InvalidateDedup();
                 FastLiquidSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastLiquid = {config.EnableFastLiquid} (stats reset)", Color.LightGreen);
                 break;
 
-            case "bg" when args.Length >= 2 && config is not null:
-                config.EnableFastBackgroundCull = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "bg" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool bgOn):
+                config.EnableFastBackgroundCull = bgOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastBackgroundCullSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastBackgroundCull = {config.EnableFastBackgroundCull} (stats reset)", Color.LightGreen);
                 break;
 
-            case "gore" when args.Length >= 2 && config is not null:
-                config.EnableFastGoreCulling = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "dust" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool dustOn):
+                config.EnableFastDustCulling = dustOn;
+                AdamantineConfig.RefreshCachedFlags();
+                FastDustSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastDustCulling = {config.EnableFastDustCulling} (stats reset)", Color.LightGreen);
+                break;
+
+            case "gore" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool goreOn):
+                config.EnableFastGoreCulling = goreOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastDustSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastGoreCulling = {config.EnableFastGoreCulling} (stats reset)", Color.LightGreen);
                 break;
 
-            case "weather" when args.Length >= 2 && config is not null:
-                config.EnableFastWeather = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "weather" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool weatherOn):
+                config.EnableFastWeather = weatherOn;
                 AdamantineConfig.RefreshCachedFlags();
                 FastWeatherSystem.ResetStats();
                 caller.Reply($"[Adamantine] EnableFastWeather = {config.EnableFastWeather} (stats reset)", Color.LightGreen);
                 break;
 
-            case "scan-st" when args.Length >= 2 && config is not null:
-                config.SingleThreadLightScan = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+            case "scan-st" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool scanStOn):
+                config.SingleThreadLightScan = scanStOn;
                 FastScanSystem.ResetStats();
                 caller.Reply($"[Adamantine] SingleThreadLightScan = {config.SingleThreadLightScan} (stats reset)", Color.LightGreen);
                 break;
@@ -239,10 +264,14 @@ public sealed class DiagnosticsCommand : ModCommand
                     FastLightSystem.ResetParityStats();
                     caller.Reply("[Adamantine] Parity stats reset.", Color.LightGreen);
                 }
+                else if (TryParseOnOff(args[1], out bool parityOn))
+                {
+                    config.ParityDebugMode = parityOn;
+                    caller.Reply($"[Adamantine] ParityDebugMode = {config.ParityDebugMode}", Color.LightGreen);
+                }
                 else
                 {
-                    config.ParityDebugMode = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
-                    caller.Reply($"[Adamantine] ParityDebugMode = {config.ParityDebugMode}", Color.LightGreen);
+                    caller.Reply("Usage: /adamantine parity <on|off|reset>", Color.Yellow);
                 }
                 break;
 
@@ -255,5 +284,25 @@ public sealed class DiagnosticsCommand : ModCommand
                 caller.Reply($"Usage: {Usage}", Color.Yellow);
                 break;
         }
+    }
+
+    private static bool TryParseOnOff(string arg, out bool value)
+    {
+        if (arg.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+            arg.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+            arg == "1")
+        {
+            value = true;
+            return true;
+        }
+        if (arg.Equals("off", StringComparison.OrdinalIgnoreCase) ||
+            arg.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+            arg == "0")
+        {
+            value = false;
+            return true;
+        }
+        value = false;
+        return false;
     }
 }

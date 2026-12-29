@@ -1307,7 +1307,7 @@ pub fn blur_aosoa_simd(
     let v_chrom = &mut v_chrom[..strips_x];
     let h_chrom = &mut h_chrom[..strips_y];
 
-    if single_threaded || pool.is_none() {
+    if single_threaded {
         // Zero Rayon fork-join overhead on 1-worker config
         for sx in 0..strips_x {
             let off = sx * v_strip;

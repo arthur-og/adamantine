@@ -198,7 +198,6 @@ internal static unsafe class EngineHost
             {
                 NativeBridge.adm_engine_destroy(_engine);
                 _engine = IntPtr.Zero;
-                _workerThreads = 0;
             }
             _workerThreads = 0;
         }

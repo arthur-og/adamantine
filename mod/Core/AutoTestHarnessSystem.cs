@@ -334,6 +334,13 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _enabled = false;
         _stage = HarnessStage.Idle;
         _vanillaBackbuffer = null;
+        _currentResult = null;
+        _dtSamples = Array.Empty<double>();
+        _queue.Clear();
+        _results.Clear();
+        _biomeCoords.Clear();
+        _selfProc?.Dispose();
+        _selfProc = null;
     }
 
     private static Dictionary<string, ScenarioSpec> BuildScenarioCatalog()

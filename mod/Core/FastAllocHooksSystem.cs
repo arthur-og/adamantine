@@ -321,7 +321,6 @@ public sealed class FastAllocHooksSystem : ModSystem
 
     public static Stopwatch RestartDoDrawStopwatch1()
     {
-        FastLiquidSystem.NotifyDrawFrame();
         Stopwatch sw = _doDrawSw1 ??= new Stopwatch();
         sw.Restart();
         return sw;
@@ -350,7 +349,7 @@ public sealed class FastAllocHooksSystem : ModSystem
             return new WeightedRandom<Color>(Main.rand);
 
         WeightedRandom<Color>? wr = _sandstormColors;
-        if (wr is null)
+        if (wr is null || !ReferenceEquals(wr.random, Main.rand))
         {
             wr = new WeightedRandom<Color>(Main.rand);
             _sandstormColors = wr;

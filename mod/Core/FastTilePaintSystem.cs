@@ -118,7 +118,7 @@ public sealed class FastTilePaintSystem : ModSystem
             }
             catch (Exception ex)
             {
-                ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FastTilePaint skipped {TargetDictFields[i]}: {ex.Message}");
+                Adamantine.Instance?.Logger.Debug($"[Adamantine] FastTilePaint skipped {TargetDictFields[i]}: {ex.Message}");
             }
         }
 
@@ -126,7 +126,7 @@ public sealed class FastTilePaintSystem : ModSystem
         if (patched > 0)
         {
             _patched = true;
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 $"[Adamantine] FastTilePaint: installed zero-boxing comparers on {patched}/{TargetDictFields.Length} TilePaintSystemV2 dictionaries.");
         }
     }

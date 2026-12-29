@@ -16,6 +16,8 @@ using MonoMod.RuntimeDetour;
 using ReLogic.Utilities;
 using Terraria;
 using Terraria.Audio;
+using Terraria.Graphics.Renderers;
+using Terraria.Localization;
 using Terraria.ModLoader;
 using Terraria.UI;
 
@@ -53,12 +55,56 @@ public sealed class FastModCompatSystem : ModSystem
     private delegate ModNPC? OrigGetModNpc(object sceneEffect);
     private delegate ModNPC? HookGetModNpc(OrigGetModNpc orig, object sceneEffect);
     private delegate void OrigModifyInterfaceLayers(List<GameInterfaceLayer> layers);
+    private delegate void OrigModifyInterfaceLayersSelf(object self, List<GameInterfaceLayer> layers);
+    private delegate void HookModifyInterfaceLayersSelf(OrigModifyInterfaceLayersSelf orig, object self, List<GameInterfaceLayer> layers);
+    private delegate void OrigSquarePrimitiveStructure(object self, out VertexPositionColorTexture[] vertices, out short[] indices);
+    private delegate void HookSquarePrimitiveStructure(OrigSquarePrimitiveStructure orig, object self, out VertexPositionColorTexture[] vertices, out short[] indices);
+    private delegate void InfoDisplayModifyNameDel(GlobalInfoDisplay g, InfoDisplay display, ref string text);
+    private delegate void InfoDisplayModifyColorDel(GlobalInfoDisplay g, InfoDisplay display, ref Color color, ref Color shadow);
     private delegate void HookModifyInterfaceLayers(OrigModifyInterfaceLayers orig, List<GameInterfaceLayer> layers);
+    private delegate EquipTexture? OrigGetEquipTexture(Mod mod, string name, EquipType type);
+    private delegate EquipTexture? HookGetEquipTexture(OrigGetEquipTexture orig, Mod mod, string name, EquipType type);
+    private delegate void OrigSavannaDrawUnder(object self, On_Main.orig_DrawBackgroundBlackFill origInner, Main main);
+    private delegate void HookSavannaDrawUnder(OrigSavannaDrawUnder orig, object self, On_Main.orig_DrawBackgroundBlackFill origInner, Main main);
+    private delegate void OrigOasisDrawOpenBg(On_Main.orig_DrawBackground origInner, Main main);
+    private delegate void HookOasisDrawOpenBg(OrigOasisDrawOpenBg orig, On_Main.orig_DrawBackground origInner, Main main);
+    private delegate void OrigFargoBuffCheck(On_Main.orig_DrawInterface_Resources_Buffs origInner, Main self);
+    private delegate void HookFargoBuffCheck(OrigFargoBuffCheck orig, On_Main.orig_DrawInterface_Resources_Buffs origInner, Main self);
+    private delegate void OrigParticleRendererVoid(Terraria.Graphics.Renderers.ParticleRenderer renderer);
+    private delegate void HookParticleRendererVoid(OrigParticleRendererVoid orig, Terraria.Graphics.Renderers.ParticleRenderer renderer);
 
-    public static readonly int[] ClayMergeSandIds = { 53 };
+    private delegate void SpiritTileDrawMergeDelegate(SpriteBatch sb, int i, int j, int[] mergeTypes);
+
+    internal readonly struct EquipCacheKey : IEquatable<EquipCacheKey>
+    {
+        public readonly Mod Mod;
+        public readonly string Name;
+        public readonly EquipType Type;
+
+        public EquipCacheKey(Mod mod, string name, EquipType type)
+        {
+            Mod = mod;
+            Name = name;
+            Type = type;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Equals(EquipCacheKey other) =>
+            Type == other.Type && ReferenceEquals(Mod, other.Mod) && string.Equals(Name, other.Name, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is EquipCacheKey other && Equals(other);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public override int GetHashCode() =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(Mod), StringComparer.Ordinal.GetHashCode(Name), (int)Type);
+    }
+
+    private static readonly int[] ClayMergeSandIds = { 53 };
+    public static readonly int[] CachedFargoAdj283 = { 18, 283 };
+    public static readonly object[] SwarmActiveArgs = { "SwarmActive" };
+    public static Array?[]? CachedMetaballLayerArrays;
     public static int[]? CachedFargoNoSplit;
     public static int[]? CachedFargoIllegalLootNpcs;
-    public static int CachedPhantasmalBolt2Type = -1;
     public static int CachedMinionTargetType = -1;
 
     private static Hook? _calValExTexturesActiveHook;
@@ -67,12 +113,101 @@ public sealed class FastModCompatSystem : ModSystem
     private static Hook? _fargoSearchForNpcHook;
     private static Hook? _fargoGetModNpcHook;
     private static Hook? _fargoUiModifyLayersHook;
+    private static Hook? _equipTextureHook;
+    private static ILHook? _fargoNpcPreAiClosureIlHook;
+    private static ILHook? _fargoAdjTilesIlHook;
+    private static ILHook? _playerDrawResetVisIlHook;
+    private static ILHook? _playerDrawWithTransformIlHook;
+    private static ILHook? _playerResetDamageClassIlHook;
+    private static ILHook? _playerDropItemCloneIlHook;
+    private static ILHook? _playerItemCheckCloneIlHook;
+    private static ILHook? _projLavaWetIlHook;
+    private static ILHook? _projSwitchTilesIlHook;
+    private static bool[]? _tileIsSwitchTrigger;
+    private static bool _switchTilesFastReady;
+    private static uint _lastVisItemCloneTick;
+    private static ILHook? _triggersCompareDiffsIlHook;
+    private static ILHook? _spiritExtraDrawResetIlHook;
+    private static ILHook? _spiritWaterColorClampIlHook;
+    private static ILHook? _spiritPersistentNpcPreUpdateIlHook;
+    private static ILHook? _spiritPersistentNpcActiveRegionIlHook;
+    private static Hook? _spiritUiModifyLayersHook;
+    private static Hook? _spiritCompositeDrawHook;
+    private static Hook? _fargoGlobalBuffHook;
+    private static ILHook? _fargoWorldPreUpdateNpcsIlHook;
+    private delegate void OrigUpdateMech();
+    private delegate void HookUpdateMech(OrigUpdateMech orig);
+    private static Hook? _worldUpdateBossHook;
+
+    private sealed class Point16EqualityComparer : IEqualityComparer<Terraria.DataStructures.Point16>
+    {
+        public static readonly Point16EqualityComparer Instance = new();
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Equals(Terraria.DataStructures.Point16 x, Terraria.DataStructures.Point16 y) => x.X == y.X && x.Y == y.Y;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int GetHashCode(Terraria.DataStructures.Point16 obj) => (obj.X << 16) ^ (ushort)obj.Y;
+    }
+
+    private static readonly List<ILHook> FargoMetaballLayerHooks = new();
+    private static ILHook? _fargoMutantEyeShouldRenderIlHook;
+    private static ILHook? _spiritHydrothermalHook;
+    private static On_Projectile.hook_VanillaAI? _fargoPhantasmalVanillaAiDelegate;
+    private static On_NPC.hook_VanillaAI_Inner? _fargoGolemVanillaAiDelegate;
+    private static On_Dust.hook_NewDust? _fargoPhantasmalNewDustDelegate;
+    private static On_Dust.hook_NewDust? _fargoGolemNewDustDelegate;
+    private static On_Dust.hook_NewDust? _fargoPatreonNewDustDelegate;
+    private static Func<bool>? _getPatreonShouldOverrideDust;
+    private static Func<bool>? _getPhantasmalShouldOverrideDust;
+    private static Func<bool>? _getGolemShouldOverrideDust;
+    private static bool _fargoPhantasmalAiDetached;
+    private static bool _fargoGolemAiDetached;
+    private static bool _fargoNewDustDetached;
+    internal static bool FargoNewDustHooksInlined;
+    internal static bool FargoBossDustActive;
+    private static Func<Dictionary<Terraria.DataStructures.Point16, int>?>? _getHydrothermalCooldowns;
+    private static FieldInfo? _dictComparerField;
+    private static object? _hydrothermalOrigComparer;
+    private static bool _hydrothermalOrigComparerCaptured;
+    private static Func<Player, int, bool>? _fargoBuffCanBeHidden;
+    private static Func<bool>? _getFargoHideUnlimitedBuffs;
+    private static Func<System.Collections.IEnumerable?>? _getSpiritUiStates;
+    private static Func<object, int>? _getSpiritUiStatesCount;
+    private static Func<object, int>? _getSpiritAutoUiUniqueId;
+    private static Func<object, List<GameInterfaceLayer>, int>? _callSpiritAutoUiLayer;
+    private static Func<object, UserInterface?>? _getSpiritAutoUiInterface;
+    private static readonly Dictionary<object, LegacyGameInterfaceLayer> SpiritUiLayerCache = new();
+    private static readonly List<object> SpiritUiStatesSnapshot = new();
+    private static int _spiritUiCachedCount = -1;
+    private static readonly GameTime SharedSpiritUiGameTime = new();
+    private static Func<object?>? _getSpiritCompositeTarget;
+    private static Func<object, Microsoft.Xna.Framework.Graphics.RenderTarget2D?>? _getEasyTargetValue;
+    private static Func<Terraria.Graphics.Renderers.ParticleRenderer[]?>? _getSpiritParticleRenderers;
+    private static Func<int>? _getSpiritCompositeRendererCount;
+    private static double _waterSinTime = double.NaN;
+    private static readonly int[] WaterSinKeys = new int[256];
+    private static readonly float[] WaterSinVals = new float[256];
+    private static Dictionary<string, bool>? _cachedTriggerDict;
+    private static int _cachedTriggerCount = -1;
+    private static readonly List<string> CachedTriggerKeys = new();
+    private static Hook? _spiritSavannaCloudHook;
+    private static Hook? _spiritOasisBgHook;
+    private static Action<int, int, int, SpriteBatch>[]? _origHookPostDrawRef;
+    private static int _origVanillaMergeSlot = -1;
+    private static Action<int, int, int, SpriteBatch>? _origVanillaMergeDelegate;
+    private static SpiritTileDrawMergeDelegate? _spiritDrawMergeDelegate;
+    private static bool _equipCacheReady;
+    private static readonly Dictionary<EquipCacheKey, EquipTexture?> EquipTextureCache = new();
+    private static Func<ReLogic.Content.Asset<Texture2D>?>? _getOasisBg1;
+    private static Func<ReLogic.Content.Asset<Texture2D>?>? _getOasisBg2;
+    private static Func<HashSet<Rectangle>?>? _getOasisAreas;
+    private static Func<float, float>? _spiritEaseQuadOut;
+    private static Func<Vector2>? _getSpiritTileOffset;
+    private static int _spiritDesertBgSlot = -1;
     private static ILHook? _fargoMetaballDrawIlHook;
     private static ILHook? _fargoSkewerRegenIlHook;
     private static Hook? _pylonNearHook;
     private static Hook? _spiritAmbientSoundHook;
     private static ILHook? _slopeCollisionIlHook;
-    private static ILHook? _spiritVanillaMergeIlHook;
     private static ILHook? _spiritLocustPreDrawIlHook;
     private static ILHook? _spiritLocustPostDrawIlHook;
     private static ILHook? _spiritLocustAiIlHook;
@@ -81,7 +216,6 @@ public sealed class FastModCompatSystem : ModSystem
     private static ILHook? _spiritInstancedOffsetIlHook;
     private static ILHook? _fargoNoSplitIlHook;
     private static ILHook? _fargoIllegalLootIlHook;
-    private static ILHook? _fargoPhantasmalBoltIlHook;
     private static ILHook? _fargoProjAiClosureIlHook;
     private static ILHook? _fargoModifyHitCritIlHook;
     private static ILHook? _summonersMinionIlHook;
@@ -105,7 +239,10 @@ public sealed class FastModCompatSystem : ModSystem
     private static Dictionary<string, SlotId>? _spiritSoundSlots;
     private static readonly Dictionary<string, uint> SpiritSoundRetryAfterTick = new();
     private static readonly Dictionary<Type, ModNPC?> FargoSceneModNpcCache = new();
+    private static readonly Dictionary<object, int> FargoMetaballLayerMasks = new();
     private static readonly Dictionary<string, LegacyGameInterfaceLayer> FargoUiLayerCache = new();
+    private static readonly List<LegacyGameInterfaceLayer> FargoUiLayerList = new();
+    private static int _fargoUiCachedCount = -1;
     private static System.Collections.IDictionary? _fargoUiDict;
     private static Func<GameTime?>? _getFargoLastUiGameTime;
     private static Func<object, UserInterface?>? _getFargoUserInterface;
@@ -118,10 +255,18 @@ public sealed class FastModCompatSystem : ModSystem
     private static Func<Player, int[]?>? _getPlayerInstancedOffsets;
 
     private static uint _pylonCacheTick;
+    private static uint _pylonFullScanTick;
     private static int _pylonCachePlayer = -1;
-    private static int _pylonCacheTileX = int.MinValue;
-    private static int _pylonCacheTileY = int.MinValue;
+    private static int _pylonCacheMinX = int.MinValue;
+    private static int _pylonCacheMaxX;
+    private static int _pylonCacheMinY;
+    private static int _pylonCacheMaxY;
+    private static int _pylonFullScanMinX = int.MinValue;
+    private static int _pylonFullScanMinY = int.MinValue;
     private static bool _pylonCacheResult;
+    private static bool _pylonFullScanResult;
+    private static int[]? _cachedPylonsRef;
+    private static bool[]? _isPylonTile;
 
     [ThreadStatic]
     private static object? _reusableAtmosList;
@@ -130,9 +275,59 @@ public sealed class FastModCompatSystem : ModSystem
     [ThreadStatic]
     private static object? _reusableFargoProjClosure;
     [ThreadStatic]
+    private static object? _reusableFargoNpcClosure;
+    [ThreadStatic]
     private static List<int>? _reusableMinionListA;
     [ThreadStatic]
     private static List<int>? _reusableMinionListB;
+    [ThreadStatic]
+    private static int[]? _fargoBufFilteredType;
+    [ThreadStatic]
+    private static int[]? _fargoBufFilteredTime;
+    [ThreadStatic]
+    private static int[]? _fargoBufDrawType;
+    [ThreadStatic]
+    private static int[]? _fargoBufDrawTime;
+    [ThreadStatic]
+    private static int[]? _fargoBufBeforeOrig;
+    [ThreadStatic]
+    private static VertexPositionColorTexture[]? _reusableSquareVertices;
+
+    // Round 14 (Phase 3.21) hooks & caches
+    private static ILHook? _modKeybindFullNameIlHook;
+    private static Func<ModKeybind, Mod?>? _getKeybindMod;
+    private static Func<ModKeybind, string?>? _getKeybindName;
+    private static readonly Dictionary<ModKeybind, string> ModKeybindFullNameCache = new();
+    private static readonly List<ILHook> InfoDisplayLoaderIlHooks = new();
+    private static ILHook? _infoDisplayNameIlHook;
+    private static IList<GlobalInfoDisplay>? _globalInfoDisplays;
+    private static InfoDisplayModifyNameDel? _callGlobalInfoModifyName;
+    private static InfoDisplayModifyNameDel? _callGlobalInfoModifyValue;
+    private static InfoDisplayModifyColorDel? _callGlobalInfoModifyColor;
+    private static readonly Dictionary<InfoDisplay, LocalizedText> InfoDisplayNameCache = new();
+    private static readonly List<ILHook> FargoParticleGuardIlHooks = new();
+    private static Action? _clearFargoParticleCheck;
+    private static ILHook? _fargoFancySwingsIlHook;
+    public static HashSet<int>? CachedFargoFancySwings;
+    private static ILHook? _fargoGlobalNpcPreAiIlHook;
+    private static uint _sinisterIconTick;
+    private static bool _sinisterIconAnyAlive;
+    private static Hook? _summonersProjectileAiExternalHook;
+    private static bool _summonersHookDetached;
+    private static Hook? _spiritChainPostDrawHook;
+    private static Action? _runSpiritChainPostDrawFast;
+    private static Hook? _spiritSquarePrimitiveHook;
+    private static Func<object, Vector2>? _getSquarePos;
+    private static Func<object, float>? _getSquareHeight;
+    private static Func<object, float>? _getSquareLength;
+    private static Func<object, Color>? _getSquareColor;
+    private static Func<object, float>? _getSquareColorXCoordMod;
+    private static Func<object, float>? _getSquareRotation;
+    private static Func<object, float>? _getSquareBottomPosOffset;
+    private static readonly short[] SquarePrimitiveIndices = { 0, 1, 2, 3 };
+    private static Hook? _prismaBuffBoxLayersHook;
+    private static MethodInfo? _prismaBuffBoxDrawMethod;
+    private static readonly Dictionary<object, LegacyGameInterfaceLayer> PrismaBuffBoxLayerCache = new();
 
     internal static bool CalValExCacheActive => _calValExTexturesActiveHook is not null;
     internal static bool SceneEffectReuseActive => _sceneEffectIlHook is not null;
@@ -146,18 +341,15 @@ public sealed class FastModCompatSystem : ModSystem
     internal static bool SlopeCollisionZeroAllocActive => _slopeCollisionIlHook is not null;
     internal static bool PylonCheckFastActive => _pylonNearHook is not null;
     internal static bool SpiritAmbientGuardActive => _spiritAmbientSoundHook is not null;
-    internal static bool SpiritMergeZeroAllocActive => _spiritVanillaMergeIlHook is not null;
     internal static bool SpiritLocustFastActive => _spiritLocustPreDrawIlHook is not null || _spiritLocustPostDrawIlHook is not null;
     internal static bool FargoNoSplitCached => _fargoNoSplitIlHook is not null;
     internal static bool FargoIllegalLootCached => _fargoIllegalLootIlHook is not null;
-    internal static bool FargoPhantasmalCached => _fargoPhantasmalBoltIlHook is not null;
     internal static int HerosModPatchedMethods { get; private set; }
     internal static long CalValExCacheHits { get; private set; }
     internal static long SceneEffectListReuses { get; private set; }
     internal static long FargoWorldCallsAvoided { get; private set; }
     internal static long FargoPotionBagSkips { get; private set; }
     internal static long SpiritAmbientSkips { get; private set; }
-    internal static long SpiritMergeAllocsAvoided { get; private set; }
 
     public override void Load()
     {
@@ -169,31 +361,29 @@ public sealed class FastModCompatSystem : ModSystem
         FargoWorldCallsAvoided = 0;
         FargoPotionBagSkips = 0;
         SpiritAmbientSkips = 0;
-        SpiritMergeAllocsAvoided = 0;
         HerosModPatchedMethods = 0;
         _calValExNextCheckTick = 0;
         _pylonCachePlayer = -1;
         CachedFargoNoSplit = null;
         CachedFargoIllegalLootNpcs = null;
-        CachedPhantasmalBolt2Type = -1;
         CachedMinionTargetType = -1;
+        _equipCacheReady = false;
+        EquipTextureCache.Clear();
         SpiritSoundRetryAfterTick.Clear();
 
         TryPatchSceneEffectLoader();
         TryPatchSlopeCollision();
         TryPatchTeleportPylons();
-        TryPatchCalValEx();
-        TryPatchHerosModUi();
-        TryPatchFargoWorld();
-        TryPatchFargoPotionBag();
-        TryPatchFargoUiManager();
-        TryPatchFargoSoulsHotspots();
-        TryPatchSummonersAssociation();
-        TryPatchSpiritAmbientSounds();
-        TryPatchSpiritVanillaMergeTile();
-        TryPatchSpiritLocustDraw();
-        TryPatchSpiritNpcEmptyGuards();
-        TryPatchSpiritInstancedOffset();
+        TryPatchEquipLoaderCache();
+        TryPatchPlayerDrawLayerResetVisibility();
+        TryPatchPlayerDrawLayerDrawWithTransform();
+        TryPatchPlayerResetDamageClassData();
+        TryPatchPlayerItemCloneFast();
+        TryPatchProjectileLavaWetFusion();
+        TryPatchWorldUpdateBossThrottle();
+        TryPatchTriggersPackCompareDiffs();
+        TryPatchModKeybindFullNameCache();
+        TryPatchInfoDisplayLoaderAndName();
     }
 
     public override void PostSetupContent()
@@ -201,17 +391,8 @@ public sealed class FastModCompatSystem : ModSystem
         if (Main.dedServ)
             return;
 
-        // Populate mod content IDs once all content is finalized.
-        try
-        {
-            if (ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) &&
-                souls.TryFind<ModProjectile>("PhantasmalBolt2", out ModProjectile? mp))
-            {
-                CachedPhantasmalBolt2Type = mp.Type;
-            }
-        }
-        catch { }
-
+        // Resolve mod content IDs first, then install third-party mod compat patches once all
+        // target mods have finished Load()/SetStaticDefaults() (eliminates alphabetical load-order races).
         try
         {
             if (ModLoader.TryGetMod("SummonersAssociation", out Mod? sa) &&
@@ -221,6 +402,85 @@ public sealed class FastModCompatSystem : ModSystem
             }
         }
         catch { }
+
+        TryPatchCalValEx();
+        TryPatchHerosModUi();
+        TryPatchFargoWorld();
+        TryPatchFargoPotionBag();
+        TryPatchFargoUiManager();
+        TryPatchFargoSoulsHotspots();
+        TryPatchFargoNpcClosure();
+        TryPatchFargoAdjTiles();
+        TryPatchSummonersAssociation();
+        TryPatchSpiritAmbientSounds();
+        TryPatchSpiritVanillaMergeDirectSlot();
+        TryPatchSpiritSavannaCloudGuard();
+        TryPatchSpiritOasisBg();
+        TryPatchSpiritLocustDraw();
+        TryPatchSpiritNpcEmptyGuards();
+        TryPatchSpiritInstancedOffset();
+        TryPatchSpiritExtraDrawReset();
+        TryPatchSpiritWaterColorClamp();
+        TryPatchSpiritUiSystem();
+        TryPatchSpiritCompositeRenderer();
+        TryPatchSpiritPersistentNpc();
+        TryPatchFargoGlobalBuff();
+        TryPatchFargoWorldUpdatingNpcs();
+        TryPatchFargoMetaballLayerGetters();
+        TryPatchFargoMutantEyeMetaball();
+        TryPatchFargoVanillaAiAndDustDetours();
+        TryPatchProjectileSwitchTilesFast();
+        TryPatchSpiritHydrothermalVent();
+        TryPatchFargoGlobalParticleEmptyGuards();
+        TryPatchFargoFancySwingsCache();
+        TryPatchFargoSoulsGlobalNpcPreAi();
+        TryPatchSummonersAssociationLazyHook();
+        TryPatchSpiritChainObjectPostDraw();
+        TryPatchSpiritSquarePrimitiveBuffers();
+        TryPatchPrismaAlchemyBuffBox();
+        _equipCacheReady = true;
+    }
+
+    public override void OnWorldUnload()
+    {
+        if (Main.dedServ)
+            return;
+
+        _pylonCacheTick = 0;
+        _pylonFullScanTick = 0;
+        _pylonCachePlayer = -1;
+        _pylonCacheMinX = int.MinValue;
+        _pylonCacheMaxX = 0;
+        _pylonCacheMinY = 0;
+        _pylonCacheMaxY = 0;
+        _pylonFullScanMinX = int.MinValue;
+        _pylonFullScanMinY = int.MinValue;
+        _pylonCacheResult = false;
+        _pylonFullScanResult = false;
+        SpiritSoundRetryAfterTick.Clear();
+        FargoUiLayerCache.Clear();
+        FargoUiLayerList.Clear();
+        _fargoUiCachedCount = -1;
+        SpiritUiLayerCache.Clear();
+        SpiritUiStatesSnapshot.Clear();
+        _spiritUiCachedCount = -1;
+        _cachedTriggerDict = null;
+        _cachedTriggerCount = -1;
+        CachedTriggerKeys.Clear();
+        _lastVisItemCloneTick = 0;
+        _sinisterIconTick = 0;
+        _sinisterIconAnyAlive = false;
+        PrismaBuffBoxLayerCache.Clear();
+        EnsureHydrothermalComparer();
+    }
+
+    internal static void ResetStats()
+    {
+        CalValExCacheHits = 0;
+        SceneEffectListReuses = 0;
+        FargoWorldCallsAvoided = 0;
+        FargoPotionBagSkips = 0;
+        SpiritAmbientSkips = 0;
     }
 
     public override void Unload()
@@ -237,6 +497,156 @@ public sealed class FastModCompatSystem : ModSystem
         _fargoGetModNpcHook = null;
         _fargoUiModifyLayersHook?.Dispose();
         _fargoUiModifyLayersHook = null;
+        _equipTextureHook?.Dispose();
+        _equipTextureHook = null;
+        _equipCacheReady = false;
+        EquipTextureCache.Clear();
+        _fargoNpcPreAiClosureIlHook?.Dispose();
+        _fargoNpcPreAiClosureIlHook = null;
+        _fargoAdjTilesIlHook?.Dispose();
+        _fargoAdjTilesIlHook = null;
+        _playerDrawResetVisIlHook?.Dispose();
+        _playerDrawResetVisIlHook = null;
+        _playerDrawWithTransformIlHook?.Dispose();
+        _playerDrawWithTransformIlHook = null;
+        _playerResetDamageClassIlHook?.Dispose();
+        _playerResetDamageClassIlHook = null;
+        _playerDropItemCloneIlHook?.Dispose();
+        _playerDropItemCloneIlHook = null;
+        _playerItemCheckCloneIlHook?.Dispose();
+        _playerItemCheckCloneIlHook = null;
+        _projLavaWetIlHook?.Dispose();
+        _projLavaWetIlHook = null;
+        _projSwitchTilesIlHook?.Dispose();
+        _projSwitchTilesIlHook = null;
+        _worldUpdateBossHook?.Dispose();
+        _worldUpdateBossHook = null;
+        _tileIsSwitchTrigger = null;
+        _switchTilesFastReady = false;
+        _lastVisItemCloneTick = 0;
+        _triggersCompareDiffsIlHook?.Dispose();
+        _triggersCompareDiffsIlHook = null;
+        _spiritExtraDrawResetIlHook?.Dispose();
+        _spiritExtraDrawResetIlHook = null;
+        _spiritWaterColorClampIlHook?.Dispose();
+        _spiritWaterColorClampIlHook = null;
+        _spiritPersistentNpcPreUpdateIlHook?.Dispose();
+        _spiritPersistentNpcPreUpdateIlHook = null;
+        _spiritPersistentNpcActiveRegionIlHook?.Dispose();
+        _spiritPersistentNpcActiveRegionIlHook = null;
+        _spiritUiModifyLayersHook?.Dispose();
+        _spiritUiModifyLayersHook = null;
+        _spiritCompositeDrawHook?.Dispose();
+        _spiritCompositeDrawHook = null;
+        _fargoGlobalBuffHook?.Dispose();
+        _fargoGlobalBuffHook = null;
+        _fargoWorldPreUpdateNpcsIlHook?.Dispose();
+        _fargoWorldPreUpdateNpcsIlHook = null;
+        foreach (ILHook h in FargoMetaballLayerHooks)
+            h.Dispose();
+        FargoMetaballLayerHooks.Clear();
+        _fargoMutantEyeShouldRenderIlHook?.Dispose();
+        _fargoMutantEyeShouldRenderIlHook = null;
+        RestoreFargoVanillaAiAndDustDetours();
+        RestoreSummonersProjectileAiHook();
+        _summonersProjectileAiExternalHook = null;
+        _modKeybindFullNameIlHook?.Dispose();
+        _modKeybindFullNameIlHook = null;
+        _getKeybindMod = null;
+        _getKeybindName = null;
+        ModKeybindFullNameCache.Clear();
+        foreach (ILHook h in InfoDisplayLoaderIlHooks)
+            h.Dispose();
+        InfoDisplayLoaderIlHooks.Clear();
+        _infoDisplayNameIlHook?.Dispose();
+        _infoDisplayNameIlHook = null;
+        _globalInfoDisplays = null;
+        _callGlobalInfoModifyName = null;
+        _callGlobalInfoModifyValue = null;
+        _callGlobalInfoModifyColor = null;
+        InfoDisplayNameCache.Clear();
+        foreach (ILHook h in FargoParticleGuardIlHooks)
+            h.Dispose();
+        FargoParticleGuardIlHooks.Clear();
+        _clearFargoParticleCheck?.Invoke();
+        _clearFargoParticleCheck = null;
+        _fargoFancySwingsIlHook?.Dispose();
+        _fargoFancySwingsIlHook = null;
+        CachedFargoFancySwings = null;
+        _fargoGlobalNpcPreAiIlHook?.Dispose();
+        _fargoGlobalNpcPreAiIlHook = null;
+        _sinisterIconTick = 0;
+        _sinisterIconAnyAlive = false;
+        _spiritChainPostDrawHook?.Dispose();
+        _spiritChainPostDrawHook = null;
+        _runSpiritChainPostDrawFast = null;
+        _spiritSquarePrimitiveHook?.Dispose();
+        _spiritSquarePrimitiveHook = null;
+        _getSquarePos = null;
+        _getSquareHeight = null;
+        _getSquareLength = null;
+        _getSquareColor = null;
+        _getSquareColorXCoordMod = null;
+        _getSquareRotation = null;
+        _getSquareBottomPosOffset = null;
+        _prismaBuffBoxLayersHook?.Dispose();
+        _prismaBuffBoxLayersHook = null;
+        _prismaBuffBoxDrawMethod = null;
+        PrismaBuffBoxLayerCache.Clear();
+        _fargoPhantasmalVanillaAiDelegate = null;
+        _fargoGolemVanillaAiDelegate = null;
+        _fargoPhantasmalNewDustDelegate = null;
+        _fargoGolemNewDustDelegate = null;
+        _fargoPatreonNewDustDelegate = null;
+        _getPatreonShouldOverrideDust = null;
+        _getPhantasmalShouldOverrideDust = null;
+        _getGolemShouldOverrideDust = null;
+        _spiritHydrothermalHook?.Dispose();
+        _spiritHydrothermalHook = null;
+        RestoreHydrothermalComparer();
+        _getHydrothermalCooldowns = null;
+        _dictComparerField = null;
+        _hydrothermalOrigComparer = null;
+        _hydrothermalOrigComparerCaptured = false;
+        CachedMetaballLayerArrays = null;
+        _fargoBuffCanBeHidden = null;
+        _getFargoHideUnlimitedBuffs = null;
+        _getSpiritUiStates = null;
+        _getSpiritUiStatesCount = null;
+        _getSpiritAutoUiUniqueId = null;
+        _callSpiritAutoUiLayer = null;
+        _getSpiritAutoUiInterface = null;
+        SpiritUiLayerCache.Clear();
+        SpiritUiStatesSnapshot.Clear();
+        _spiritUiCachedCount = -1;
+        _getSpiritCompositeTarget = null;
+        _getEasyTargetValue = null;
+        _getSpiritParticleRenderers = null;
+        _getSpiritCompositeRendererCount = null;
+        _waterSinTime = double.NaN;
+        _cachedTriggerDict = null;
+        _cachedTriggerCount = -1;
+        CachedTriggerKeys.Clear();
+        _spiritSavannaCloudHook?.Dispose();
+        _spiritSavannaCloudHook = null;
+        _spiritOasisBgHook?.Dispose();
+        _spiritOasisBgHook = null;
+        if (_origHookPostDrawRef is not null &&
+            _origVanillaMergeDelegate is not null &&
+            (uint)_origVanillaMergeSlot < (uint)_origHookPostDrawRef.Length)
+        {
+            _origHookPostDrawRef[_origVanillaMergeSlot] = _origVanillaMergeDelegate;
+        }
+        _origHookPostDrawRef = null;
+        _origVanillaMergeSlot = -1;
+        _origVanillaMergeDelegate = null;
+        _spiritDrawMergeDelegate = null;
+        _getOasisBg1 = null;
+        _getOasisBg2 = null;
+        _getOasisAreas = null;
+        _spiritEaseQuadOut = null;
+        _getSpiritTileOffset = null;
+        _spiritDesertBgSlot = -1;
         _fargoMetaballDrawIlHook?.Dispose();
         _fargoMetaballDrawIlHook = null;
         _fargoSkewerRegenIlHook?.Dispose();
@@ -247,8 +657,6 @@ public sealed class FastModCompatSystem : ModSystem
         _slopeCollisionIlHook = null;
         _spiritAmbientSoundHook?.Dispose();
         _spiritAmbientSoundHook = null;
-        _spiritVanillaMergeIlHook?.Dispose();
-        _spiritVanillaMergeIlHook = null;
         _spiritLocustPreDrawIlHook?.Dispose();
         _spiritLocustPreDrawIlHook = null;
         _spiritLocustPostDrawIlHook?.Dispose();
@@ -265,8 +673,6 @@ public sealed class FastModCompatSystem : ModSystem
         _fargoNoSplitIlHook = null;
         _fargoIllegalLootIlHook?.Dispose();
         _fargoIllegalLootIlHook = null;
-        _fargoPhantasmalBoltIlHook?.Dispose();
-        _fargoPhantasmalBoltIlHook = null;
         _fargoProjAiClosureIlHook?.Dispose();
         _fargoProjAiClosureIlHook = null;
         _fargoModifyHitCritIlHook?.Dispose();
@@ -293,14 +699,23 @@ public sealed class FastModCompatSystem : ModSystem
         _getMetaballShouldRender = null;
         _getMetaballDrawLayers = null;
         _pylonCachePlayer = -1;
+        _pylonCacheMinX = int.MinValue;
+        _pylonFullScanMinX = int.MinValue;
+        _pylonFullScanMinY = int.MinValue;
+        _cachedPylonsRef = null;
+        _isPylonTile = null;
         _reusableSlopeFlags = null;
         _reusableFargoProjClosure = null;
+        _reusableFargoNpcClosure = null;
         _reusableMinionListA = null;
         _reusableMinionListB = null;
         _spiritSoundSlots = null;
         SpiritSoundRetryAfterTick.Clear();
         FargoSceneModNpcCache.Clear();
+        FargoMetaballLayerMasks.Clear();
         FargoUiLayerCache.Clear();
+        FargoUiLayerList.Clear();
+        _fargoUiCachedCount = -1;
         _fargoUiDict = null;
         _getFargoLastUiGameTime = null;
         _getFargoUserInterface = null;
@@ -313,9 +728,29 @@ public sealed class FastModCompatSystem : ModSystem
         _getPlayerInstancedOffsets = null;
         CachedFargoNoSplit = null;
         CachedFargoIllegalLootNpcs = null;
-        CachedPhantasmalBolt2Type = -1;
         CachedMinionTargetType = -1;
         _calValExNextCheckTick = 0;
+
+        if (!Main.dedServ)
+        {
+            // Clear Main Thread [ThreadStatic] slots (which may reference other mods' types)
+            // so collectible AssemblyLoadContexts can be reclaimed cleanly on mod reload.
+            Main.QueueMainThreadAction(static () =>
+            {
+                _reusableAtmosList = null;
+                _reusableSlopeFlags = null;
+                _reusableFargoProjClosure = null;
+                _reusableFargoNpcClosure = null;
+                _reusableMinionListA = null;
+                _reusableMinionListB = null;
+                _fargoBufFilteredType = null;
+                _fargoBufFilteredTime = null;
+                _fargoBufDrawType = null;
+                _fargoBufDrawTime = null;
+                _fargoBufBeforeOrig = null;
+                _reusableSquareVertices = null;
+            });
+        }
     }
 
     public override void PostUpdateProjectiles()
@@ -342,12 +777,12 @@ public sealed class FastModCompatSystem : ModSystem
                 return;
 
             _calValExTexturesActiveHook = new Hook(getter, (HookBool)OnCalValExTexturesActive);
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 "[Adamantine] FastModCompat: caching CalValEX.CalPaintOverride.TexturesActive (1s TTL, eliminates per-NPC DateTime.Now).");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] CalValEX hook skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] CalValEX hook skipped: {ex.Message}");
             _calValExTexturesActiveHook?.Dispose();
             _calValExTexturesActiveHook = null;
         }
@@ -402,7 +837,7 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] SceneEffectLoader ILHook skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SceneEffectLoader ILHook skipped: {ex.Message}");
             _sceneEffectIlHook?.Dispose();
             _sceneEffectIlHook = null;
         }
@@ -497,13 +932,13 @@ public sealed class FastModCompatSystem : ModSystem
             HerosModPatchedMethods = patched;
             if (patched > 0)
             {
-                ModContent.GetInstance<Adamantine>().Logger.Info(
+                Adamantine.Instance?.Logger.Info(
                     $"[Adamantine] FastModCompat: batched {patched}/{targets.Length} HEROsMod UI methods (Immediate -> Deferred with safe scissor flush).");
             }
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] HEROsMod UI batch patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] HEROsMod UI batch patch skipped: {ex.Message}");
         }
     }
 
@@ -679,12 +1114,12 @@ public sealed class FastModCompatSystem : ModSystem
             _setFargoMasochistMode = Expression.Lambda<Action<bool>>(Expression.Assign(Expression.Field(null, fMaso), valParam), valParam).Compile();
 
             _fargoWorldPostUpdateHook = new Hook(postUpdate, (HookVoidSelf)OnFargoWorldPostUpdateEverything);
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 "[Adamantine] FastModCompat: replaced FargoWorld.PostUpdateEverything Mod.Call boxing with direct ModeHandler bool reads.");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargoWorld hook skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargoWorld hook skipped: {ex.Message}");
             _fargoWorldPostUpdateHook?.Dispose();
             _fargoWorldPostUpdateHook = null;
         }
@@ -725,12 +1160,12 @@ public sealed class FastModCompatSystem : ModSystem
 
             _spiritSoundSlots = slots;
             _spiritAmbientSoundHook = new Hook(updateSingle, (HookUpdateSingleSound)OnSpiritUpdateSingleSound);
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 "[Adamantine] FastModCompat: guarding SpiritReforged AmbientSounds.UpdateSingleSound (muted skip + retry cooldown).");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] SpiritReforged AmbientSounds hook skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged AmbientSounds hook skipped: {ex.Message}");
             _spiritAmbientSoundHook?.Dispose();
             _spiritAmbientSoundHook = null;
         }
@@ -819,12 +1254,12 @@ public sealed class FastModCompatSystem : ModSystem
                 _slopeCollisionIlHook = null;
                 return;
             }
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 "[Adamantine] FastModCompat: eliminated per-call bool[5] heap alloc in Collision.SlopeCollision (zero trampoline).");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] SlopeCollision IL patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SlopeCollision IL patch skipped: {ex.Message}");
             _slopeCollisionIlHook?.Dispose();
             _slopeCollisionIlHook = null;
         }
@@ -853,15 +1288,61 @@ public sealed class FastModCompatSystem : ModSystem
                 return;
 
             _pylonNearHook = new Hook(mi, (HookIsPlayerNearPylon)OnIsPlayerNearAPylon);
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 "[Adamantine] FastModCompat: replaced TeleportPylonsSystem.IsPlayerNearAPylon LINQ+closure with zero-alloc cached loop.");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] TeleportPylonsSystem hook skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] TeleportPylonsSystem hook skipped: {ex.Message}");
             _pylonNearHook?.Dispose();
             _pylonNearHook = null;
         }
+    }
+
+    internal static void ComputePylonSearchBounds(
+        Point topLeft,
+        Point bottomRight,
+        int rangeX,
+        int rangeY,
+        int maxTilesX,
+        int maxTilesY,
+        out int minX,
+        out int maxX,
+        out int minY,
+        out int maxY)
+    {
+        int maxTx = Math.Max(0, maxTilesX - 1);
+        int maxTy = Math.Max(0, maxTilesY - 1);
+        minX = Utils.Clamp(topLeft.X - rangeX + 1, 0, maxTx);
+        maxX = Utils.Clamp(bottomRight.X + rangeX - 1, 0, maxTx);
+        minY = Utils.Clamp(topLeft.Y - rangeY + 1, 0, maxTy);
+        maxY = Utils.Clamp(bottomRight.Y + rangeY - 2, 0, maxTy);
+    }
+
+    private static bool[] GetPylonTileLookup(int[] pylons)
+    {
+        bool[]? lookup = _isPylonTile;
+        if (lookup is not null && ReferenceEquals(pylons, _cachedPylonsRef))
+            return lookup;
+
+        int maxType = 0;
+        for (int i = 0; i < pylons.Length; i++)
+        {
+            if (pylons[i] > maxType)
+                maxType = pylons[i];
+        }
+
+        lookup = pylons.Length == 0 ? Array.Empty<bool>() : new bool[maxType + 1];
+        for (int i = 0; i < pylons.Length; i++)
+        {
+            int t = pylons[i];
+            if ((uint)t < (uint)lookup.Length)
+                lookup[t] = true;
+        }
+
+        _cachedPylonsRef = pylons;
+        _isPylonTile = lookup;
+        return lookup;
     }
 
     private static bool OnIsPlayerNearAPylon(OrigIsPlayerNearPylon orig, Player player)
@@ -869,29 +1350,101 @@ public sealed class FastModCompatSystem : ModSystem
         if (!AdamantineConfig.MasterEnabled || player is null)
             return orig(player!);
 
-        uint tick = Main.GameUpdateCount;
-        int tx = (int)(player.Center.X * (1f / 16f));
-        int ty = (int)(player.Center.Y * (1f / 16f));
-        if (tick == _pylonCacheTick && player.whoAmI == _pylonCachePlayer && tx == _pylonCacheTileX && ty == _pylonCacheTileY)
-            return _pylonCacheResult;
-
         int[] pylons = Terraria.ID.TileID.Sets.CountsAsPylon;
-        Terraria.DataStructures.TileReachCheckSettings settings = Terraria.DataStructures.TileReachCheckSettings.Pylons;
-        bool near = false;
-        for (int i = 0; i < pylons.Length; i++)
+        if (pylons is null || pylons.Length == 0)
+            return false;
+
+        Point topLeft = player.position.ToTileCoordinates();
+        Point bottomRight = player.BottomRight.ToTileCoordinates();
+        Terraria.DataStructures.TileReachCheckSettings.Pylons.GetRanges(player, out int rangeX, out int rangeY);
+        ComputePylonSearchBounds(
+            topLeft, bottomRight, rangeX, rangeY, Main.maxTilesX, Main.maxTilesY,
+            out int minX, out int maxX, out int minY, out int maxY);
+
+        uint tick = Main.GameUpdateCount;
+        if (tick == _pylonCacheTick &&
+            player.whoAmI == _pylonCachePlayer &&
+            minX == _pylonCacheMinX &&
+            maxX == _pylonCacheMaxX &&
+            minY == _pylonCacheMinY &&
+            maxY == _pylonCacheMaxY)
         {
-            if (player.IsTileTypeInInteractionRange(pylons[i], settings))
+            return _pylonCacheResult;
+        }
+
+        // Check registered TeleportPylonInfo entries first (O(1), typically 0-8 in the entire world).
+        var registered = Main.PylonSystem?.Pylons;
+        if (registered is not null)
+        {
+            int regCount = registered.Count;
+            for (int i = 0; i < regCount; i++)
             {
-                near = true;
-                break;
+                var pos = registered[i].PositionInTiles;
+                // Vanilla/modded pylons occupy ~3x4 tiles starting at PositionInTiles.
+                if (pos.X + 2 >= minX && pos.X <= maxX && pos.Y + 3 >= minY && pos.Y <= maxY)
+                {
+                    _pylonCacheTick = tick;
+                    _pylonCachePlayer = player.whoAmI;
+                    _pylonCacheMinX = minX;
+                    _pylonCacheMaxX = maxX;
+                    _pylonCacheMinY = minY;
+                    _pylonCacheMaxY = maxY;
+                    _pylonCacheResult = true;
+                    return true;
+                }
+            }
+        }
+
+        // Fallback tile scan (covers any custom modded CountsAsPylon tile not registered in PylonSystem.Pylons),
+        // throttled to >= 2 tile movement or every 15 ticks (0.25s) to eliminate ~4500-tile/frame scans.
+        if (tick - _pylonFullScanTick < 15u &&
+            player.whoAmI == _pylonCachePlayer &&
+            Math.Abs((long)minX - _pylonFullScanMinX) < 2 &&
+            Math.Abs((long)minY - _pylonFullScanMinY) < 2)
+        {
+            _pylonCacheTick = tick;
+            _pylonCacheMinX = minX;
+            _pylonCacheMaxX = maxX;
+            _pylonCacheMinY = minY;
+            _pylonCacheMaxY = maxY;
+            _pylonCacheResult = _pylonFullScanResult;
+            return _pylonFullScanResult;
+        }
+
+        // Single-pass column-major scan over the interaction rect (matches Player.IsTileTypeInInteractionRange IL)
+        // instead of repeating the full ~90x50 tile scan once per pylon type.
+        bool[] isPylon = GetPylonTileLookup(pylons);
+        int isPylonLen = isPylon.Length;
+        bool near = false;
+        Tilemap tiles = Main.tile;
+        for (int x = minX; x <= maxX && !near; x++)
+        {
+            for (int y = minY; y <= maxY; y++)
+            {
+                Tile t = tiles[x, y];
+                if (t != null && t.HasTile)
+                {
+                    int tt = t.TileType;
+                    if ((uint)tt < (uint)isPylonLen && isPylon[tt])
+                    {
+                        near = true;
+                        break;
+                    }
+                }
             }
         }
 
         _pylonCacheTick = tick;
+        _pylonFullScanTick = tick;
         _pylonCachePlayer = player.whoAmI;
-        _pylonCacheTileX = tx;
-        _pylonCacheTileY = ty;
+        _pylonCacheMinX = minX;
+        _pylonCacheMaxX = maxX;
+        _pylonCacheMinY = minY;
+        _pylonCacheMaxY = maxY;
+        _pylonFullScanMinX = minX;
+        _pylonFullScanMinY = minY;
         _pylonCacheResult = near;
+        _pylonFullScanResult = near;
         return near;
     }
 
@@ -916,12 +1469,12 @@ public sealed class FastModCompatSystem : ModSystem
 
             _getFargoMaxPotions = (Func<int>)Delegate.CreateDelegate(typeof(Func<int>), getMaxPotions);
             _fargoPotionBagHook = new Hook(tryApply3, (HookPotionBagTryApply)OnFargoPotionBagTryApply);
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 "[Adamantine] FastModCompat: guarded Fargowiltas PotionBagSystem.TryApplyBuff against air/under-threshold new Item() allocations.");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] Fargo PotionBagSystem hook skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Fargo PotionBagSystem hook skipped: {ex.Message}");
             _fargoPotionBagHook?.Dispose();
             _fargoPotionBagHook = null;
         }
@@ -965,7 +1518,7 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls NoSplit patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls NoSplit patch skipped: {ex.Message}");
             _fargoNoSplitIlHook?.Dispose();
             _fargoNoSplitIlHook = null;
         }
@@ -986,58 +1539,23 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls IllegalLoot patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls IllegalLoot patch skipped: {ex.Message}");
             _fargoIllegalLootIlHook?.Dispose();
             _fargoIllegalLootIlHook = null;
         }
 
-        // 3. PhantasmalBolt2.VanillaAI_Detour(): calls ModContent.ProjectileType<PhantasmalBolt2>() on every projectile AI tick.
-        try
-        {
-            MethodInfo? pbVanillaAi = asm.GetType("FargowiltasSouls.Content.Projectiles.Eternity.Bosses.MoonLord.PhantasmalBolt2")
-                ?.GetMethod("VanillaAI_Detour", sflags);
-            FieldInfo? fPbType = typeof(FastModCompatSystem).GetField(nameof(CachedPhantasmalBolt2Type), sflags);
-            if (pbVanillaAi is not null && fPbType is not null)
-            {
-                bool ok = false;
-                _fargoPhantasmalBoltIlHook = new ILHook(pbVanillaAi, il =>
-                {
-                    var instrs = il.Instrs;
-                    for (int i = 0; i < instrs.Count; i++)
-                    {
-                        if (instrs[i].OpCode == OpCodes.Call &&
-                            instrs[i].Operand is MethodReference mr &&
-                            mr.Name == "ProjectileType" &&
-                            mr.FullName.Contains("PhantasmalBolt2"))
-                        {
-                            instrs[i].OpCode = OpCodes.Ldsfld;
-                            instrs[i].Operand = il.Import(fPbType);
-                            ok = true;
-                            break;
-                        }
-                    }
-                });
-                if (!ok) { _fargoPhantasmalBoltIlHook.Dispose(); _fargoPhantasmalBoltIlHook = null; }
-            }
-        }
-        catch (Exception ex)
-        {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls PhantasmalBolt2 patch skipped: {ex.Message}");
-            _fargoPhantasmalBoltIlHook?.Dispose();
-            _fargoPhantasmalBoltIlHook = null;
-        }
+        // 3. PhantasmalBolt2.VanillaAI_Detour left unpatched intentionally:
+        //    wrapping a 33-instr per-projectile detour in ILHook added MonoMod SyncProxy+DMD overhead (0.81% -> 1.75% CPU).
 
-        // 4. FargoSoulsGlobalProjectile.AI: allocates <>c__DisplayClass66_0 unconditionally every tick
-        //    (10.10% of all GC allocs in post-Round-3 trace). Closure never escapes AI().
+        // 4. FargoSoulsGlobalProjectile.AI: allocates <>c__DisplayClass*_0 unconditionally every tick
+        //    (10.10% of all GC allocs in trace). Resolve nested display-class dynamically so mod updates
+        //    (e.g. v2.0.0.15 DisplayClass66_0 -> v2.0.0.17 DisplayClass68_0) never break matching.
         try
         {
             Type? gpType = asm.GetType("FargowiltasSouls.Content.Projectiles.FargoSoulsGlobalProjectile");
             MethodInfo? gpAi = gpType?.GetMethod("AI", BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(Projectile) }, null);
-            Type? dispType = gpType?.GetNestedType("<>c__DisplayClass66_0", BindingFlags.NonPublic);
-            MethodInfo? getClosure = dispType is not null
-                ? typeof(FastModCompatSystem).GetMethod(nameof(GetReusableFargoProjClosure), sflags)?.MakeGenericMethod(dispType)
-                : null;
-            if (gpAi is not null && dispType is not null && getClosure is not null)
+            MethodInfo? getClosureGen = typeof(FastModCompatSystem).GetMethod(nameof(GetReusableFargoProjClosure), sflags);
+            if (gpType is not null && gpAi is not null && getClosureGen is not null)
             {
                 bool ok = false;
                 _fargoProjAiClosureIlHook = new ILHook(gpAi, il =>
@@ -1047,11 +1565,16 @@ public sealed class FastModCompatSystem : ModSystem
                         instrs[0].OpCode == OpCodes.Newobj &&
                         instrs[0].Operand is MethodReference mr &&
                         mr.Name == ".ctor" &&
-                        mr.DeclaringType.Name == "<>c__DisplayClass66_0")
+                        mr.DeclaringType.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal))
                     {
-                        instrs[0].OpCode = OpCodes.Call;
-                        instrs[0].Operand = il.Import(getClosure);
-                        ok = true;
+                        Type? dispType = gpType.GetNestedType(mr.DeclaringType.Name, BindingFlags.NonPublic);
+                        if (dispType is not null && dispType.GetConstructor(Type.EmptyTypes) is not null)
+                        {
+                            MethodInfo getClosure = getClosureGen.MakeGenericMethod(dispType);
+                            instrs[0].OpCode = OpCodes.Call;
+                            instrs[0].Operand = il.Import(getClosure);
+                            ok = true;
+                        }
                     }
                 });
                 if (!ok) { _fargoProjAiClosureIlHook.Dispose(); _fargoProjAiClosureIlHook = null; }
@@ -1059,7 +1582,7 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls GlobalProj.AI closure patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls GlobalProj.AI closure patch skipped: {ex.Message}");
             _fargoProjAiClosureIlHook?.Dispose();
             _fargoProjAiClosureIlHook = null;
         }
@@ -1128,7 +1651,7 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls ModifyHitNPCBoth patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls ModifyHitNPCBoth patch skipped: {ex.Message}");
             _fargoModifyHitCritIlHook?.Dispose();
             _fargoModifyHitCritIlHook = null;
             _getCritOverride = null;
@@ -1148,7 +1671,7 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls SearchForNPC patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls SearchForNPC patch skipped: {ex.Message}");
             _fargoSearchForNpcHook?.Dispose();
             _fargoSearchForNpcHook = null;
             _fargoSceneNearby = null;
@@ -1206,7 +1729,7 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls MetaballSystem patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls MetaballSystem patch skipped: {ex.Message}");
             _fargoMetaballDrawIlHook?.Dispose();
             _fargoMetaballDrawIlHook = null;
             _fargoMetaballsList = null;
@@ -1227,7 +1750,7 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls GetModNPC patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls GetModNPC patch skipped: {ex.Message}");
             _fargoGetModNpcHook?.Dispose();
             _fargoGetModNpcHook = null;
         }
@@ -1259,19 +1782,19 @@ public sealed class FastModCompatSystem : ModSystem
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargowiltasSouls SkewerDebuff patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls SkewerDebuff patch skipped: {ex.Message}");
             _fargoSkewerRegenIlHook?.Dispose();
             _fargoSkewerRegenIlHook = null;
         }
 
-        if (_fargoNoSplitIlHook is not null || _fargoIllegalLootIlHook is not null || _fargoPhantasmalBoltIlHook is not null ||
+        if (_fargoNoSplitIlHook is not null || _fargoIllegalLootIlHook is not null ||
             _fargoProjAiClosureIlHook is not null || _fargoModifyHitCritIlHook is not null ||
             _fargoSearchForNpcHook is not null || _fargoMetaballDrawIlHook is not null ||
             _fargoGetModNpcHook is not null || _fargoSkewerRegenIlHook is not null)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 $"[Adamantine] FastModCompat: FargowiltasSouls patches active " +
-                $"(NoSplit={FargoNoSplitCached}, IllegalLoot={FargoIllegalLootCached}, PhantasmalBolt2={FargoPhantasmalCached}, " +
+                $"(NoSplit={FargoNoSplitCached}, IllegalLoot={FargoIllegalLootCached}, " +
                 $"ProjClosure={FargoProjClosureReuseActive}, CritFast={FargoModifyHitCritFastActive}, " +
                 $"SearchNPC={FargoSearchNpcFastActive}, Metaball={FargoMetaballFastActive}, " +
                 $"GetModNPC={_fargoGetModNpcHook is not null}, Skewer={_fargoSkewerRegenIlHook is not null}).");
@@ -1293,6 +1816,2476 @@ public sealed class FastModCompatSystem : ModSystem
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T GetReusableFargoNpcClosure<T>() where T : class, new()
+    {
+        if (!AdamantineConfig.MasterEnabled)
+            return new T();
+
+        if (_reusableFargoNpcClosure is T existing)
+            return existing;
+
+        var created = new T();
+        _reusableFargoNpcClosure = created;
+        return created;
+    }
+
+    private static void TryPatchEquipLoaderCache()
+    {
+        try
+        {
+            MethodInfo? getEquip = typeof(EquipLoader).GetMethod(
+                nameof(EquipLoader.GetEquipTexture),
+                BindingFlags.Static | BindingFlags.Public,
+                null,
+                new[] { typeof(Mod), typeof(string), typeof(EquipType) },
+                null);
+            if (getEquip is null)
+                return;
+
+            _equipTextureHook = new Hook(getEquip, (HookGetEquipTexture)OnGetEquipTexture);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: caching EquipLoader.GetEquipTexture (zero Tuple<string, EquipType> alloc/boxing).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] EquipLoader cache hook skipped: {ex.Message}");
+            _equipTextureHook?.Dispose();
+            _equipTextureHook = null;
+        }
+    }
+
+    private static EquipTexture? OnGetEquipTexture(OrigGetEquipTexture orig, Mod mod, string name, EquipType type)
+    {
+        if (!AdamantineConfig.MasterEnabled || !_equipCacheReady || mod is null || name is null)
+            return orig(mod!, name!, type);
+
+        var key = new EquipCacheKey(mod, name, type);
+        if (EquipTextureCache.TryGetValue(key, out EquipTexture? cached))
+            return cached;
+
+        EquipTexture? resolved = orig(mod, name, type);
+        EquipTextureCache[key] = resolved;
+        return resolved;
+    }
+
+    private static void TryPatchPlayerDrawLayerResetVisibility()
+    {
+        try
+        {
+            MethodInfo? resetVis = typeof(PlayerDrawLayer).GetMethod(
+                "ResetVisibility",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(Terraria.DataStructures.PlayerDrawSet) },
+                null);
+            if (resetVis is null)
+                return;
+
+            bool ok = false;
+            _playerDrawResetVisIlHook = new ILHook(resetVis, il => ok = PatchPlayerDrawLayerResetVisibility(il));
+            if (!ok)
+            {
+                _playerDrawResetVisIlHook.Dispose();
+                _playerDrawResetVisIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: eliminated 2x boxed IEnumerator allocs in PlayerDrawLayer.ResetVisibility (indexed loop).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] PlayerDrawLayer.ResetVisibility patch skipped: {ex.Message}");
+            _playerDrawResetVisIlHook?.Dispose();
+            _playerDrawResetVisIlHook = null;
+        }
+    }
+
+    internal static bool PatchPlayerDrawLayerResetVisibility(ILContext il)
+    {
+        var instrs = il.Instrs;
+        if (instrs.Count != 42 ||
+            instrs[1].Operand is not MethodReference mGetBefore || mGetBefore.Name != "get_ChildrenBefore" ||
+            instrs[8].Operand is not MethodReference mResetVis || mResetVis.Name != "ResetVisibility" ||
+            instrs[21].Operand is not MethodReference mGetDefVis || mGetDefVis.Name != "GetDefaultVisibility" ||
+            instrs[22].Operand is not MethodReference mSetVis || mSetVis.Name != "set_Visible" ||
+            instrs[24].Operand is not MethodReference mGetAfter || mGetAfter.Name != "get_ChildrenAfter")
+        {
+            return false;
+        }
+
+        MethodInfo? getCountMi = typeof(IReadOnlyCollection<PlayerDrawLayer>).GetProperty("Count")?.GetMethod;
+        MethodInfo? getItemMi = typeof(IReadOnlyList<PlayerDrawLayer>).GetProperty("Item")?.GetMethod;
+        if (getCountMi is null || getItemMi is null)
+            return false;
+
+        MethodReference mGetCount = il.Import(getCountMi);
+        MethodReference mGetItem = il.Import(getItemMi);
+
+        var body = il.Body;
+        body.Instructions.Clear();
+        body.ExceptionHandlers.Clear();
+        body.Variables.Clear();
+
+        var vList = new VariableDefinition(il.Import(typeof(IReadOnlyList<PlayerDrawLayer>)));
+        var vIdx = new VariableDefinition(il.Import(typeof(int)));
+        var vCount = new VariableDefinition(il.Import(typeof(int)));
+        body.Variables.Add(vList);
+        body.Variables.Add(vIdx);
+        body.Variables.Add(vCount);
+        body.InitLocals = true;
+
+        var p = body.GetILProcessor();
+        void EmitLoop(MethodReference getter)
+        {
+            var loopCond = p.Create(OpCodes.Ldloc_1);
+            var loopBody = p.Create(OpCodes.Ldloc_0);
+
+            p.Emit(OpCodes.Ldarg_0);
+            p.Emit(OpCodes.Call, getter);
+            p.Emit(OpCodes.Stloc_0);
+            p.Emit(OpCodes.Ldloc_0);
+            p.Emit(OpCodes.Callvirt, mGetCount);
+            p.Emit(OpCodes.Stloc_2);
+            p.Emit(OpCodes.Ldc_I4_0);
+            p.Emit(OpCodes.Stloc_1);
+            p.Emit(OpCodes.Br_S, loopCond);
+
+            p.Append(loopBody);
+            p.Emit(OpCodes.Ldloc_1);
+            p.Emit(OpCodes.Callvirt, mGetItem);
+            p.Emit(OpCodes.Ldarg_1);
+            p.Emit(OpCodes.Callvirt, mResetVis);
+            p.Emit(OpCodes.Ldloc_1);
+            p.Emit(OpCodes.Ldc_I4_1);
+            p.Emit(OpCodes.Add);
+            p.Emit(OpCodes.Stloc_1);
+
+            p.Append(loopCond);
+            p.Emit(OpCodes.Ldloc_2);
+            p.Emit(OpCodes.Blt_S, loopBody);
+        }
+
+        EmitLoop(mGetBefore);
+        p.Emit(OpCodes.Ldarg_0);
+        p.Emit(OpCodes.Ldarg_0);
+        p.Emit(OpCodes.Ldarg_1);
+        p.Emit(OpCodes.Callvirt, mGetDefVis);
+        p.Emit(OpCodes.Call, mSetVis);
+        EmitLoop(mGetAfter);
+        p.Emit(OpCodes.Ret);
+        body.MaxStackSize = 3;
+        return true;
+    }
+
+    private static void TryPatchFargoAdjTiles()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("Fargowiltas", out Mod? fargo) || fargo.Code is null)
+                return;
+
+            MethodInfo? adj = fargo.Code.GetType("Fargowiltas.Content.Items.Tiles.FargoGlobalTile")
+                ?.GetMethod("AdjTiles", BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int) }, null);
+            FieldInfo? fCached = typeof(FastModCompatSystem).GetField(nameof(CachedFargoAdj283), BindingFlags.Static | BindingFlags.Public);
+            if (adj is null || fCached is null)
+                return;
+
+            bool ok = false;
+            _fargoAdjTilesIlHook = new ILHook(adj, il =>
+            {
+                var instrs = il.Instrs;
+                if (instrs.Count == 18 &&
+                    instrs[1].MatchLdcI4(283) &&
+                    instrs[3].MatchLdcI4(2) &&
+                    instrs[4].OpCode == OpCodes.Newarr &&
+                    instrs[13].OpCode == OpCodes.Ret)
+                {
+                    instrs[3].OpCode = OpCodes.Ldsfld;
+                    instrs[3].Operand = il.Import(fCached);
+                    for (int k = 4; k <= 12; k++)
+                    {
+                        instrs[k].OpCode = OpCodes.Nop;
+                        instrs[k].Operand = null;
+                    }
+                    ok = true;
+                }
+            });
+            if (!ok)
+            {
+                _fargoAdjTilesIlHook.Dispose();
+                _fargoAdjTilesIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: cached FargoGlobalTile.AdjTiles(283) array (0 B/tick).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Fargowiltas AdjTiles patch skipped: {ex.Message}");
+            _fargoAdjTilesIlHook?.Dispose();
+            _fargoAdjTilesIlHook = null;
+        }
+    }
+
+    private static void TryPatchSpiritExtraDrawReset()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            Type? edpType = spirit.Code.GetType("SpiritReforged.Common.PlayerCommon.ExtraDrawOnPlayer");
+            FieldInfo? drawDictField = edpType?.GetField("DrawDict", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? resetEff = edpType?.GetMethod("ResetEffects", BindingFlags.Instance | BindingFlags.Public);
+            if (edpType is null || drawDictField is null || resetEff is null || !drawDictField.FieldType.IsGenericType)
+                return;
+
+            Type[] genArgs = drawDictField.FieldType.GetGenericArguments();
+            if (genArgs.Length != 2)
+                return;
+            Type kvpType = typeof(KeyValuePair<,>).MakeGenericType(genArgs);
+            MethodInfo? clearMi = typeof(ICollection<>).MakeGenericType(kvpType).GetMethod("Clear", Type.EmptyTypes);
+            if (clearMi is null)
+                return;
+
+            bool ok = false;
+            _spiritExtraDrawResetIlHook = new ILHook(resetEff, il =>
+            {
+                var instrs = il.Instrs;
+                if (instrs.Count != 4 || instrs[1].OpCode != OpCodes.Newobj || instrs[2].OpCode != OpCodes.Stfld)
+                    return;
+
+                var c = new ILCursor(il);
+                ILLabel allocLabel = c.DefineLabel();
+                allocLabel.Target = instrs[0];
+                ILLabel isNullLabel = c.DefineLabel();
+
+                c.Emit(OpCodes.Ldarg_0);
+                c.Emit(OpCodes.Ldfld, il.Import(drawDictField));
+                c.Emit(OpCodes.Dup);
+                c.Emit(OpCodes.Brfalse_S, isNullLabel);
+                c.Emit(OpCodes.Callvirt, il.Import(clearMi));
+                c.Emit(OpCodes.Ret);
+
+                c.MarkLabel(isNullLabel);
+                c.Emit(OpCodes.Pop);
+                c.Emit(OpCodes.Br_S, allocLabel);
+                ok = true;
+            });
+            if (!ok)
+            {
+                _spiritExtraDrawResetIlHook.Dispose();
+                _spiritExtraDrawResetIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: reusing SpiritReforged ExtraDrawOnPlayer.DrawDict in ResetEffects (0 B/tick).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged ExtraDrawOnPlayer patch skipped: {ex.Message}");
+            _spiritExtraDrawResetIlHook?.Dispose();
+            _spiritExtraDrawResetIlHook = null;
+        }
+    }
+
+    private static void TryPatchPlayerDrawLayerDrawWithTransform()
+    {
+        try
+        {
+            MethodInfo? m = typeof(PlayerDrawLayer).GetMethod(
+                "DrawWithTransformationAndChildren",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(Terraria.DataStructures.PlayerDrawSet).MakeByRefType() },
+                null);
+            if (m is null)
+                return;
+
+            bool ok = false;
+            _playerDrawWithTransformIlHook = new ILHook(m, il => ok = PatchPlayerDrawLayerDrawWithTransform(il));
+            if (!ok)
+            {
+                _playerDrawWithTransformIlHook.Dispose();
+                _playerDrawWithTransformIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: eliminated 2x boxed IEnumerator allocs in PlayerDrawLayer.DrawWithTransformationAndChildren (indexed loop).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] PlayerDrawLayer.DrawWithTransformationAndChildren skipped: {ex.Message}");
+            _playerDrawWithTransformIlHook?.Dispose();
+            _playerDrawWithTransformIlHook = null;
+        }
+    }
+
+    internal static bool PatchPlayerDrawLayerDrawWithTransform(ILContext il)
+    {
+        var instrs = il.Instrs;
+        if (instrs.Count < 58 ||
+            instrs[1].Operand is not MethodReference mGetVisible || mGetVisible.Name != "get_Visible" ||
+            instrs[5].Operand is not MethodReference mGetTransform || mGetTransform.Name != "get_Transform" ||
+            instrs[11].Operand is not MethodReference mPreRec || mPreRec.Name != "PreDrawRecursive" ||
+            instrs[13].Operand is not MethodReference mGetBefore || mGetBefore.Name != "get_ChildrenBefore" ||
+            instrs[20].Operand is not MethodReference mRecurse || mRecurse.Name != "DrawWithTransformationAndChildren" ||
+            instrs[32].Operand is not MethodReference mDraw || mDraw.Name != "Draw" ||
+            instrs[34].Operand is not MethodReference mGetAfter || mGetAfter.Name != "get_ChildrenAfter")
+        {
+            return false;
+        }
+
+        MethodReference? mPostRec = null;
+        for (int i = 51; i < instrs.Count; i++)
+        {
+            if (instrs[i].Operand is MethodReference mr && mr.Name == "PostDrawRecursive")
+            {
+                mPostRec = mr;
+                break;
+            }
+        }
+        if (mPostRec is null)
+            return false;
+
+        MethodInfo? getCountMi = typeof(IReadOnlyCollection<PlayerDrawLayer>).GetProperty("Count")?.GetMethod;
+        MethodInfo? getItemMi = typeof(IReadOnlyList<PlayerDrawLayer>).GetProperty("Item")?.GetMethod;
+        if (getCountMi is null || getItemMi is null)
+            return false;
+
+        MethodReference mGetCount = il.Import(getCountMi);
+        MethodReference mGetItem = il.Import(getItemMi);
+
+        var body = il.Body;
+        body.Instructions.Clear();
+        body.ExceptionHandlers.Clear();
+        body.Variables.Clear();
+        body.Variables.Add(new VariableDefinition(il.Import(typeof(IReadOnlyList<PlayerDrawLayer>))));
+        body.Variables.Add(new VariableDefinition(il.Import(typeof(int))));
+        body.Variables.Add(new VariableDefinition(il.Import(typeof(int))));
+        body.InitLocals = true;
+
+        var p = body.GetILProcessor();
+        var afterPre = p.Create(OpCodes.Nop);
+        var skipPre = p.Create(OpCodes.Pop);
+        var afterPost = p.Create(OpCodes.Ret);
+        var skipPost = p.Create(OpCodes.Pop);
+
+        // if (!Visible) return;
+        var startPre = p.Create(OpCodes.Ldarg_0);
+        p.Emit(OpCodes.Ldarg_0);
+        p.Emit(OpCodes.Call, mGetVisible);
+        p.Emit(OpCodes.Brtrue_S, startPre);
+        p.Emit(OpCodes.Ret);
+
+        // Transform?.PreDrawRecursive(ref drawInfo);
+        p.Append(startPre);
+        p.Emit(OpCodes.Callvirt, mGetTransform);
+        p.Emit(OpCodes.Dup);
+        var callPre = p.Create(OpCodes.Ldarg_1);
+        p.Emit(OpCodes.Brtrue_S, callPre);
+        p.Append(skipPre);
+        p.Emit(OpCodes.Br_S, afterPre);
+        p.Append(callPre);
+        p.Emit(OpCodes.Call, mPreRec);
+        p.Append(afterPre);
+
+        void EmitLoop(MethodReference getter)
+        {
+            var loopCond = p.Create(OpCodes.Ldloc_1);
+            var loopBody = p.Create(OpCodes.Ldloc_0);
+            p.Emit(OpCodes.Ldarg_0);
+            p.Emit(OpCodes.Call, getter);
+            p.Emit(OpCodes.Stloc_0);
+            p.Emit(OpCodes.Ldloc_0);
+            p.Emit(OpCodes.Callvirt, mGetCount);
+            p.Emit(OpCodes.Stloc_2);
+            p.Emit(OpCodes.Ldc_I4_0);
+            p.Emit(OpCodes.Stloc_1);
+            p.Emit(OpCodes.Br_S, loopCond);
+
+            p.Append(loopBody);
+            p.Emit(OpCodes.Ldloc_1);
+            p.Emit(OpCodes.Callvirt, mGetItem);
+            p.Emit(OpCodes.Ldarg_1);
+            p.Emit(OpCodes.Callvirt, mRecurse);
+            p.Emit(OpCodes.Ldloc_1);
+            p.Emit(OpCodes.Ldc_I4_1);
+            p.Emit(OpCodes.Add);
+            p.Emit(OpCodes.Stloc_1);
+
+            p.Append(loopCond);
+            p.Emit(OpCodes.Ldloc_2);
+            p.Emit(OpCodes.Blt_S, loopBody);
+        }
+
+        EmitLoop(mGetBefore);
+        p.Emit(OpCodes.Ldarg_0);
+        p.Emit(OpCodes.Ldarg_1);
+        p.Emit(OpCodes.Callvirt, mDraw);
+        EmitLoop(mGetAfter);
+
+        // Transform?.PostDrawRecursive(ref drawInfo);
+        p.Emit(OpCodes.Ldarg_0);
+        p.Emit(OpCodes.Callvirt, mGetTransform);
+        p.Emit(OpCodes.Dup);
+        var callPost = p.Create(OpCodes.Ldarg_1);
+        p.Emit(OpCodes.Brtrue_S, callPost);
+        p.Append(skipPost);
+        p.Emit(OpCodes.Br_S, afterPost);
+        p.Append(callPost);
+        p.Emit(OpCodes.Call, mPostRec);
+        p.Append(afterPost);
+        return true;
+    }
+
+    private static void TryPatchPlayerResetDamageClassData()
+    {
+        try
+        {
+            MethodInfo? m = typeof(Player).GetMethod("ResetDamageClassData", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            MethodInfo? helper = typeof(FastModCompatSystem).GetMethod(nameof(ResetDamageClassDataFast), BindingFlags.Static | BindingFlags.Public);
+            if (m is null || helper is null)
+                return;
+
+            bool ok = false;
+            _playerResetDamageClassIlHook = new ILHook(m, il =>
+            {
+                if (il.Instrs.Count < 10)
+                    return;
+                il.Body.Instructions.Clear();
+                il.Body.ExceptionHandlers.Clear();
+                il.Body.Variables.Clear();
+                var p = il.Body.GetILProcessor();
+                p.Emit(OpCodes.Ldarg_0);
+                p.Emit(OpCodes.Call, il.Import(helper));
+                p.Emit(OpCodes.Ret);
+                ok = true;
+            });
+            if (!ok)
+            {
+                _playerResetDamageClassIlHook.Dispose();
+                _playerResetDamageClassIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: reusing Player.damageData array & elements in ResetDamageClassData (0 B/tick).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Player.ResetDamageClassData patch skipped: {ex.Message}");
+            _playerResetDamageClassIlHook?.Dispose();
+            _playerResetDamageClassIlHook = null;
+        }
+    }
+
+    private static void TryPatchPlayerItemCloneFast()
+    {
+        try
+        {
+            MethodInfo? mDrop = typeof(Player).GetMethod("dropItemCheck", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            MethodInfo? mSync58 = typeof(FastModCompatSystem).GetMethod(nameof(SyncMouseSlot58), BindingFlags.Static | BindingFlags.Public);
+            if (mDrop is not null && mSync58 is not null)
+            {
+                bool ok = false;
+                _playerDropItemCloneIlHook = new ILHook(mDrop, il =>
+                {
+                    var ins = il.Instrs;
+                    for (int i = 0; i + 5 < ins.Count; i++)
+                    {
+                        if (ins[i].OpCode == OpCodes.Ldarg_0 &&
+                            ins[i + 1].MatchLdfld("Terraria.Player", "inventory") &&
+                            ins[i + 2].MatchLdcI4(58) &&
+                            ins[i + 3].MatchLdsfld("Terraria.Main", "mouseItem") &&
+                            ins[i + 4].OpCode == OpCodes.Callvirt &&
+                            ins[i + 4].Operand is MethodReference mr &&
+                            mr.Name == "Clone" &&
+                            ins[i + 5].OpCode == OpCodes.Stelem_Ref)
+                        {
+                            ins[i + 1].OpCode = OpCodes.Call;
+                            ins[i + 1].Operand = il.Import(mSync58);
+                            for (int k = 2; k <= 5; k++)
+                            {
+                                ins[i + k].OpCode = OpCodes.Nop;
+                                ins[i + k].Operand = null;
+                            }
+                            ok = true;
+                            return;
+                        }
+                    }
+                });
+                if (!ok)
+                {
+                    _playerDropItemCloneIlHook.Dispose();
+                    _playerDropItemCloneIlHook = null;
+                }
+            }
+
+            MethodInfo? mCheck = typeof(Player).GetMethod("ItemCheckWrapped", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? mSyncVis = typeof(FastModCompatSystem).GetMethod(nameof(SyncLastVisualizedItem), BindingFlags.Static | BindingFlags.Public);
+            if (mCheck is not null && mSyncVis is not null)
+            {
+                bool ok = false;
+                _playerItemCheckCloneIlHook = new ILHook(mCheck, il =>
+                {
+                    var ins = il.Instrs;
+                    for (int i = 0; i + 4 < ins.Count; i++)
+                    {
+                        if (ins[i].OpCode == OpCodes.Ldarg_0 &&
+                            ins[i + 1].OpCode == OpCodes.Ldarg_0 &&
+                            ins[i + 2].OpCode == OpCodes.Call &&
+                            ins[i + 2].Operand is MethodReference mrHeld &&
+                            mrHeld.Name == "get_HeldItem" &&
+                            ins[i + 3].OpCode == OpCodes.Callvirt &&
+                            ins[i + 3].Operand is MethodReference mrClone &&
+                            mrClone.Name == "Clone" &&
+                            ins[i + 4].MatchStfld("Terraria.Player", "lastVisualizedSelectedItem"))
+                        {
+                            ins[i + 1].OpCode = OpCodes.Call;
+                            ins[i + 1].Operand = il.Import(mSyncVis);
+                            for (int k = 2; k <= 4; k++)
+                            {
+                                ins[i + k].OpCode = OpCodes.Nop;
+                                ins[i + k].Operand = null;
+                            }
+                            ok = true;
+                            return;
+                        }
+                    }
+                });
+                if (!ok)
+                {
+                    _playerItemCheckCloneIlHook.Dispose();
+                    _playerItemCheckCloneIlHook = null;
+                }
+            }
+
+            if (_playerDropItemCloneIlHook is not null || _playerItemCheckCloneIlHook is not null)
+            {
+                Adamantine.Instance?.Logger.Info(
+                    $"[Adamantine] FastModCompat: skipped redundant Player Item.Clone() (dropItemCheck={_playerDropItemCloneIlHook is not null}, ItemCheckWrapped={_playerItemCheckCloneIlHook is not null}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Player Item.Clone fast-path skipped: {ex.Message}");
+            _playerDropItemCloneIlHook?.Dispose();
+            _playerDropItemCloneIlHook = null;
+            _playerItemCheckCloneIlHook?.Dispose();
+            _playerItemCheckCloneIlHook = null;
+        }
+    }
+
+    public static void SyncMouseSlot58(Player player)
+    {
+        Item mouse = Main.mouseItem;
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            player.inventory[58] = mouse.Clone();
+            return;
+        }
+
+        Item? slot = player.inventory[58];
+        if (mouse.type == 0 && mouse.stack == 0 && slot is not null && slot.type == 0 && slot.stack == 0)
+            return;
+        if (mouse.IsAir && slot is not null && !ReferenceEquals(slot, mouse))
+        {
+            slot.TurnToAir();
+            return;
+        }
+        player.inventory[58] = mouse.Clone();
+    }
+
+    public static void SyncLastVisualizedItem(Player player)
+    {
+        Item held = player.HeldItem;
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            player.lastVisualizedSelectedItem = held.Clone();
+            return;
+        }
+
+        Item? last = player.lastVisualizedSelectedItem;
+        if (last is not null && held is not null)
+        {
+            if (held.type == 0 && last.type == 0 && held.stack == 0 && last.stack == 0)
+                return;
+
+            uint tick = Main.GameUpdateCount;
+            if (player.whoAmI == Main.myPlayer &&
+                held.type == last.type &&
+                held.stack == last.stack &&
+                held.prefix == last.prefix &&
+                held.favorited == last.favorited &&
+                held.newAndShiny == last.newAndShiny &&
+                held.color == last.color &&
+                held.ModItem is null &&
+                last.ModItem is null &&
+                tick >= _lastVisItemCloneTick &&
+                (tick - _lastVisItemCloneTick) < 15)
+            {
+                return;
+            }
+            if (player.whoAmI == Main.myPlayer)
+                _lastVisItemCloneTick = tick;
+        }
+        player.lastVisualizedSelectedItem = held!.Clone();
+    }
+
+    private static void TryPatchProjectileLavaWetFusion()
+    {
+        try
+        {
+            MethodInfo? mUpdate = typeof(Projectile).GetMethod("Update", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(int) }, null);
+            MethodInfo? mFused = typeof(FastModCompatSystem).GetMethod(nameof(CheckLavaAndWetFast), BindingFlags.Static | BindingFlags.Public);
+            if (mUpdate is null || mFused is null)
+                return;
+
+            bool ok = false;
+            _projLavaWetIlHook = new ILHook(mUpdate, il =>
+            {
+                var ins = il.Instrs;
+                for (int i = 0; i + 15 < ins.Count; i++)
+                {
+                    if (ins[i].OpCode == OpCodes.Ldarg_0 &&
+                        ins[i + 1].MatchLdfld("Terraria.Entity", "position") &&
+                        ins[i + 2].OpCode == OpCodes.Ldarg_0 &&
+                        ins[i + 3].MatchLdfld("Terraria.Entity", "width") &&
+                        ins[i + 4].OpCode == OpCodes.Ldarg_0 &&
+                        ins[i + 5].MatchLdfld("Terraria.Entity", "height") &&
+                        ins[i + 6].OpCode == OpCodes.Call &&
+                        ins[i + 6].Operand is MethodReference mrLava &&
+                        mrLava.Name == "LavaCollision" &&
+                        ins[i + 7].MatchStloc(out int lavaLoc) &&
+                        ins[i + 8].OpCode == OpCodes.Ldarg_0 &&
+                        ins[i + 9].MatchLdfld("Terraria.Entity", "position") &&
+                        ins[i + 10].OpCode == OpCodes.Ldarg_0 &&
+                        ins[i + 11].MatchLdfld("Terraria.Entity", "width") &&
+                        ins[i + 12].OpCode == OpCodes.Ldarg_0 &&
+                        ins[i + 13].MatchLdfld("Terraria.Entity", "height") &&
+                        ins[i + 14].OpCode == OpCodes.Call &&
+                        ins[i + 14].Operand is MethodReference mrWet &&
+                        mrWet.Name == "WetCollision" &&
+                        ins[i + 15].MatchStloc(out int wetLoc))
+                    {
+                        ins[i + 6].OpCode = OpCodes.Ldloca;
+                        ins[i + 6].Operand = il.Body.Variables[wetLoc];
+                        ins[i + 7].OpCode = OpCodes.Call;
+                        ins[i + 7].Operand = il.Import(mFused);
+                        ins[i + 8].OpCode = OpCodes.Stloc;
+                        ins[i + 8].Operand = il.Body.Variables[lavaLoc];
+                        for (int k = 9; k <= 15; k++)
+                        {
+                            ins[i + k].OpCode = OpCodes.Nop;
+                            ins[i + k].Operand = null;
+                        }
+                        ok = true;
+                        return;
+                    }
+                }
+            });
+            if (!ok)
+            {
+                _projLavaWetIlHook.Dispose();
+                _projLavaWetIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: fused single-pass LavaCollision+WetCollision liquid check in Projectile.Update.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Projectile Lava+Wet fusion skipped: {ex.Message}");
+            _projLavaWetIlHook?.Dispose();
+            _projLavaWetIlHook = null;
+        }
+    }
+
+    public static bool CheckLavaAndWetFast(Vector2 position, int width, int height, out bool wet)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            bool l = Collision.LavaCollision(position, width, height);
+            wet = Collision.WetCollision(position, width, height);
+            return l;
+        }
+
+        int maxX = Main.maxTilesX - 1;
+        int maxY = Main.maxTilesY - 1;
+        int x0 = Math.Clamp((int)(position.X / 16f) - 1, 0, maxX);
+        int x1 = Math.Clamp((int)((position.X + width) / 16f) + 2, 0, maxX);
+        int y0 = Math.Clamp((int)(position.Y / 16f) - 1, 0, maxY);
+        int y1 = Math.Clamp((int)((position.Y + height) / 16f) + 2, 0, maxY);
+
+        for (int i = x0; i < x1; i++)
+        {
+            for (int j = y0; j < y1; j++)
+            {
+                if (Main.tile[i, j].LiquidAmount > 0)
+                {
+                    bool lava = Collision.LavaCollision(position, width, height);
+                    wet = Collision.WetCollision(position, width, height);
+                    return lava;
+                }
+            }
+        }
+
+        Collision.honey = false;
+        Collision.shimmer = false;
+        wet = false;
+        return false;
+    }
+
+    private static void TryPatchProjectileSwitchTilesFast()
+    {
+        try
+        {
+            // Safety: fail-closed if HookSwitchTiles is missing or any GlobalTile overrides SwitchTiles.
+            FieldInfo? fHookSwitch = typeof(TileLoader).GetField("HookSwitchTiles", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            if (fHookSwitch?.GetValue(null) is not Array hookArr || hookArr.Length > 0)
+            {
+                Adamantine.Instance?.Logger.Debug($"[Adamantine] SwitchTilesFast skipped: HookSwitchTiles unavailable or non-empty ({(fHookSwitch?.GetValue(null) as Array)?.Length ?? -1}).");
+                return;
+            }
+
+            int tileCount = TileLoader.TileCount;
+            var trigger = new bool[tileCount];
+            int[] plates = Terraria.ID.TileID.Sets.PressurePlate;
+            for (int t = 0; t < tileCount; t++)
+            {
+                if (t == 210 || t == 443 || (t < plates.Length && plates[t] != -1 && plates[t] != -3))
+                    trigger[t] = true;
+            }
+            MethodInfo? baseMt = typeof(ModTile).GetMethod("SwitchTiles");
+            int modTriggers = 0;
+            for (int t = Terraria.ID.TileID.Count; t < tileCount; t++)
+            {
+                ModTile? mt = TileLoader.GetTile(t);
+                if (mt is null || baseMt is null)
+                    continue;
+                MethodInfo? ov = mt.GetType().GetMethod("SwitchTiles", BindingFlags.Instance | BindingFlags.Public);
+                if (ov is not null && ov.GetBaseDefinition() == baseMt && ov.DeclaringType != typeof(ModTile))
+                {
+                    trigger[t] = true;
+                    modTriggers++;
+                }
+            }
+            _tileIsSwitchTrigger = trigger;
+            _switchTilesFastReady = true;
+
+            MethodInfo? mHandleMove = typeof(Projectile).GetMethod("HandleMovement", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? mFast = typeof(FastModCompatSystem).GetMethod(nameof(SwitchTilesFast), BindingFlags.Static | BindingFlags.Public);
+            if (mHandleMove is null || mFast is null)
+                return;
+
+            int swaps = 0;
+            _projSwitchTilesIlHook = new ILHook(mHandleMove, il =>
+            {
+                MethodReference imported = il.Import(mFast);
+                foreach (Instruction ins in il.Instrs)
+                {
+                    if (ins.OpCode == OpCodes.Call &&
+                        ins.Operand is MethodReference mr &&
+                        mr.Name == "SwitchTiles" &&
+                        mr.DeclaringType.FullName == "Terraria.Collision" &&
+                        mr.Parameters.Count == 6)
+                    {
+                        ins.Operand = imported;
+                        swaps++;
+                    }
+                }
+            });
+            if (swaps == 0)
+            {
+                _projSwitchTilesIlHook.Dispose();
+                _projSwitchTilesIlHook = null;
+                _switchTilesFastReady = false;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] FastModCompat: accelerated {swaps}x Collision.SwitchTiles calls in Projectile.HandleMovement (modTriggers={modTriggers}).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SwitchTilesFast skipped: {ex.Message}");
+            _projSwitchTilesIlHook?.Dispose();
+            _projSwitchTilesIlHook = null;
+            _switchTilesFastReady = false;
+            _tileIsSwitchTrigger = null;
+        }
+    }
+
+    public static bool SwitchTilesFast(Entity entity, Vector2 position, int width, int height, Vector2 oldPosition, int objType)
+    {
+        bool[]? trigger = _tileIsSwitchTrigger;
+        if (!AdamantineConfig.MasterEnabled || !_switchTilesFastReady || trigger is null)
+            return Collision.SwitchTiles(entity, position, width, height, oldPosition, objType);
+
+        int x0 = (int)(position.X / 16f) - 1;
+        int x1 = (int)((position.X + width) / 16f) + 2;
+        int y0 = (int)(position.Y / 16f) - 1;
+        int y1 = (int)((position.Y + height) / 16f) + 2;
+        if (x0 < 0) x0 = 0;
+        if (x1 > Main.maxTilesX) x1 = Main.maxTilesX;
+        if (y0 < 0) y0 = 0;
+        if (y1 > Main.maxTilesY) y1 = Main.maxTilesY;
+
+        int trigLen = trigger.Length;
+        for (int i = x0; i < x1; i++)
+        {
+            for (int j = y0; j < y1; j++)
+            {
+                Tile t = Main.tile[i, j];
+                if (!t.HasTile)
+                    continue;
+                int type = t.TileType;
+                if ((uint)type < (uint)trigLen && trigger[type])
+                    return Collision.SwitchTiles(entity, position, width, height, oldPosition, objType);
+            }
+        }
+        return false;
+    }
+
+    private static void TryPatchWorldUpdateBossThrottle()
+    {
+        try
+        {
+            MethodInfo? mUpdate = typeof(WorldGen).GetMethod("UpdateWorld_Inner", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null, Type.EmptyTypes, null);
+            if (mUpdate is null)
+                return;
+
+            _worldUpdateBossHook = new Hook(mUpdate, (HookUpdateMech)OnWorldUpdateInner);
+            Adamantine.Instance?.Logger.Info("[Adamantine] FastModCompat: throttling WorldGen.UpdateWorld_Inner to 15 Hz during active boss combat.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] WorldGen.UpdateWorld_Inner boss throttle skipped: {ex.Message}");
+            _worldUpdateBossHook?.Dispose();
+            _worldUpdateBossHook = null;
+        }
+    }
+
+    private static void OnWorldUpdateInner(OrigUpdateMech orig)
+    {
+        if (AdamantineConfig.MasterEnabled && FastDustSystem.IsBossActive && (Main.GameUpdateCount & 3u) != 0)
+            return;
+        orig();
+    }
+
+    private static readonly FieldInfo? PlayerDamageDataField =
+        typeof(Player).GetField("damageData", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+    private static readonly FieldInfo? DamageClassesListField =
+        typeof(DamageClassLoader).GetField("DamageClasses", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+    private static List<DamageClass>? _cachedDamageClasses;
+    private static Func<Player, DamageClassData[]?>? _getPlayerDamageData;
+    private static Action<Player, DamageClassData[]?>? _setPlayerDamageData;
+
+    public static void ResetDamageClassDataFast(Player self)
+    {
+        if (_getPlayerDamageData is null || _setPlayerDamageData is null)
+        {
+            if (PlayerDamageDataField is null)
+                return;
+            var pParam = Expression.Parameter(typeof(Player), "p");
+            var aParam = Expression.Parameter(typeof(DamageClassData[]), "a");
+            _getPlayerDamageData = Expression.Lambda<Func<Player, DamageClassData[]?>>(
+                Expression.Field(pParam, PlayerDamageDataField), pParam).Compile();
+            _setPlayerDamageData = Expression.Lambda<Action<Player, DamageClassData[]?>>(
+                Expression.Assign(Expression.Field(pParam, PlayerDamageDataField), aParam), pParam, aParam).Compile();
+        }
+
+        List<DamageClass>? classes = _cachedDamageClasses;
+        if (classes is null && DamageClassesListField is not null)
+        {
+            classes = DamageClassesListField.GetValue(null) as List<DamageClass>;
+            _cachedDamageClasses = classes;
+        }
+        int count = DamageClassLoader.DamageClassCount;
+        DamageClassData[]? data = _getPlayerDamageData(self);
+        if (data is null || data.Length != count)
+        {
+            data = new DamageClassData[count];
+            _setPlayerDamageData(self, data);
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            DamageClassData? entry = data[i];
+            if (entry is null)
+            {
+                entry = new DamageClassData();
+                data[i] = entry;
+            }
+            else
+            {
+                entry.damage = StatModifier.Default;
+                entry.critChance = 0f;
+                entry.attackSpeed = 1f;
+                entry.armorPen = 0f;
+                entry.knockback = StatModifier.Default;
+            }
+            classes?[i].SetDefaultStats(self);
+        }
+    }
+
+    private static void TryPatchTriggersPackCompareDiffs()
+    {
+        try
+        {
+            MethodInfo? m = typeof(Terraria.GameInput.TriggersPack).GetMethod(
+                "CompareDiffs",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? helper = typeof(FastModCompatSystem).GetMethod(nameof(CompareDiffsFast), BindingFlags.Static | BindingFlags.Public);
+            if (m is null || helper is null)
+                return;
+
+            bool ok = false;
+            _triggersCompareDiffsIlHook = new ILHook(m, il =>
+            {
+                if (il.Instrs.Count < 20)
+                    return;
+                il.Body.Instructions.Clear();
+                il.Body.ExceptionHandlers.Clear();
+                il.Body.Variables.Clear();
+                var p = il.Body.GetILProcessor();
+                p.Emit(OpCodes.Ldarg_1);
+                p.Emit(OpCodes.Ldarg_2);
+                p.Emit(OpCodes.Ldarg_3);
+                p.Emit(OpCodes.Call, il.Import(helper));
+                p.Emit(OpCodes.Ret);
+                ok = true;
+            });
+            if (!ok)
+            {
+                _triggersCompareDiffsIlHook.Dispose();
+                _triggersCompareDiffsIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: eliminated Enumerable.ToList alloc in TriggersPack.CompareDiffs (0 B/tick).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] TriggersPack.CompareDiffs patch skipped: {ex.Message}");
+            _triggersCompareDiffsIlHook?.Dispose();
+            _triggersCompareDiffsIlHook = null;
+        }
+    }
+
+    public static void CompareDiffsFast(
+        Terraria.GameInput.TriggersSet destiny,
+        Terraria.GameInput.TriggersSet oldSet,
+        Terraria.GameInput.TriggersSet newSet)
+    {
+        destiny.Reset();
+        Dictionary<string, bool> dst = destiny.KeyStatus;
+        Dictionary<string, bool> oldDict = oldSet.KeyStatus;
+        Dictionary<string, bool> newDict = newSet.KeyStatus;
+
+        if (!ReferenceEquals(dst, _cachedTriggerDict) || dst.Count != _cachedTriggerCount)
+        {
+            CachedTriggerKeys.Clear();
+            foreach (string k in dst.Keys)
+                CachedTriggerKeys.Add(k);
+            _cachedTriggerDict = dst;
+            _cachedTriggerCount = dst.Count;
+        }
+
+        int count = CachedTriggerKeys.Count;
+        for (int i = 0; i < count; i++)
+        {
+            string k = CachedTriggerKeys[i];
+            dst[k] = newDict[k] && !oldDict[k];
+        }
+    }
+
+    private static void TryPatchSpiritWaterColorClamp()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            MethodInfo? m = spirit.Code.GetType("SpiritReforged.Common.Visuals.WaterAlpha")
+                ?.GetMethod("ColorClamp", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? helper = typeof(FastModCompatSystem).GetMethod(nameof(WaterAlphaColorClampFast), BindingFlags.Static | BindingFlags.Public);
+            if (m is null || helper is null)
+                return;
+
+            Array.Fill(WaterSinKeys, int.MinValue);
+            bool ok = false;
+            _spiritWaterColorClampIlHook = new ILHook(m, il =>
+            {
+                if (il.Instrs.Count < 10)
+                    return;
+                il.Body.Instructions.Clear();
+                il.Body.ExceptionHandlers.Clear();
+                il.Body.Variables.Clear();
+                var p = il.Body.GetILProcessor();
+                p.Emit(OpCodes.Ldarg_0);
+                p.Emit(OpCodes.Ldarg_1);
+                p.Emit(OpCodes.Ldarg_2);
+                p.Emit(OpCodes.Ldarg_3);
+                p.Emit(OpCodes.Ldarg_S, il.Body.Method.Parameters[4]);
+                p.Emit(OpCodes.Call, il.Import(helper));
+                p.Emit(OpCodes.Ret);
+                ok = true;
+            });
+            if (!ok)
+            {
+                _spiritWaterColorClampIlHook.Dispose();
+                _spiritWaterColorClampIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: accelerated SpiritReforged WaterAlpha.ColorClamp (per-frame Sin LUT + direct LightMap brightness).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged WaterAlpha.ColorClamp patch skipped: {ex.Message}");
+            _spiritWaterColorClampIlHook?.Dispose();
+            _spiritWaterColorClampIlHook = null;
+        }
+    }
+
+    public static void WaterAlphaColorClampFast(ref Color color, int x, int y, float totalStrength, float waveStrength)
+    {
+        double time = Main.timeForVisualEffects;
+        if (time != _waterSinTime)
+        {
+            _waterSinTime = time;
+            Array.Fill(WaterSinKeys, int.MinValue);
+        }
+
+        int key = (x + y) / 3;
+        int slot = key & 255;
+        float wave;
+        if (WaterSinKeys[slot] == key)
+        {
+            wave = WaterSinVals[slot];
+        }
+        else
+        {
+            wave = (float)((1.0 + Math.Sin(time / 100.0 + key)) * 0.5);
+            WaterSinKeys[slot] = key;
+            WaterSinVals[slot] = wave;
+        }
+
+        float brightness;
+        if (LightMapAccess.TryGetActiveGridFast(
+                out int ax, out int ay, out int aw, out int ah, out _, out _,
+                out Vector3[] colors, out int mapH))
+        {
+            int lx = x - ax;
+            int ly = y - ay;
+            if ((uint)lx < (uint)aw && (uint)ly < (uint)ah)
+            {
+                Vector3 c = Unsafe.Add(ref colors[0], lx * mapH + ly);
+                brightness = Lighting.GlobalBrightness * (c.X + c.Y + c.Z) * (1f / 3f);
+            }
+            else
+            {
+                brightness = 0f;
+            }
+        }
+        else
+        {
+            brightness = Lighting.Brightness(x, y);
+        }
+
+        float factor = MathHelper.Clamp(brightness * (1f - wave * waveStrength) - (1f - totalStrength), 0f, 1f);
+        byte alpha = (byte)((1f - factor) * 255f);
+        if (alpha < color.A)
+            color.A = alpha;
+    }
+
+    private static void TryPatchSpiritUiSystem()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? uiSysType = spirit.Code.GetType("SpiritReforged.Common.UI.System.UISystem");
+            Type? autoUiType = spirit.Code.GetType("SpiritReforged.Common.UI.System.AutoUIState");
+            FieldInfo? fStates = uiSysType?.GetField("UIStates", sflags);
+            MethodInfo? mModLayers = uiSysType?.GetMethod("ModifyInterfaceLayers", BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(List<GameInterfaceLayer>) }, null);
+            MethodInfo? mUniqueId = autoUiType?.GetProperty("UniqueId", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetMethod;
+            MethodInfo? mLayer = autoUiType?.GetMethod("Layer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(List<GameInterfaceLayer>) }, null);
+            MethodInfo? mGetUi = autoUiType?.GetProperty("UserInterface", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetMethod;
+
+            if (uiSysType is null || autoUiType is null || fStates is null || mModLayers is null ||
+                mUniqueId is null || mLayer is null || mGetUi is null)
+            {
+                return;
+            }
+
+            MethodInfo? mStatesCount = fStates.FieldType.GetProperty("Count")?.GetMethod;
+            if (mStatesCount is null)
+                return;
+
+            _getSpiritUiStates = Expression.Lambda<Func<System.Collections.IEnumerable?>>(
+                Expression.Convert(Expression.Field(null, fStates), typeof(System.Collections.IEnumerable))).Compile();
+            ParameterExpression colP = Expression.Parameter(typeof(object), "c");
+            _getSpiritUiStatesCount = Expression.Lambda<Func<object, int>>(
+                Expression.Call(Expression.Convert(colP, fStates.FieldType), mStatesCount), colP).Compile();
+            ParameterExpression sp = Expression.Parameter(typeof(object), "s");
+            ParameterExpression lp = Expression.Parameter(typeof(List<GameInterfaceLayer>), "l");
+            _getSpiritAutoUiUniqueId = Expression.Lambda<Func<object, int>>(
+                Expression.Call(Expression.Convert(sp, autoUiType), mUniqueId), sp).Compile();
+            _callSpiritAutoUiLayer = Expression.Lambda<Func<object, List<GameInterfaceLayer>, int>>(
+                Expression.Call(Expression.Convert(sp, autoUiType), mLayer, lp), sp, lp).Compile();
+            _getSpiritAutoUiInterface = Expression.Lambda<Func<object, UserInterface?>>(
+                Expression.Call(Expression.Convert(sp, autoUiType), mGetUi), sp).Compile();
+
+            _spiritUiModifyLayersHook = new Hook(mModLayers, (Action<Action<object, List<GameInterfaceLayer>>, object, List<GameInterfaceLayer>>)OnSpiritUiModifyInterfaceLayers);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: caching SpiritReforged UISystem.ModifyInterfaceLayers (0 B/frame).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged UISystem patch skipped: {ex.Message}");
+            _spiritUiModifyLayersHook?.Dispose();
+            _spiritUiModifyLayersHook = null;
+        }
+    }
+
+    private static void OnSpiritUiModifyInterfaceLayers(
+        Action<object, List<GameInterfaceLayer>> orig,
+        object self,
+        List<GameInterfaceLayer> layers)
+    {
+        if (!AdamantineConfig.MasterEnabled ||
+            _getSpiritUiStates is null || _getSpiritUiStatesCount is null ||
+            _getSpiritAutoUiUniqueId is null || _callSpiritAutoUiLayer is null || _getSpiritAutoUiInterface is null)
+        {
+            orig(self, layers);
+            return;
+        }
+
+        System.Collections.IEnumerable? states = _getSpiritUiStates();
+        if (states is null)
+            return;
+
+        int liveCount = _getSpiritUiStatesCount(states);
+        if (liveCount != _spiritUiCachedCount)
+        {
+            SpiritUiStatesSnapshot.Clear();
+            foreach (object state in states)
+            {
+                if (state is not null)
+                    SpiritUiStatesSnapshot.Add(state);
+            }
+            _spiritUiCachedCount = liveCount;
+        }
+
+        int n = SpiritUiStatesSnapshot.Count;
+        for (int i = 0; i < n; i++)
+        {
+            object state = SpiritUiStatesSnapshot[i];
+            int idx = _callSpiritAutoUiLayer(state, layers);
+            if (idx == -1)
+                continue;
+
+            if (!SpiritUiLayerCache.TryGetValue(state, out LegacyGameInterfaceLayer? layer))
+            {
+                UserInterface? ui = _getSpiritAutoUiInterface(state);
+                string name = "SpiritReforged: UI" + _getSpiritAutoUiUniqueId(state);
+                layer = new LegacyGameInterfaceLayer(
+                    name,
+                    () =>
+                    {
+                        if (ui?.CurrentState is not null)
+                            ui.Draw(Main.spriteBatch, SharedSpiritUiGameTime);
+                        return true;
+                    },
+                    InterfaceScaleType.UI);
+                SpiritUiLayerCache[state] = layer;
+            }
+            layers.Insert(idx, layer);
+        }
+    }
+
+    private static void TryPatchSpiritCompositeRenderer()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? crType = spirit.Code.GetType("SpiritReforged.Content.Particles.CompositeRenderer");
+            Type? prType = spirit.Code.GetType("SpiritReforged.Common.Visuals.ParticleRenderers");
+            MethodInfo? mDrawComp = crType?.GetMethod("DrawComposite", sflags);
+            FieldInfo? fTarget = crType?.GetField("CompositeTarget", sflags);
+            MethodInfo? mCount = crType?.GetProperty("RendererCount", sflags)?.GetMethod;
+            MethodInfo? mGetRenderers = prType?.GetProperty("Renderers", sflags)?.GetMethod;
+            MethodInfo? mGetVal = fTarget?.FieldType.GetProperty("Value", BindingFlags.Instance | BindingFlags.Public)?.GetMethod;
+
+            if (crType is null || mDrawComp is null || fTarget is null || mCount is null || mGetRenderers is null || mGetVal is null)
+                return;
+
+            _getSpiritCompositeTarget = Expression.Lambda<Func<object?>>(
+                Expression.Convert(Expression.Field(null, fTarget), typeof(object))).Compile();
+            ParameterExpression tp = Expression.Parameter(typeof(object), "t");
+            _getEasyTargetValue = Expression.Lambda<Func<object, Microsoft.Xna.Framework.Graphics.RenderTarget2D?>>(
+                Expression.Call(Expression.Convert(tp, fTarget.FieldType), mGetVal), tp).Compile();
+            _getSpiritParticleRenderers = (Func<Terraria.Graphics.Renderers.ParticleRenderer[]?>)Delegate.CreateDelegate(
+                typeof(Func<Terraria.Graphics.Renderers.ParticleRenderer[]?>), mGetRenderers);
+            _getSpiritCompositeRendererCount = (Func<int>)Delegate.CreateDelegate(typeof(Func<int>), mCount);
+
+            _spiritCompositeDrawHook = new Hook(mDrawComp, (HookParticleRendererVoid)OnSpiritCompositeDraw);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: eliminated closure+Predicate alloc in SpiritReforged CompositeRenderer.DrawComposite (0 B/frame).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged CompositeRenderer patch skipped: {ex.Message}");
+            _spiritCompositeDrawHook?.Dispose();
+            _spiritCompositeDrawHook = null;
+        }
+    }
+
+    private static void OnSpiritCompositeDraw(
+        OrigParticleRendererVoid orig,
+        Terraria.Graphics.Renderers.ParticleRenderer renderer)
+    {
+        if (!AdamantineConfig.MasterEnabled ||
+            _getSpiritCompositeTarget is null || _getEasyTargetValue is null ||
+            _getSpiritParticleRenderers is null || _getSpiritCompositeRendererCount is null)
+        {
+            orig(renderer);
+            return;
+        }
+
+        object? easy = _getSpiritCompositeTarget();
+        Microsoft.Xna.Framework.Graphics.RenderTarget2D? target = easy is not null ? _getEasyTargetValue(easy) : null;
+        if (target is null)
+            return;
+
+        Terraria.Graphics.Renderers.ParticleRenderer[]? arr = _getSpiritParticleRenderers();
+        if (arr is null)
+            return;
+        int idx = -1;
+        for (int i = 0; i < arr.Length; i++)
+        {
+            if (ReferenceEquals(arr[i], renderer))
+            {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0)
+            return;
+
+        Rectangle frame = target.Frame(1, _getSpiritCompositeRendererCount(), 0, idx, 0, 0);
+        Main.spriteBatch.Draw(target, Vector2.Zero, frame, Color.White, 0f, Vector2.Zero, 2f, SpriteEffects.None, 0f);
+    }
+
+    private static void TryPatchSpiritPersistentNpc()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            Type? pnsType = spirit.Code.GetType("SpiritReforged.Common.NPCCommon.PersistentNPCSystem");
+            FieldInfo? fPersistent = pnsType?.GetField("Persistent", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? mGetCount = fPersistent?.FieldType.GetProperty("Count")?.GetMethod;
+            MethodInfo? mPreUpdate = pnsType?.GetMethod("PreUpdateNPCs", BindingFlags.Instance | BindingFlags.Public);
+            if (pnsType is null || fPersistent is null || mGetCount is null || mPreUpdate is null)
+                return;
+
+            bool okPre = false;
+            _spiritPersistentNpcPreUpdateIlHook = new ILHook(mPreUpdate, il =>
+            {
+                if (il.Instrs.Count < 6)
+                    return;
+                var c = new ILCursor(il);
+                ILLabel runOrig = c.DefineLabel();
+                runOrig.Target = il.Instrs[0];
+                c.Emit(OpCodes.Ldsfld, il.Import(fPersistent));
+                c.Emit(OpCodes.Callvirt, il.Import(mGetCount));
+                c.Emit(OpCodes.Brtrue_S, runOrig);
+                c.Emit(OpCodes.Ret);
+                okPre = true;
+            });
+            if (!okPre)
+            {
+                _spiritPersistentNpcPreUpdateIlHook.Dispose();
+                _spiritPersistentNpcPreUpdateIlHook = null;
+            }
+
+            FieldInfo? fCooldown = pnsType.GetField("CooldownCounter", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? mActiveRegion = pnsType.GetMethod("<PreUpdateNPCs>g__ActiveRegion|6_0", BindingFlags.Static | BindingFlags.NonPublic);
+            if (fCooldown is not null && fCooldown.FieldType == typeof(byte) && mActiveRegion is not null)
+            {
+                bool okAr = false;
+                _spiritPersistentNpcActiveRegionIlHook = new ILHook(mActiveRegion, il =>
+                {
+                    if (il.Instrs.Count < 6)
+                        return;
+                    var c = new ILCursor(il);
+                    ILLabel runOrig = c.DefineLabel();
+                    runOrig.Target = il.Instrs[0];
+                    c.Emit(OpCodes.Ldsfld, il.Import(fCooldown));
+                    c.Emit(OpCodes.Ldc_I4_S, (sbyte)60);
+                    c.Emit(OpCodes.Rem);
+                    c.Emit(OpCodes.Brfalse_S, runOrig);
+                    c.Emit(OpCodes.Ldc_I4_0);
+                    c.Emit(OpCodes.Ret);
+                    okAr = true;
+                });
+                if (!okAr)
+                {
+                    _spiritPersistentNpcActiveRegionIlHook.Dispose();
+                    _spiritPersistentNpcActiveRegionIlHook = null;
+                }
+            }
+
+            if (_spiritPersistentNpcPreUpdateIlHook is not null || _spiritPersistentNpcActiveRegionIlHook is not null)
+            {
+                Adamantine.Instance?.Logger.Info(
+                    $"[Adamantine] FastModCompat: guarded SpiritReforged PersistentNPCSystem (PreUpdate={_spiritPersistentNpcPreUpdateIlHook is not null}, ActiveRegion={_spiritPersistentNpcActiveRegionIlHook is not null}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged PersistentNPCSystem patch skipped: {ex.Message}");
+            _spiritPersistentNpcPreUpdateIlHook?.Dispose();
+            _spiritPersistentNpcPreUpdateIlHook = null;
+            _spiritPersistentNpcActiveRegionIlHook?.Dispose();
+            _spiritPersistentNpcActiveRegionIlHook = null;
+        }
+    }
+
+    private static void TryPatchFargoGlobalBuff()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("Fargowiltas", out Mod? fargo) || fargo.Code is null)
+                return;
+
+            Type? fgbType = fargo.Code.GetType("Fargowiltas.Content.Buffs.FargoGlobalBuff");
+            Type? cfgType = fargo.Code.GetType("Fargowiltas.Common.Configs.FargoClientConfig");
+            FieldInfo? fCfgInst = cfgType?.GetField("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            FieldInfo? fHide = cfgType?.GetField("HideUnlimitedBuffs", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? mIrc = fgbType?.GetMethod("InterfaceResourcesCheck", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? mHide = fgbType?.GetMethod("BuffCanBeHidden", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(Player), typeof(int) }, null);
+            if (mIrc is null || mHide is null || fCfgInst is null || fHide is null)
+                return;
+
+            _getFargoHideUnlimitedBuffs = Expression.Lambda<Func<bool>>(
+                Expression.Field(Expression.Field(null, fCfgInst), fHide)).Compile();
+            _fargoBuffCanBeHidden = (Func<Player, int, bool>)Delegate.CreateDelegate(typeof(Func<Player, int, bool>), mHide);
+            _fargoGlobalBuffHook = new Hook(mIrc, (HookFargoBuffCheck)OnFargoInterfaceResourcesCheck);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: eliminated 10x/frame allocs in Fargowiltas FargoGlobalBuff.InterfaceResourcesCheck (0 B/frame).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Fargowiltas FargoGlobalBuff patch skipped: {ex.Message}");
+            _fargoGlobalBuffHook?.Dispose();
+            _fargoGlobalBuffHook = null;
+            _fargoBuffCanBeHidden = null;
+            _getFargoHideUnlimitedBuffs = null;
+        }
+    }
+
+    private static void OnFargoInterfaceResourcesCheck(
+        OrigFargoBuffCheck orig,
+        On_Main.orig_DrawInterface_Resources_Buffs origInner,
+        Main self)
+    {
+        if (!AdamantineConfig.MasterEnabled || _fargoBuffCanBeHidden is null ||
+            _getFargoHideUnlimitedBuffs is null || !_getFargoHideUnlimitedBuffs())
+        {
+            orig(origInner, self);
+            return;
+        }
+
+        Player player = Main.LocalPlayer;
+        int[] origType = player.buffType;
+        int[] origTime = player.buffTime;
+        int len = origType.Length;
+        int maxBuffs = Player.MaxBuffs;
+        if (origTime.Length != len || maxBuffs > len)
+        {
+            orig(origInner, self);
+            return;
+        }
+
+        bool anyHidden = false;
+        Func<Player, int, bool> canHide = _fargoBuffCanBeHidden;
+        for (int i = 0; i < maxBuffs; i++)
+        {
+            if (origType[i] > 0 && canHide(player, i))
+            {
+                anyHidden = true;
+                break;
+            }
+        }
+        if (!anyHidden)
+        {
+            origInner(self);
+            return;
+        }
+
+        int[] filtType = _fargoBufFilteredType is { Length: var l1 } && l1 == len ? _fargoBufFilteredType : (_fargoBufFilteredType = new int[len]);
+        int[] filtTime = _fargoBufFilteredTime is { Length: var l2 } && l2 == len ? _fargoBufFilteredTime : (_fargoBufFilteredTime = new int[len]);
+        int[] drawType = _fargoBufDrawType is { Length: var l3 } && l3 == len ? _fargoBufDrawType : (_fargoBufDrawType = new int[len]);
+        int[] drawTime = _fargoBufDrawTime is { Length: var l4 } && l4 == len ? _fargoBufDrawTime : (_fargoBufDrawTime = new int[len]);
+        int[] before = _fargoBufBeforeOrig is { Length: var l5 } && l5 == len ? _fargoBufBeforeOrig : (_fargoBufBeforeOrig = new int[len]);
+
+        Array.Copy(origType, filtType, len);
+        Array.Copy(origTime, filtTime, len);
+        for (int i = 0; i < maxBuffs; i++)
+        {
+            if (filtType[i] > 0 && canHide(player, i))
+            {
+                filtType[i] = 0;
+                filtTime[i] = 0;
+            }
+        }
+
+        int wt = 0;
+        int wtm = 0;
+        for (int i = 0; i < len; i++)
+        {
+            int bt = filtType[i];
+            if (bt != 0)
+            {
+                drawType[wt] = bt;
+                before[wt] = bt;
+                wt++;
+            }
+            int bm = filtTime[i];
+            if (bm != 0)
+                drawTime[wtm++] = bm;
+        }
+        Array.Clear(drawType, wt, len - wt);
+        Array.Clear(drawTime, wtm, len - wtm);
+
+        player.buffType = drawType;
+        player.buffTime = drawTime;
+        try
+        {
+            origInner(self);
+        }
+        finally
+        {
+            player.buffType = origType;
+            player.buffTime = origTime;
+        }
+
+        for (int i = 0; i < wt; i++)
+        {
+            int id = before[i];
+            bool stillPresent = false;
+            for (int j = 0; j < len; j++)
+            {
+                if (drawType[j] == id)
+                {
+                    stillPresent = true;
+                    break;
+                }
+            }
+            if (!stillPresent)
+                player.ClearBuff(id);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsNpcActiveOfType(int npcIndex, int npcType)
+    {
+        if ((uint)npcIndex >= (uint)Main.npc.Length)
+            return false;
+        NPC n = Main.npc[npcIndex];
+        return n is not null && n.active && n.type == npcType;
+    }
+
+    private static void TryPatchFargoWorldUpdatingNpcs()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) || souls.Code is null)
+                return;
+
+            MethodInfo? mPre = souls.Code.GetType("FargowiltasSouls.Core.Systems.WorldUpdatingSystem")
+                ?.GetMethod("PreUpdateNPCs", BindingFlags.Instance | BindingFlags.Public);
+            FieldInfo? fSwarm = typeof(FastModCompatSystem).GetField(nameof(SwarmActiveArgs), BindingFlags.Static | BindingFlags.Public);
+            MethodInfo? mIsAct = typeof(FastModCompatSystem).GetMethod(nameof(IsNpcActiveOfType), BindingFlags.Static | BindingFlags.Public);
+            if (mPre is null || fSwarm is null || mIsAct is null)
+                return;
+
+            int replacedNewArr = 0;
+            bool replacedSwarm = false;
+            _fargoWorldPreUpdateNpcsIlHook = new ILHook(mPre, il =>
+            {
+                var instrs = il.Instrs;
+                MethodReference isActRef = il.Import(mIsAct);
+                for (int i = 0; i + 7 < instrs.Count; i++)
+                {
+                    // 1. new object[] { "SwarmActive" } -> cached static SwarmActiveArgs
+                    if (!replacedSwarm &&
+                        instrs[i].MatchLdcI4(1) &&
+                        instrs[i + 1].OpCode == OpCodes.Newarr &&
+                        instrs[i + 1].Operand is TypeReference trObj &&
+                        trObj.FullName == "System.Object" &&
+                        instrs[i + 2].OpCode == OpCodes.Dup &&
+                        instrs[i + 3].MatchLdcI4(0) &&
+                        instrs[i + 4].OpCode == OpCodes.Ldstr &&
+                        (string)instrs[i + 4].Operand == "SwarmActive" &&
+                        instrs[i + 5].OpCode == OpCodes.Stelem_Ref)
+                    {
+                        instrs[i].OpCode = OpCodes.Ldsfld;
+                        instrs[i].Operand = il.Import(fSwarm);
+                        for (int k = 1; k <= 5; k++)
+                        {
+                            instrs[i + k].OpCode = OpCodes.Nop;
+                            instrs[i + k].Operand = null;
+                        }
+                        replacedSwarm = true;
+                        continue;
+                    }
+
+                    // 2. new int[1] { type } + Main.IsNPCActiveAndOneOfTypes -> IsNpcActiveOfType(idx, type)
+                    if (instrs[i].MatchLdcI4(1) &&
+                        instrs[i + 1].OpCode == OpCodes.Newarr &&
+                        instrs[i + 1].Operand is TypeReference trInt &&
+                        trInt.FullName == "System.Int32" &&
+                        instrs[i + 2].OpCode == OpCodes.Dup &&
+                        instrs[i + 3].MatchLdcI4(0) &&
+                        instrs[i + 5].OpCode == OpCodes.Stelem_I4 &&
+                        instrs[i + 6].OpCode == OpCodes.Call &&
+                        instrs[i + 6].Operand is MethodReference mr &&
+                        mr.Name == "IsNPCActiveAndOneOfTypes")
+                    {
+                        for (int k = 0; k <= 3; k++)
+                        {
+                            instrs[i + k].OpCode = OpCodes.Nop;
+                            instrs[i + k].Operand = null;
+                        }
+                        instrs[i + 5].OpCode = OpCodes.Nop;
+                        instrs[i + 5].Operand = null;
+                        instrs[i + 6].Operand = isActRef;
+                        replacedNewArr++;
+                    }
+                }
+            });
+
+            if (replacedNewArr == 0 && !replacedSwarm)
+            {
+                _fargoWorldPreUpdateNpcsIlHook.Dispose();
+                _fargoWorldPreUpdateNpcsIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] FastModCompat: eliminated {replacedNewArr} new int[] + SwarmArgs={replacedSwarm} in WorldUpdatingSystem.PreUpdateNPCs (0 B/tick).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] WorldUpdatingSystem.PreUpdateNPCs patch skipped: {ex.Message}");
+            _fargoWorldPreUpdateNpcsIlHook?.Dispose();
+            _fargoWorldPreUpdateNpcsIlHook = null;
+        }
+    }
+
+    private static void TryPatchFargoMetaballLayerGetters()
+    {
+        try
+        {
+            if (_getFargoMetaballsList is null || _getMetaballDrawLayers is null)
+                return;
+
+            System.Collections.IList? list = _getFargoMetaballsList();
+            FieldInfo? fCache = typeof(FastModCompatSystem).GetField(nameof(CachedMetaballLayerArrays), BindingFlags.Static | BindingFlags.Public);
+            if (list is null || list.Count == 0 || fCache is null)
+                return;
+
+            var cached = new Array?[list.Count];
+            CachedMetaballLayerArrays = cached;
+            int patched = 0;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                object? mb = list[i];
+                if (mb is null)
+                    continue;
+                MethodInfo? getter = mb.GetType().GetProperty("DrawLayers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetMethod;
+                if (getter is null || getter.ReturnType == typeof(void) || !getter.ReturnType.IsArray)
+                    continue;
+
+                Array? arr = _getMetaballDrawLayers(mb);
+                if (arr is null)
+                    continue;
+                cached[i] = arr;
+
+                int slot = i;
+                bool ok = false;
+                var hook = new ILHook(getter, il =>
+                {
+                    if (il.Instrs.Count != 11)
+                        return;
+                    foreach (var ins in il.Instrs)
+                    {
+                        string op = ins.OpCode.Name;
+                        if (!(op.StartsWith("ldc", StringComparison.Ordinal) || op == "newarr" || op == "dup" || op == "stelem.i4" || op == "ret"))
+                            return;
+                    }
+                    il.Body.Instructions.Clear();
+                    il.Body.ExceptionHandlers.Clear();
+                    il.Body.Variables.Clear();
+                    var p = il.Body.GetILProcessor();
+                    p.Emit(OpCodes.Ldsfld, il.Import(fCache));
+                    p.Emit(OpCodes.Ldc_I4, slot);
+                    p.Emit(OpCodes.Ldelem_Ref);
+                    p.Emit(OpCodes.Castclass, il.Import(getter.ReturnType));
+                    p.Emit(OpCodes.Ret);
+                    ok = true;
+                });
+                if (ok)
+                    FargoMetaballLayerHooks.Add(hook);
+                else
+                    hook.Dispose();
+                if (ok)
+                    patched++;
+            }
+
+            if (patched > 0)
+            {
+                Adamantine.Instance?.Logger.Info(
+                    $"[Adamantine] FastModCompat: cached {patched}/{list.Count} constant FargowiltasSouls Metaball.get_DrawLayers() arrays (0 B/frame).");
+            }
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls Metaball.get_DrawLayers patch skipped: {ex.Message}");
+            foreach (ILHook h in FargoMetaballLayerHooks)
+                h.Dispose();
+            FargoMetaballLayerHooks.Clear();
+            CachedMetaballLayerArrays = null;
+        }
+    }
+
+    private static void TryPatchFargoMutantEyeMetaball()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) || souls.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? mbType = souls.Code.GetType("FargowiltasSouls.Common.Graphics.Metaballs.MutantEyeMetaball");
+            Type? partType = souls.Code.GetType("FargowiltasSouls.Common.Graphics.Metaballs.MutantEyeMetaballParticle");
+            MethodInfo? mShouldRender = mbType?.GetProperty("ShouldRender", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetMethod;
+            MethodInfo? mGetList = partType?.GetProperty("MutantEyeMetaball", sflags)?.GetMethod;
+            MethodInfo? mGetCount = mGetList?.ReturnType.GetProperty("Count")?.GetMethod;
+            if (mShouldRender is null || mGetList is null || mGetCount is null)
+                return;
+
+            bool ok = false;
+            _fargoMutantEyeShouldRenderIlHook = new ILHook(mShouldRender, il =>
+            {
+                // Replace hardcoded `return true;` bug with `return MutantEyeMetaballParticle.MutantEyeMetaball.Count > 0;`
+                // matching all 7 sibling Metaball subclasses (eliminates 3 full-screen shader/RT passes every frame).
+                if (il.Instrs.Count != 2 || il.Instrs[0].OpCode != OpCodes.Ldc_I4_1 || il.Instrs[1].OpCode != OpCodes.Ret)
+                    return;
+
+                il.Body.Instructions.Clear();
+                il.Body.ExceptionHandlers.Clear();
+                il.Body.Variables.Clear();
+                var p = il.Body.GetILProcessor();
+                p.Emit(OpCodes.Call, il.Import(mGetList));
+                p.Emit(OpCodes.Callvirt, il.Import(mGetCount));
+                p.Emit(OpCodes.Ldc_I4_0);
+                p.Emit(OpCodes.Cgt);
+                p.Emit(OpCodes.Ret);
+                ok = true;
+            });
+            if (!ok)
+            {
+                _fargoMutantEyeShouldRenderIlHook.Dispose();
+                _fargoMutantEyeShouldRenderIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: fixed FargowiltasSouls MutantEyeMetaball.ShouldRender (skips 3 wasted full-screen shader passes/frame when Count == 0).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls MutantEyeMetaball patch skipped: {ex.Message}");
+            _fargoMutantEyeShouldRenderIlHook?.Dispose();
+            _fargoMutantEyeShouldRenderIlHook = null;
+        }
+    }
+
+    private static void TryPatchFargoVanillaAiAndDustDetours()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) || souls.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+            Type? phType = souls.Code.GetType("FargowiltasSouls.Content.Bosses.VanillaEternity.MoonLord.PhantasmalBolt2");
+            Type? goType = souls.Code.GetType("FargowiltasSouls.Content.Bosses.VanillaEternity.Golem.GolemHead");
+            Type? paType = souls.Code.GetType("FargowiltasSouls.Content.Patreon.PatreonPlayer");
+
+            // Retrieve exact <>O cached delegate instances dynamically by suffix + delegate type
+            // so Roslyn ordinal shifts across mod updates (e.g. <0>__ -> <1>__) never break matching.
+            static TDel? FindCachedDetour<TDel>(Type? owner, string methodSuffix) where TDel : Delegate
+            {
+                Type? oType = owner?.GetNestedType("<>O", BindingFlags.NonPublic | BindingFlags.Public);
+                if (oType is null) return null;
+                string suffix = "__" + methodSuffix;
+                foreach (FieldInfo f in oType.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (typeof(TDel).IsAssignableFrom(f.FieldType) &&
+                        f.Name.EndsWith(suffix, StringComparison.Ordinal))
+                    {
+                        return f.GetValue(null) as TDel;
+                    }
+                }
+                return null;
+            }
+
+            FieldInfo? fPhFlag = phType?.GetField("ShouldOverrideDust", sflags);
+            FieldInfo? fGoFlag = goType?.GetField("ShouldOverrideDust", sflags);
+            FieldInfo? fPaFlag = paType?.GetField("ShouldOverrideDust", sflags);
+
+            _fargoPhantasmalVanillaAiDelegate = FindCachedDetour<On_Projectile.hook_VanillaAI>(phType, "VanillaAI_Detour");
+            _fargoGolemVanillaAiDelegate = FindCachedDetour<On_NPC.hook_VanillaAI_Inner>(goType, "VanillaAI_Inner_Detour");
+            _fargoPhantasmalNewDustDelegate = FindCachedDetour<On_Dust.hook_NewDust>(phType, "NewDust_Detour");
+            _fargoGolemNewDustDelegate = FindCachedDetour<On_Dust.hook_NewDust>(goType, "NewDust_Detour");
+            _fargoPatreonNewDustDelegate = FindCachedDetour<On_Dust.hook_NewDust>(paType, "NewDust_Detour");
+
+            _getPhantasmalShouldOverrideDust = fPhFlag is not null ? Expression.Lambda<Func<bool>>(Expression.Field(null, fPhFlag)).Compile() : null;
+            _getGolemShouldOverrideDust = fGoFlag is not null ? Expression.Lambda<Func<bool>>(Expression.Field(null, fGoFlag)).Compile() : null;
+            _getPatreonShouldOverrideDust = fPaFlag is not null ? Expression.Lambda<Func<bool>>(Expression.Field(null, fPaFlag)).Compile() : null;
+
+            bool inlineOk = _fargoPhantasmalNewDustDelegate is not null &&
+                            _fargoGolemNewDustDelegate is not null &&
+                            _fargoPatreonNewDustDelegate is not null &&
+                            _getPhantasmalShouldOverrideDust is not null &&
+                            _getGolemShouldOverrideDust is not null &&
+                            _getPatreonShouldOverrideDust is not null;
+
+            if (AdamantineConfig.MasterEnabled)
+            {
+                if (inlineOk)
+                {
+                    On_Dust.NewDust -= _fargoPhantasmalNewDustDelegate!;
+                    On_Dust.NewDust -= _fargoGolemNewDustDelegate!;
+                    On_Dust.NewDust -= _fargoPatreonNewDustDelegate!;
+                    _fargoNewDustDetached = true;
+                    FargoNewDustHooksInlined = true;
+                }
+                if (_fargoPhantasmalVanillaAiDelegate is not null)
+                {
+                    On_Projectile.VanillaAI -= _fargoPhantasmalVanillaAiDelegate;
+                    _fargoPhantasmalAiDetached = true;
+                }
+                if (_fargoGolemVanillaAiDelegate is not null)
+                {
+                    On_NPC.VanillaAI_Inner -= _fargoGolemVanillaAiDelegate;
+                    _fargoGolemAiDetached = true;
+                }
+                FargoBossDustActive = false;
+            }
+
+            if (_fargoPhantasmalAiDetached || _fargoGolemAiDetached || _fargoNewDustDetached)
+            {
+                Adamantine.Instance?.Logger.Info(
+                    $"[Adamantine] FastModCompat: lazy-gated FargowiltasSouls detours (PhantasmalAI={_fargoPhantasmalAiDetached}, GolemAI={_fargoGolemAiDetached}, Inlined3xNewDust={_fargoNewDustDetached}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls VanillaAI/NewDust gate skipped: {ex.Message}");
+            RestoreFargoVanillaAiAndDustDetours();
+        }
+    }
+
+    internal static void SyncFargoBossDetours(bool hasGolem, bool hasMoonLord)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            RestoreFargoVanillaAiAndDustDetours();
+            return;
+        }
+
+        if (_fargoGolemVanillaAiDelegate is not null)
+        {
+            if (hasGolem && _fargoGolemAiDetached)
+            {
+                On_NPC.VanillaAI_Inner += _fargoGolemVanillaAiDelegate;
+                _fargoGolemAiDetached = false;
+            }
+            else if (!hasGolem && !_fargoGolemAiDetached)
+            {
+                On_NPC.VanillaAI_Inner -= _fargoGolemVanillaAiDelegate;
+                _fargoGolemAiDetached = true;
+            }
+        }
+
+        if (_fargoPhantasmalVanillaAiDelegate is not null)
+        {
+            if (hasMoonLord && _fargoPhantasmalAiDetached)
+            {
+                On_Projectile.VanillaAI += _fargoPhantasmalVanillaAiDelegate;
+                _fargoPhantasmalAiDetached = false;
+            }
+            else if (!hasMoonLord && !_fargoPhantasmalAiDetached)
+            {
+                On_Projectile.VanillaAI -= _fargoPhantasmalVanillaAiDelegate;
+                _fargoPhantasmalAiDetached = true;
+            }
+        }
+
+        FargoBossDustActive = hasGolem || hasMoonLord;
+    }
+
+    internal static void SyncMasterState(bool enabled)
+    {
+        if (!enabled)
+        {
+            RestoreFargoVanillaAiAndDustDetours();
+            RestoreSummonersProjectileAiHook();
+            return;
+        }
+
+        if (!_fargoNewDustDetached &&
+            _fargoPhantasmalNewDustDelegate is not null &&
+            _fargoGolemNewDustDelegate is not null &&
+            _fargoPatreonNewDustDelegate is not null &&
+            _getPhantasmalShouldOverrideDust is not null &&
+            _getGolemShouldOverrideDust is not null &&
+            _getPatreonShouldOverrideDust is not null)
+        {
+            On_Dust.NewDust -= _fargoPhantasmalNewDustDelegate;
+            On_Dust.NewDust -= _fargoGolemNewDustDelegate;
+            On_Dust.NewDust -= _fargoPatreonNewDustDelegate;
+            _fargoNewDustDetached = true;
+            FargoNewDustHooksInlined = true;
+        }
+
+        SyncFargoBossDetours(false, false);
+        SyncSummonersProjectileAiHook(false);
+    }
+
+    private static void RestoreFargoVanillaAiAndDustDetours()
+    {
+        FargoNewDustHooksInlined = false;
+        FargoBossDustActive = false;
+
+        if (_fargoNewDustDetached)
+        {
+            if (_fargoPhantasmalNewDustDelegate is not null)
+                On_Dust.NewDust += _fargoPhantasmalNewDustDelegate;
+            if (_fargoGolemNewDustDelegate is not null)
+                On_Dust.NewDust += _fargoGolemNewDustDelegate;
+            if (_fargoPatreonNewDustDelegate is not null)
+                On_Dust.NewDust += _fargoPatreonNewDustDelegate;
+            _fargoNewDustDetached = false;
+        }
+        if (_fargoPhantasmalAiDetached && _fargoPhantasmalVanillaAiDelegate is not null)
+        {
+            On_Projectile.VanillaAI += _fargoPhantasmalVanillaAiDelegate;
+            _fargoPhantasmalAiDetached = false;
+        }
+        if (_fargoGolemAiDetached && _fargoGolemVanillaAiDelegate is not null)
+        {
+            On_NPC.VanillaAI_Inner += _fargoGolemVanillaAiDelegate;
+            _fargoGolemAiDetached = false;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ApplyInlinedFargoDustOverrides(ref Vector2 position, ref int type, ref Color newColor)
+    {
+        if (_getPatreonShouldOverrideDust is not null && _getPatreonShouldOverrideDust())
+            newColor = Color.Aqua;
+
+        if (!FargoBossDustActive)
+            return;
+
+        if (_getPhantasmalShouldOverrideDust is not null && _getPhantasmalShouldOverrideDust() && type == 229)
+            position = -position;
+
+        if (_getGolemShouldOverrideDust is not null && _getGolemShouldOverrideDust())
+        {
+            if (type == 228)
+            {
+                type = 180;
+            }
+            else if (type == 306)
+            {
+                type = 180;
+                position = -position;
+            }
+        }
+    }
+
+    private static void TryPatchSpiritHydrothermalVent()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? hvType = spirit.Code.GetType("SpiritReforged.Content.Ocean.Hydrothermal.Tiles.HydrothermalVent");
+            FieldInfo? fCooldowns = hvType?.GetField("cooldowns", sflags);
+            MethodInfo? mUpdate = hvType?.GetMethod("UpdateCooldowns", sflags, null, new[] { typeof(On_Wiring.orig_UpdateMech) }, null);
+            if (hvType is null || fCooldowns is null || mUpdate is null ||
+                fCooldowns.FieldType != typeof(Dictionary<Terraria.DataStructures.Point16, int>))
+            {
+                return;
+            }
+
+            _dictComparerField = typeof(Dictionary<Terraria.DataStructures.Point16, int>).GetField("_comparer", BindingFlags.Instance | BindingFlags.NonPublic);
+            _getHydrothermalCooldowns = Expression.Lambda<Func<Dictionary<Terraria.DataStructures.Point16, int>?>>(
+                Expression.Field(null, fCooldowns)).Compile();
+            EnsureHydrothermalComparer();
+
+            // Zero-trampoline early exit when cooldowns.Count == 0 (skips Enumerator completely when empty).
+            MethodInfo? mCount = typeof(Dictionary<Terraria.DataStructures.Point16, int>).GetProperty("Count")?.GetMethod;
+            MethodInfo? mOrigInvoke = typeof(On_Wiring.orig_UpdateMech).GetMethod("Invoke");
+            if (mCount is not null && mOrigInvoke is not null)
+            {
+                bool ok = false;
+                _spiritHydrothermalHook = new ILHook(mUpdate, il =>
+                {
+                    if (il.Instrs.Count < 6)
+                        return;
+                    var c = new ILCursor(il);
+                    ILLabel runOrig = c.DefineLabel();
+                    runOrig.Target = il.Instrs[0];
+                    c.Emit(OpCodes.Ldsfld, il.Import(fCooldowns));
+                    c.Emit(OpCodes.Callvirt, il.Import(mCount));
+                    c.Emit(OpCodes.Brtrue_S, runOrig);
+                    c.Emit(OpCodes.Ldarg_0);
+                    c.Emit(OpCodes.Callvirt, il.Import(mOrigInvoke));
+                    c.Emit(OpCodes.Ret);
+                    ok = true;
+                });
+                if (!ok)
+                {
+                    _spiritHydrothermalHook.Dispose();
+                    _spiritHydrothermalHook = null;
+                }
+            }
+
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] FastModCompat: installed zero-boxing Point16EqualityComparer + empty-skip on SpiritReforged HydrothermalVent.UpdateCooldowns (ilHook={_spiritHydrothermalHook is not null}).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged HydrothermalVent patch skipped: {ex.Message}");
+            _spiritHydrothermalHook?.Dispose();
+            _spiritHydrothermalHook = null;
+            _getHydrothermalCooldowns = null;
+        }
+    }
+
+    private static void EnsureHydrothermalComparer()
+    {
+        if (!AdamantineConfig.MasterEnabled)
+            return;
+
+        Dictionary<Terraria.DataStructures.Point16, int>? dict = _getHydrothermalCooldowns?.Invoke();
+        if (dict is null || _dictComparerField is null || ReferenceEquals(dict.Comparer, Point16EqualityComparer.Instance))
+            return;
+
+        if (!_hydrothermalOrigComparerCaptured)
+        {
+            _hydrothermalOrigComparer = _dictComparerField.GetValue(dict);
+            _hydrothermalOrigComparerCaptured = true;
+        }
+
+        // Only replace _comparer when empty so existing bucket hashes always stay valid.
+        if (dict.Count == 0)
+            _dictComparerField.SetValue(dict, Point16EqualityComparer.Instance);
+    }
+
+    private static void RestoreHydrothermalComparer()
+    {
+        try
+        {
+            Dictionary<Terraria.DataStructures.Point16, int>? dict = _getHydrothermalCooldowns?.Invoke();
+            if (dict is null || _dictComparerField is null || !ReferenceEquals(dict.Comparer, Point16EqualityComparer.Instance))
+                return;
+
+            if (dict.Count == 0)
+            {
+                _dictComparerField.SetValue(dict, _hydrothermalOrigComparer);
+                return;
+            }
+
+            // Re-insert entries after restoring comparer so bucket hashes remain 100% valid on mid-world Unload.
+            var snapshot = new List<KeyValuePair<Terraria.DataStructures.Point16, int>>(dict.Count);
+            foreach (KeyValuePair<Terraria.DataStructures.Point16, int> kv in dict)
+                snapshot.Add(kv);
+            dict.Clear();
+            _dictComparerField.SetValue(dict, _hydrothermalOrigComparer);
+            for (int i = 0; i < snapshot.Count; i++)
+                dict[snapshot[i].Key] = snapshot[i].Value;
+        }
+        catch
+        {
+            // Never throw during Unload().
+        }
+    }
+
+    private static void TryPatchFargoNpcClosure()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("Fargowiltas", out Mod? fargo) || fargo.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? npcType = fargo.Code.GetType("Fargowiltas.Content.NPCs.FargoGlobalNPC");
+            MethodInfo? preAi = npcType?.GetMethod("PreAI", BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(NPC) }, null);
+            MethodInfo? getClosureGen = typeof(FastModCompatSystem).GetMethod(nameof(GetReusableFargoNpcClosure), sflags);
+            if (npcType is null || preAi is null || getClosureGen is null)
+                return;
+
+            bool ok = false;
+            _fargoNpcPreAiClosureIlHook = new ILHook(preAi, il =>
+            {
+                var instrs = il.Instrs;
+                if (instrs.Count > 0 &&
+                    instrs[0].OpCode == OpCodes.Newobj &&
+                    instrs[0].Operand is MethodReference mr &&
+                    mr.Name == ".ctor" &&
+                    mr.DeclaringType.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal))
+                {
+                    Type? dispType = npcType.GetNestedType(mr.DeclaringType.Name, BindingFlags.NonPublic);
+                    if (dispType is not null && dispType.GetConstructor(Type.EmptyTypes) is not null)
+                    {
+                        MethodInfo getClosure = getClosureGen.MakeGenericMethod(dispType);
+                        instrs[0].OpCode = OpCodes.Call;
+                        instrs[0].Operand = il.Import(getClosure);
+                        ok = true;
+                    }
+                }
+            });
+            if (!ok)
+            {
+                _fargoNpcPreAiClosureIlHook.Dispose();
+                _fargoNpcPreAiClosureIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: eliminated per-NPC <>c__DisplayClass20_0 alloc in Fargowiltas.FargoGlobalNPC.PreAI.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Fargowiltas FargoGlobalNPC.PreAI closure patch skipped: {ex.Message}");
+            _fargoNpcPreAiClosureIlHook?.Dispose();
+            _fargoNpcPreAiClosureIlHook = null;
+        }
+    }
+
+    private static void TryPatchSpiritVanillaMergeDirectSlot()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            Type? mergerType = spirit.Code.GetType("SpiritReforged.Common.TileCommon.TileMerging.TileMerger");
+            MethodInfo? drawMerge = mergerType?.GetMethod(
+                "DrawMerge",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(SpriteBatch), typeof(int), typeof(int), typeof(int[]) },
+                null);
+            FieldInfo? postField = typeof(TileLoader).GetField("HookPostDraw", BindingFlags.Static | BindingFlags.NonPublic);
+            if (drawMerge is null || postField?.GetValue(null) is not Action<int, int, int, SpriteBatch>[] postHooks)
+                return;
+
+            for (int i = 0; i < postHooks.Length; i++)
+            {
+                Action<int, int, int, SpriteBatch> d = postHooks[i];
+                string? typeName = d.Target?.GetType().FullName ?? d.Method.DeclaringType?.FullName;
+                if (typeName == "SpiritReforged.Common.TileCommon.TileMerging.VanillaMergeTile" && d.Method.Name == "PostDraw")
+                {
+                    _spiritDrawMergeDelegate = (SpiritTileDrawMergeDelegate)Delegate.CreateDelegate(
+                        typeof(SpiritTileDrawMergeDelegate), drawMerge);
+                    _origHookPostDrawRef = postHooks;
+                    _origVanillaMergeSlot = i;
+                    _origVanillaMergeDelegate = d;
+                    postHooks[i] = VanillaMergeTilePostDrawFast;
+                    Adamantine.Instance?.Logger.Info(
+                        "[Adamantine] FastModCompat: replaced SpiritReforged VanillaMergeTile.PostDraw HookPostDraw slot directly (0 SyncProxy, 0 B/tile).");
+                    return;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged VanillaMergeTile direct slot patch skipped: {ex.Message}");
+            _origHookPostDrawRef = null;
+            _origVanillaMergeSlot = -1;
+            _origVanillaMergeDelegate = null;
+            _spiritDrawMergeDelegate = null;
+        }
+    }
+
+    private static void VanillaMergeTilePostDrawFast(int i, int j, int type, SpriteBatch spriteBatch)
+    {
+        if (type != 40)
+            return;
+
+        if (AdamantineConfig.MasterEnabled && _spiritDrawMergeDelegate is not null)
+        {
+            _spiritDrawMergeDelegate(spriteBatch, i, j, ClayMergeSandIds);
+            return;
+        }
+
+        _origVanillaMergeDelegate?.Invoke(i, j, type, spriteBatch);
+    }
+
+    private static void TryPatchSpiritSavannaCloudGuard()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            if (spirit.TryFind<ModDust>("SavannaCloud", out ModDust? cloudDust))
+                FastDustSystem.SavannaCloudDustType = cloudDust.Type;
+            else
+                return;
+
+            Type? scType = spirit.Code.GetType("SpiritReforged.Content.Savanna.DustStorm.SavannaCloud");
+            MethodInfo? drawUnder = scType?.GetMethod("DrawUnderTiles", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (drawUnder is null)
+            {
+                FastDustSystem.SavannaCloudDustType = -1;
+                return;
+            }
+
+            _spiritSavannaCloudHook = new Hook(drawUnder, (HookSavannaDrawUnder)OnSpiritSavannaCloudDrawUnderTiles);
+            FastDustSystem.HasActiveSavannaCloud = true;
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] FastModCompat: guarding SpiritReforged SavannaCloud.DrawUnderTiles (dustType={FastDustSystem.SavannaCloudDustType}, skips 6000-slot scan when inactive).");
+        }
+        catch (Exception ex)
+        {
+            FastDustSystem.SavannaCloudDustType = -1;
+            FastDustSystem.HasActiveSavannaCloud = true;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged SavannaCloud guard skipped: {ex.Message}");
+            _spiritSavannaCloudHook?.Dispose();
+            _spiritSavannaCloudHook = null;
+        }
+    }
+
+    private static void OnSpiritSavannaCloudDrawUnderTiles(
+        OrigSavannaDrawUnder orig,
+        object self,
+        On_Main.orig_DrawBackgroundBlackFill origInner,
+        Main main)
+    {
+        if (AdamantineConfig.MasterEnabled &&
+            AdamantineConfig.FastDustCullingEnabled &&
+            !Main.gameMenu &&
+            !FastDustSystem.HasActiveSavannaCloud)
+        {
+            // FastDustSystem confirmed zero active SavannaCloud dusts; skip the 6000-slot scan cleanly.
+            origInner(main);
+            return;
+        }
+
+        orig(self, origInner, main);
+    }
+
+    private static void TryPatchSpiritOasisBg()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? uosType = spirit.Code.GetType("SpiritReforged.Content.Desert.Biome.UndergroundOasisScene");
+            Type? omType = spirit.Code.GetType("SpiritReforged.Common.WorldGeneration.Micropasses.Passes.OasisMicropass");
+            Type? easeType = spirit.Code.GetType("SpiritReforged.Common.Easing.EaseFunction");
+            Type? tmType = spirit.Code.GetType("SpiritReforged.Common.TileCommon.TileMethods");
+            Type? bgStyleType = spirit.Code.GetType("SpiritReforged.Content.Desert.Biome.UndergroundDesertScene+UndergroundDesertBackground");
+            MethodInfo? drawOpen = uosType?.GetMethod("DrawOpenBackground", sflags, null, new[] { typeof(On_Main.orig_DrawBackground), typeof(Main) }, null);
+            FieldInfo? fBg1 = uosType?.GetField("OpenBackground1", sflags);
+            FieldInfo? fBg2 = uosType?.GetField("OpenBackground2", sflags);
+            FieldInfo? fAreas = omType?.GetField("OasisAreas", sflags);
+            FieldInfo? fEase = easeType?.GetField("EaseQuadOut", sflags);
+            MethodInfo? mEase = easeType?.GetMethod("Ease", BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(float) }, null);
+            MethodInfo? mTileOffset = tmType?.GetProperty("TileOffset", sflags)?.GetMethod;
+
+            if (drawOpen is null || fBg1 is null || fBg2 is null || fAreas is null ||
+                fEase is null || mEase is null || mTileOffset is null || bgStyleType is null)
+            {
+                return;
+            }
+
+            object? easeObj = fEase.GetValue(null);
+            if (easeObj is null)
+                return;
+
+            ModBackgroundStyle? bgStyle = typeof(ModContent)
+                .GetMethod(nameof(ModContent.GetInstance), Type.EmptyTypes)
+                ?.MakeGenericMethod(bgStyleType)
+                .Invoke(null, null) as ModBackgroundStyle;
+            if (bgStyle is null)
+                return;
+
+            _spiritDesertBgSlot = bgStyle.Slot;
+            _getOasisBg1 = Expression.Lambda<Func<ReLogic.Content.Asset<Texture2D>?>>(Expression.Field(null, fBg1)).Compile();
+            _getOasisBg2 = Expression.Lambda<Func<ReLogic.Content.Asset<Texture2D>?>>(Expression.Field(null, fBg2)).Compile();
+            _getOasisAreas = Expression.Lambda<Func<HashSet<Rectangle>?>>(Expression.Field(null, fAreas)).Compile();
+            _spiritEaseQuadOut = (Func<float, float>)Delegate.CreateDelegate(typeof(Func<float, float>), easeObj, mEase);
+            _getSpiritTileOffset = (Func<Vector2>)Delegate.CreateDelegate(typeof(Func<Vector2>), mTileOffset);
+
+            _spiritOasisBgHook = new Hook(drawOpen, (HookOasisDrawOpenBg)OnSpiritOasisDrawOpenBackground);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: accelerated SpiritReforged UndergroundOasisScene.DrawOpenBackground (frustum cull + direct LightMap + coalesced draws).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged Oasis BG patch skipped: {ex.Message}");
+            _spiritOasisBgHook?.Dispose();
+            _spiritOasisBgHook = null;
+        }
+    }
+
+    private static void OnSpiritOasisDrawOpenBackground(
+        OrigOasisDrawOpenBg orig,
+        On_Main.orig_DrawBackground origInner,
+        Main main)
+    {
+        if (!AdamantineConfig.MasterEnabled ||
+            !AdamantineConfig.FastColorSliceEnabled ||
+            _getOasisBg1 is null || _getOasisBg2 is null || _getOasisAreas is null ||
+            _spiritEaseQuadOut is null || _getSpiritTileOffset is null ||
+            !LightMapAccess.TryGetActiveGridFast(
+                out int ax, out int ay, out int aw, out int ah, out _, out _,
+                out Vector3[] colors, out int mapH))
+        {
+            orig(origInner, main);
+            return;
+        }
+
+        ReLogic.Content.Asset<Texture2D>? bg1Asset = _getOasisBg1();
+        ReLogic.Content.Asset<Texture2D>? bg2Asset = _getOasisBg2();
+        HashSet<Rectangle>? areas = _getOasisAreas();
+        if (bg1Asset is null || bg2Asset is null || areas is null)
+        {
+            orig(origInner, main);
+            return;
+        }
+
+        origInner(main);
+
+        if (areas.Count == 0)
+            return;
+
+        Player player = Main.LocalPlayer;
+        if ((double)(player.Center.Y / 16f) <= Main.worldSurface || Main.undergroundBackground != _spiritDesertBgSlot)
+            return;
+
+        Texture2D tex1 = bg1Asset.Value;
+        Texture2D tex2 = bg2Asset.Value;
+        Texture2D magicPixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
+        SpriteBatch sb = Main.spriteBatch;
+        Vector2 screenPos = Main.screenPosition;
+        Vector2 tileOffset = _getSpiritTileOffset();
+        float parallaxFactor = 1f - Main.caveParallax;
+        float ease = _spiritEaseQuadOut(1f - Main.ugBackTransition);
+
+        // Conservative visible rect accounting for zoom-out (exact match if zoom >= 1).
+        Vector2 zoom = Main.GameViewMatrix.Zoom;
+        float padX = zoom.X > 0.01f && zoom.X < 1f ? (Main.screenWidth * 0.5f) * (1f / zoom.X - 1f) + 32f : 32f;
+        float padY = zoom.Y > 0.01f && zoom.Y < 1f ? (Main.screenHeight * 0.5f) * (1f / zoom.Y - 1f) + 32f : 32f;
+        float minScreenX = -padX;
+        float maxScreenX = Main.screenWidth + padX;
+        float minScreenY = -padY;
+        float maxScreenY = Main.screenHeight + padY;
+
+        Color tint2 = Color.White * 0.7f * ease;
+        Color tint1 = Color.White * ease;
+        Color blackEase = Color.Black * ease;
+        Rectangle tex2Bounds = tex2.Bounds;
+        Vector2 tex2HalfSize = new(tex2.Width * 0.5f, tex2.Height * 0.5f);
+        Vector2 tex1HalfSize = new(tex1.Width * 0.5f, tex1.Height * 0.5f);
+        float playerCenterX = player.Center.X;
+        float screenPosX = screenPos.X;
+
+        foreach (Rectangle area in areas)
+        {
+            Vector2 center = area.Center.ToWorldCoordinates(8f, 8f);
+            float snappedX = (int)(center.X / 40f) * 40f;
+            float snappedY = (int)(center.Y / 24f) * 24f;
+            float drawPosX = snappedX + (screenPosX - snappedX) * parallaxFactor + 126f;
+            float drawPosY = snappedY - 98f;
+            float wobbleX = MathHelper.Clamp((playerCenterX - snappedX) * 0.03f, -16f, 16f);
+
+            float bg2ScreenLeft = drawPosX + wobbleX - tex2HalfSize.X - screenPos.X + tileOffset.X;
+            float bg2ScreenTop = drawPosY - tex2HalfSize.Y - screenPos.Y + tileOffset.Y;
+            bool bg2Visible =
+                bg2ScreenLeft + tex2.Width >= minScreenX && bg2ScreenLeft <= maxScreenX &&
+                bg2ScreenTop + tex2.Height >= minScreenY && bg2ScreenTop <= maxScreenY;
+
+            if (bg2Visible)
+            {
+                sb.Draw(
+                    magicPixel,
+                    new Vector2(drawPosX + wobbleX - screenPos.X + tileOffset.X, drawPosY - screenPos.Y + tileOffset.Y),
+                    tex2Bounds,
+                    blackEase,
+                    0f,
+                    tex2HalfSize,
+                    1f,
+                    SpriteEffects.None,
+                    0f);
+
+                DrawOasisSlicedFast(
+                    sb, tex2, drawPosX + wobbleX, drawPosY, screenPos, tileOffset, tint2,
+                    minScreenX, maxScreenX, minScreenY, maxScreenY,
+                    ax, ay, aw, ah, colors, mapH);
+            }
+
+            float bg1ScreenLeft = drawPosX - tex1HalfSize.X - screenPos.X + tileOffset.X;
+            float bg1ScreenTop = drawPosY - tex1HalfSize.Y - screenPos.Y + tileOffset.Y;
+            if (bg1ScreenLeft + tex1.Width >= minScreenX && bg1ScreenLeft <= maxScreenX &&
+                bg1ScreenTop + tex1.Height >= minScreenY && bg1ScreenTop <= maxScreenY)
+            {
+                DrawOasisSlicedFast(
+                    sb, tex1, drawPosX, drawPosY, screenPos, tileOffset, tint1,
+                    minScreenX, maxScreenX, minScreenY, maxScreenY,
+                    ax, ay, aw, ah, colors, mapH);
+            }
+        }
+    }
+
+    private static void DrawOasisSlicedFast(
+        SpriteBatch sb,
+        Texture2D tex,
+        float centerX,
+        float centerY,
+        Vector2 screenPos,
+        Vector2 tileOffset,
+        Color tint,
+        float minScreenX,
+        float maxScreenX,
+        float minScreenY,
+        float maxScreenY,
+        int ax,
+        int ay,
+        int aw,
+        int ah,
+        Vector3[] colors,
+        int mapH)
+    {
+        int cols = tex.Width / 8;
+        int rows = tex.Height / 8;
+        if (cols <= 0 || rows <= 0)
+            return;
+
+        float topLeftX = centerX - tex.Width * 0.5f;
+        float topLeftY = centerY - tex.Height * 0.5f;
+        float baseScreenX = topLeftX - screenPos.X + tileOffset.X;
+        float baseScreenY = topLeftY - screenPos.Y + tileOffset.Y;
+
+        int xStart = (int)MathF.Floor((minScreenX - baseScreenX) / 8f);
+        int xEnd = (int)MathF.Ceiling((maxScreenX - baseScreenX) / 8f);
+        int yStart = (int)MathF.Floor((minScreenY - baseScreenY) / 8f);
+        int yEnd = (int)MathF.Ceiling((maxScreenY - baseScreenY) / 8f);
+        if (xStart < 0) xStart = 0;
+        if (yStart < 0) yStart = 0;
+        if (xEnd > cols) xEnd = cols;
+        if (yEnd > rows) yEnd = rows;
+        if (xStart >= xEnd || yStart >= yEnd)
+            return;
+
+        ref Vector3 cBase = ref colors[0];
+        int axEnd = ax + aw;
+        int ayEnd = ay + ah;
+
+        for (int x = xStart; x < xEnd; x++)
+        {
+            float ox = x * 8f;
+            float worldX = topLeftX + ox;
+            float screenX = baseScreenX + ox;
+            float px = worldX / 16f - 0.5f;
+            float fx = px % 1f;
+            int tx = (int)px;
+            bool x0In = tx >= ax && tx < axEnd;
+            bool x1In = tx + 1 >= ax && tx + 1 < axEnd;
+            int col0 = (tx - ax) * mapH;
+            int col1 = (tx + 1 - ax) * mapH;
+
+            int runStartY = -1;
+            Color runColor = default;
+            int runHeight = 0;
+
+            for (int y = yStart; y < yEnd; y++)
+            {
+                float oy = y * 8f;
+                float py = (topLeftY + oy) / 16f - 0.5f;
+                float fy = py % 1f;
+                int ty = (int)py;
+                bool y0In = ty >= ay && ty < ayEnd;
+                bool y1In = ty + 1 >= ay && ty + 1 < ayEnd;
+
+                Vector3 c00 = x0In && y0In ? Unsafe.Add(ref cBase, col0 + (ty - ay)) : Vector3.Zero;
+                Vector3 c10 = x1In && y0In ? Unsafe.Add(ref cBase, col1 + (ty - ay)) : Vector3.Zero;
+                Vector3 c01 = x0In && y1In ? Unsafe.Add(ref cBase, col0 + (ty + 1 - ay)) : Vector3.Zero;
+                Vector3 c11 = x1In && y1In ? Unsafe.Add(ref cBase, col1 + (ty + 1 - ay)) : Vector3.Zero;
+
+                Vector3 top = Vector3.Lerp(c00, c10, fx);
+                Vector3 bot = Vector3.Lerp(c01, c11, fx);
+                Vector3 light = Vector3.Lerp(top, bot, fy) * 0.9f;
+                Color drawColor = Utils.MultiplyRGB(new Color(light), tint);
+
+                if (runHeight == 0)
+                {
+                    runStartY = y;
+                    runColor = drawColor;
+                    runHeight = 8;
+                }
+                else if (drawColor.PackedValue == runColor.PackedValue)
+                {
+                    runHeight += 8;
+                }
+                else
+                {
+                    sb.Draw(
+                        tex,
+                        new Vector2(screenX, baseScreenY + runStartY * 8f),
+                        new Rectangle(x * 8, runStartY * 8, 8, runHeight),
+                        runColor);
+                    runStartY = y;
+                    runColor = drawColor;
+                    runHeight = 8;
+                }
+            }
+
+            if (runHeight > 0)
+            {
+                sb.Draw(
+                    tex,
+                    new Vector2(screenX, baseScreenY + runStartY * 8f),
+                    new Rectangle(x * 8, runStartY * 8, 8, runHeight),
+                    runColor);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool? ReadCritOverrideFast(ref NPC.HitModifiers modifiers)
     {
         return _getCritOverride is not null ? _getCritOverride(ref modifiers) : null;
@@ -1303,7 +4296,7 @@ public sealed class FastModCompatSystem : ModSystem
         if (!AdamantineConfig.MasterEnabled || _fargoSceneNearby is null)
             return orig(type);
 
-        if (!type.HasValue)
+        if (!type.HasValue || Main.LocalPlayer is null)
             return null;
 
         int targetType = type.GetValueOrDefault();
@@ -1352,15 +4345,41 @@ public sealed class FastModCompatSystem : ModSystem
             object? mb = list[i];
             if (mb is null || !shouldRender(mb))
                 continue;
-            if (getLayers(mb) is int[] intLayers)
+
+            if (!FargoMetaballLayerMasks.TryGetValue(mb, out int mask))
             {
-                for (int j = 0; j < intLayers.Length; j++)
+                mask = 0;
+                Array? layersArr = getLayers(mb);
+                if (layersArr is int[] initInts)
                 {
-                    if (intLayers[j] == targetLayer)
-                        return true;
+                    for (int j = 0; j < initInts.Length; j++)
+                    {
+                        int lv = initInts[j];
+                        if ((uint)lv >= 32u) { mask = -1; break; }
+                        mask |= 1 << lv;
+                    }
                 }
+                else if (layersArr is not null)
+                {
+                    for (int j = 0; j < layersArr.Length; j++)
+                    {
+                        object? v = layersArr.GetValue(j);
+                        int lv = v is not null ? Convert.ToInt32(v) : -1;
+                        if ((uint)lv >= 32u) { mask = -1; break; }
+                        mask |= 1 << lv;
+                    }
+                }
+                FargoMetaballLayerMasks[mb] = mask;
             }
-            else if (getLayers(mb) is Array arr)
+
+            if (mask >= 0)
+            {
+                if ((uint)targetLayer < 32u && (mask & (1 << targetLayer)) != 0)
+                    return true;
+                continue;
+            }
+
+            if (getLayers(mb) is Array arr)
             {
                 for (int j = 0; j < arr.Length; j++)
                 {
@@ -1409,7 +4428,8 @@ public sealed class FastModCompatSystem : ModSystem
                         instrs[i].Operand = il.Import(replacedLists == 0 ? getListA : getListB);
                         replacedLists++;
                     }
-                    else if (instrs[i].OpCode == OpCodes.Call &&
+                    else if (CachedMinionTargetType >= 0 &&
+                             instrs[i].OpCode == OpCodes.Call &&
                              instrs[i].Operand is MethodReference mr2 &&
                              mr2.Name == "NPCType" &&
                              mr2.FullName.Contains("MinionTarget"))
@@ -1429,12 +4449,12 @@ public sealed class FastModCompatSystem : ModSystem
             }
 
             // Also fast-path non-minion projectiles right at IL_0000 by clearing & reusing inside GetReusableMinionListA/B.
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 $"[Adamantine] FastModCompat: zero-trampoline IL patch active on SummonersAssociation ResetFriendlyAndChaseable (lists={replacedLists}, cachedNpcType={replacedNpcType}).");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] SummonersAssociation patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SummonersAssociation patch skipped: {ex.Message}");
             _summonersMinionIlHook?.Dispose();
             _summonersMinionIlHook = null;
         }
@@ -1502,13 +4522,13 @@ public sealed class FastModCompatSystem : ModSystem
 
             if (SpiritLocustFastActive || _spiritLocustAiIlHook is not null)
             {
-                ModContent.GetInstance<Adamantine>().Logger.Info(
+                Adamantine.Instance?.Logger.Info(
                     $"[Adamantine] FastModCompat: zero-trampoline empty-list guard active on SpiritReforged LocustDamageGlobalNPC (PreDraw={_spiritLocustPreDrawIlHook is not null}, PostDraw={_spiritLocustPostDrawIlHook is not null}, AI={_spiritLocustAiIlHook is not null}).");
             }
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] SpiritReforged LocustDamageGlobalNPC patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged LocustDamageGlobalNPC patch skipped: {ex.Message}");
             _spiritLocustPreDrawIlHook?.Dispose();
             _spiritLocustPreDrawIlHook = null;
             _spiritLocustPostDrawIlHook?.Dispose();
@@ -1567,12 +4587,12 @@ public sealed class FastModCompatSystem : ModSystem
                 Expression.Call(Expression.Convert(ep, fargoUiType), getLayerName), ep).Compile();
 
             _fargoUiModifyLayersHook = new Hook(modLayers, (HookModifyInterfaceLayers)OnFargoUiModifyInterfaceLayers);
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 "[Adamantine] FastModCompat: caching FargoUIManager.ModifyInterfaceLayers (zero per-frame closures/String.Concat).");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] FargoUIManager patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargoUIManager patch skipped: {ex.Message}");
             _fargoUiModifyLayersHook?.Dispose();
             _fargoUiModifyLayersHook = null;
         }
@@ -1604,33 +4624,41 @@ public sealed class FastModCompatSystem : ModSystem
         if (insertAt < 0)
             insertAt = 0;
 
-        foreach (System.Collections.DictionaryEntry entry in _fargoUiDict)
+        if (_fargoUiDict.Count != _fargoUiCachedCount)
         {
-            if (entry.Key is not string key || entry.Value is null)
-                continue;
-
-            if (!FargoUiLayerCache.TryGetValue(key, out LegacyGameInterfaceLayer? layer))
+            FargoUiLayerList.Clear();
+            foreach (System.Collections.DictionaryEntry entry in _fargoUiDict)
             {
-                object? fargoUi = _getFargoUiObj(entry.Value);
-                UserInterface? userInterface = _getFargoUserInterface(entry.Value);
-                if (fargoUi is null)
+                if (entry.Key is not string key || entry.Value is null)
                     continue;
-                string layerName = _getFargoUiLayerName(fargoUi);
-                Func<GameTime?> getLastTime = _getFargoLastUiGameTime;
-                layer = new LegacyGameInterfaceLayer(
-                    layerName,
-                    () =>
-                    {
-                        GameTime? gt = getLastTime();
-                        if (gt is not null && userInterface?.CurrentState is not null)
-                            userInterface.Draw(Main.spriteBatch, gt);
-                        return true;
-                    },
-                    InterfaceScaleType.UI);
-                FargoUiLayerCache[key] = layer;
+
+                if (!FargoUiLayerCache.TryGetValue(key, out LegacyGameInterfaceLayer? layer))
+                {
+                    object? fargoUi = _getFargoUiObj(entry.Value);
+                    UserInterface? userInterface = _getFargoUserInterface(entry.Value);
+                    if (fargoUi is null)
+                        continue;
+                    string layerName = _getFargoUiLayerName(fargoUi);
+                    Func<GameTime?> getLastTime = _getFargoLastUiGameTime;
+                    layer = new LegacyGameInterfaceLayer(
+                        layerName,
+                        () =>
+                        {
+                            GameTime? gt = getLastTime();
+                            if (gt is not null && userInterface?.CurrentState is not null)
+                                userInterface.Draw(Main.spriteBatch, gt);
+                            return true;
+                        },
+                        InterfaceScaleType.UI);
+                    FargoUiLayerCache[key] = layer;
+                }
+                FargoUiLayerList.Add(layer);
             }
-            layers.Insert(insertAt, layer);
+            _fargoUiCachedCount = _fargoUiDict.Count;
         }
+
+        for (int i = 0; i < FargoUiLayerList.Count; i++)
+            layers.Insert(insertAt, FargoUiLayerList[i]);
     }
 
     private static void TryPatchSpiritNpcEmptyGuards()
@@ -1674,13 +4702,13 @@ public sealed class FastModCompatSystem : ModSystem
 
             if (_spiritExtendedBuffIlHook is not null || _spiritStackingBuffIlHook is not null)
             {
-                ModContent.GetInstance<Adamantine>().Logger.Info(
+                Adamantine.Instance?.Logger.Info(
                     $"[Adamantine] FastModCompat: zero-trampoline empty-guard active on SpiritReforged NPCs (ExtendedBuff={_spiritExtendedBuffIlHook is not null}, StackingNPC={_spiritStackingBuffIlHook is not null}).");
             }
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] SpiritReforged NPC empty guards skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged NPC empty guards skipped: {ex.Message}");
         }
     }
 
@@ -1692,7 +4720,12 @@ public sealed class FastModCompatSystem : ModSystem
                 return;
 
             Type? iopType = spirit.Code.GetType("SpiritReforged.Common.MountCommon.InstancedOffsetPlayer");
-            MethodInfo? instOff = iopType?.GetMethod("InstanceOffset", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? instOff = iopType?.GetMethod(
+                "InstanceOffset",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                binder: null,
+                types: new[] { typeof(On_Player.orig_RotatedRelativePoint), typeof(Player), typeof(Vector2), typeof(bool), typeof(bool) },
+                modifiers: null);
             MethodInfo? isInvalid = iopType?.GetMethod("IsMountInvalid", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(Mount), typeof(Player) }, null);
             MethodInfo? getOffsets = iopType?.GetProperty("InstancedOffsets", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetMethod;
             FieldInfo? mountDataField = typeof(Mount).GetField("_data", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -1724,10 +4757,14 @@ public sealed class FastModCompatSystem : ModSystem
                 Expression.Call(Expression.Call(pParam, getModPlr), getOffsets), pParam).Compile();
 
             // Rewrite InstanceOffset body directly -> zero closure, zero Func<Vector2>, zero trampoline.
-            // Args: [0]=this, [1]=orig, [2]=self, [3]=pos, [4]=reverseRotation, [5]=addGfxOffY
+            // In MonoMod ILHook, il.Body.Method is static with `this` at Parameters[0] (HasThis == false).
             bool ok = false;
             _spiritInstancedOffsetIlHook = new ILHook(instOff, il =>
             {
+                int baseIdx = il.Body.Method.HasThis ? 0 : 1;
+                if (il.Body.Method.Parameters.Count != baseIdx + 5)
+                    return;
+
                 il.Body.Instructions.Clear();
                 il.Body.ExceptionHandlers.Clear();
                 il.Body.Variables.Clear();
@@ -1735,8 +4772,8 @@ public sealed class FastModCompatSystem : ModSystem
                 proc.Emit(OpCodes.Ldarg_1);
                 proc.Emit(OpCodes.Ldarg_2);
                 proc.Emit(OpCodes.Ldarg_3);
-                proc.Emit(OpCodes.Ldarg_S, il.Body.Method.Parameters[3]);
-                proc.Emit(OpCodes.Ldarg_S, il.Body.Method.Parameters[4]);
+                proc.Emit(OpCodes.Ldarg_S, il.Body.Method.Parameters[baseIdx + 3]);
+                proc.Emit(OpCodes.Ldarg_S, il.Body.Method.Parameters[baseIdx + 4]);
                 proc.Emit(OpCodes.Call, il.Import(fastHelper));
                 proc.Emit(OpCodes.Ret);
                 il.Body.MaxStackSize = 5;
@@ -1749,12 +4786,12 @@ public sealed class FastModCompatSystem : ModSystem
                 return;
             }
 
-            ModContent.GetInstance<Adamantine>().Logger.Info(
+            Adamantine.Instance?.Logger.Info(
                 "[Adamantine] FastModCompat: zero-alloc IL patch active on SpiritReforged InstancedOffsetPlayer.InstanceOffset.");
         }
         catch (Exception ex)
         {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] SpiritReforged InstancedOffsetPlayer patch skipped: {ex.Message}");
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged InstancedOffsetPlayer patch skipped: {ex.Message}");
             _spiritInstancedOffsetIlHook?.Dispose();
             _spiritInstancedOffsetIlHook = null;
         }
@@ -1837,69 +4874,6 @@ public sealed class FastModCompatSystem : ModSystem
         return true;
     }
 
-    private static void TryPatchSpiritVanillaMergeTile()
-    {
-        try
-        {
-            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
-                return;
-
-            MethodInfo? postDraw = spirit.Code
-                .GetType("SpiritReforged.Common.TileCommon.TileMerging.VanillaMergeTile")
-                ?.GetMethod(
-                    "PostDraw",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                    null,
-                    new[] { typeof(int), typeof(int), typeof(int), typeof(SpriteBatch) },
-                    null);
-            FieldInfo? cachedField = typeof(FastModCompatSystem).GetField(nameof(ClayMergeSandIds), BindingFlags.Static | BindingFlags.Public);
-            if (postDraw is null || cachedField is null)
-                return;
-
-            // Zero-trampoline in-place IL patch (eliminates both SyncProxy overhead & per-tile new int[1] alloc).
-            bool ok = false;
-            _spiritVanillaMergeIlHook = new ILHook(postDraw, il =>
-            {
-                var instrs = il.Instrs;
-                for (int i = 0; i + 5 < instrs.Count; i++)
-                {
-                    if (instrs[i].OpCode == OpCodes.Ldc_I4_1 &&
-                        instrs[i + 1].OpCode == OpCodes.Newarr &&
-                        instrs[i + 2].OpCode == OpCodes.Dup &&
-                        instrs[i + 3].OpCode == OpCodes.Ldc_I4_0 &&
-                        instrs[i + 4].OpCode == OpCodes.Ldc_I4_S && (sbyte)instrs[i + 4].Operand == 53 &&
-                        instrs[i + 5].OpCode == OpCodes.Stelem_I4)
-                    {
-                        instrs[i].OpCode = OpCodes.Ldsfld;
-                        instrs[i].Operand = il.Import(cachedField);
-                        for (int k = 1; k <= 5; k++)
-                        {
-                            instrs[i + k].OpCode = OpCodes.Nop;
-                            instrs[i + k].Operand = null;
-                        }
-                        ok = true;
-                        break;
-                    }
-                }
-            });
-            if (!ok)
-            {
-                _spiritVanillaMergeIlHook.Dispose();
-                _spiritVanillaMergeIlHook = null;
-                return;
-            }
-
-            ModContent.GetInstance<Adamantine>().Logger.Info(
-                "[Adamantine] FastModCompat: zero-trampoline IL patch active on SpiritReforged VanillaMergeTile.PostDraw (0 B/tile, 0 SyncProxy).");
-        }
-        catch (Exception ex)
-        {
-            ModContent.GetInstance<Adamantine>().Logger.Debug($"[Adamantine] SpiritReforged VanillaMergeTile IL patch skipped: {ex.Message}");
-            _spiritVanillaMergeIlHook?.Dispose();
-            _spiritVanillaMergeIlHook = null;
-        }
-    }
-
     private static bool IsLdarg1(Instruction ins) =>
         ins.OpCode == OpCodes.Ldarg_1;
 
@@ -1918,4 +4892,1064 @@ public sealed class FastModCompatSystem : ModSystem
         ins.OpCode == OpCodes.Callvirt &&
         ins.Operand is MethodReference mr &&
         mr.Name == name;
+
+    // =========================================================================
+    // Round 14 (Phase 3.21): Vanilla/tML Core + 28-Modpack CPU/GPU/GC Sweeps
+    // =========================================================================
+
+    private static void TryPatchModKeybindFullNameCache()
+    {
+        try
+        {
+            const BindingFlags iflags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            MethodInfo? fullNameGetter = typeof(ModKeybind).GetProperty("FullName", iflags)?.GetGetMethod(true);
+            MethodInfo? modGetter = typeof(ModKeybind).GetProperty("Mod", iflags)?.GetGetMethod(true);
+            MethodInfo? nameGetter = typeof(ModKeybind).GetProperty("Name", iflags)?.GetGetMethod(true);
+            if (fullNameGetter is null || modGetter is null || nameGetter is null)
+                return;
+
+            var pKb = Expression.Parameter(typeof(ModKeybind), "kb");
+            _getKeybindMod = Expression.Lambda<Func<ModKeybind, Mod?>>(Expression.Call(pKb, modGetter), pKb).Compile();
+            _getKeybindName = Expression.Lambda<Func<ModKeybind, string?>>(Expression.Call(pKb, nameGetter), pKb).Compile();
+
+            bool ok = false;
+            _modKeybindFullNameIlHook = new ILHook(fullNameGetter, il =>
+            {
+                ok = PatchModKeybindFullName(il);
+            });
+            if (!ok)
+            {
+                _modKeybindFullNameIlHook.Dispose();
+                _modKeybindFullNameIlHook = null;
+                _getKeybindMod = null;
+                _getKeybindName = null;
+                return;
+            }
+
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: zero-alloc ModKeybind.FullName cache ILHook active.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] ModKeybind.FullName patch skipped: {ex.Message}");
+            _modKeybindFullNameIlHook?.Dispose();
+            _modKeybindFullNameIlHook = null;
+            _getKeybindMod = null;
+            _getKeybindName = null;
+        }
+    }
+
+    internal static bool PatchModKeybindFullName(ILContext il)
+    {
+        if (il.Instrs.Count < 4)
+            return false;
+
+        const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        FieldInfo? masterField = typeof(AdamantineConfig).GetField(nameof(AdamantineConfig.MasterEnabled), sflags);
+        MethodInfo? helper = typeof(FastModCompatSystem).GetMethod(nameof(GetCachedModKeybindFullName), sflags);
+        if (masterField is null || helper is null)
+            return false;
+
+        var c = new ILCursor(il);
+        Instruction origStart = il.Instrs[0];
+        c.Emit(OpCodes.Ldsfld, il.Import(masterField));
+        c.Emit(OpCodes.Brfalse_S, origStart);
+        c.Emit(OpCodes.Ldarg_0);
+        c.Emit(OpCodes.Call, il.Import(helper));
+        c.Emit(OpCodes.Ret);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string GetCachedModKeybindFullName(ModKeybind kb)
+    {
+        if (ModKeybindFullNameCache.TryGetValue(kb, out string? cached))
+            return cached;
+        string modName = _getKeybindMod?.Invoke(kb)?.Name ?? string.Empty;
+        string keyName = _getKeybindName?.Invoke(kb) ?? string.Empty;
+        string full = string.Concat(modName, "/", keyName);
+        ModKeybindFullNameCache[kb] = full;
+        return full;
+    }
+
+    private static void TryPatchInfoDisplayLoaderAndName()
+    {
+        try
+        {
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            const BindingFlags iflags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            FieldInfo? listField = typeof(InfoDisplayLoader).GetField("globalInfoDisplays", sflags);
+            if (listField?.GetValue(null) is not IList<GlobalInfoDisplay> list)
+                return;
+            _globalInfoDisplays = list;
+
+            MethodInfo? gModName = typeof(GlobalInfoDisplay).GetMethod("ModifyDisplayName", iflags, null, new[] { typeof(InfoDisplay), typeof(string).MakeByRefType() }, null);
+            MethodInfo? gModVal = typeof(GlobalInfoDisplay).GetMethod("ModifyDisplayValue", iflags, null, new[] { typeof(InfoDisplay), typeof(string).MakeByRefType() }, null);
+            MethodInfo? gModCol = typeof(GlobalInfoDisplay).GetMethod("ModifyDisplayColor", iflags, null, new[] { typeof(InfoDisplay), typeof(Color).MakeByRefType(), typeof(Color).MakeByRefType() }, null);
+            if (gModName is not null)
+                _callGlobalInfoModifyName = (InfoDisplayModifyNameDel)Delegate.CreateDelegate(typeof(InfoDisplayModifyNameDel), gModName);
+            if (gModVal is not null)
+                _callGlobalInfoModifyValue = (InfoDisplayModifyNameDel)Delegate.CreateDelegate(typeof(InfoDisplayModifyNameDel), gModVal);
+            if (gModCol is not null)
+                _callGlobalInfoModifyColor = (InfoDisplayModifyColorDel)Delegate.CreateDelegate(typeof(InfoDisplayModifyColorDel), gModCol);
+
+            int patched = 0;
+
+            void TryHookLoader(string name, Type[] paramTypes, string helperName)
+            {
+                MethodInfo? target = typeof(InfoDisplayLoader).GetMethod(name, sflags, null, paramTypes, null);
+                MethodInfo? helper = typeof(FastModCompatSystem).GetMethod(helperName, sflags);
+                if (target is null || helper is null)
+                    return;
+
+                bool ok = false;
+                var h = new ILHook(target, il =>
+                {
+                    ok = PatchStaticPrefixDelegate(il, helper, paramTypes.Length);
+                });
+                if (ok)
+                {
+                    InfoDisplayLoaderIlHooks.Add(h);
+                    patched++;
+                }
+                else
+                {
+                    h.Dispose();
+                }
+            }
+
+            TryHookLoader("Active", new[] { typeof(InfoDisplay) }, nameof(RunInfoDisplayActiveFast));
+            if (_callGlobalInfoModifyName is not null)
+                TryHookLoader("ModifyDisplayName", new[] { typeof(InfoDisplay), typeof(string).MakeByRefType() }, nameof(RunInfoDisplayModifyNameFast));
+            if (_callGlobalInfoModifyValue is not null)
+                TryHookLoader("ModifyDisplayValue", new[] { typeof(InfoDisplay), typeof(string).MakeByRefType() }, nameof(RunInfoDisplayModifyValueFast));
+            if (_callGlobalInfoModifyColor is not null)
+                TryHookLoader("ModifyDisplayColor", new[] { typeof(InfoDisplay), typeof(Color).MakeByRefType(), typeof(Color).MakeByRefType() }, nameof(RunInfoDisplayModifyColorFast));
+            TryHookLoader("ModifyDisplayParameters", new[] { typeof(InfoDisplay), typeof(string).MakeByRefType(), typeof(string).MakeByRefType(), typeof(Color).MakeByRefType(), typeof(Color).MakeByRefType() }, nameof(RunInfoDisplayModifyParamsFast));
+
+            bool nameOk = false;
+            MethodInfo? dispNameGetter = typeof(InfoDisplay).GetProperty(
+                nameof(InfoDisplay.DisplayName),
+                BindingFlags.Instance | BindingFlags.Public)?.GetGetMethod();
+            if (dispNameGetter is not null)
+            {
+                _infoDisplayNameIlHook = new ILHook(dispNameGetter, il =>
+                {
+                    nameOk = PatchInfoDisplayName(il);
+                });
+                if (!nameOk)
+                {
+                    _infoDisplayNameIlHook.Dispose();
+                    _infoDisplayNameIlHook = null;
+                }
+            }
+
+            if (patched > 0 || nameOk)
+            {
+                Adamantine.Instance?.Logger.Info(
+                    $"[Adamantine] FastModCompat: InfoDisplay zero-alloc ILHooks active (loader={patched}/5, displayName={nameOk}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] InfoDisplayLoader patch skipped: {ex.Message}");
+            foreach (ILHook h in InfoDisplayLoaderIlHooks)
+                h.Dispose();
+            InfoDisplayLoaderIlHooks.Clear();
+            _infoDisplayNameIlHook?.Dispose();
+            _infoDisplayNameIlHook = null;
+        }
+    }
+
+    internal static bool PatchStaticPrefixDelegate(ILContext il, MethodInfo helper, int argCount)
+    {
+        if (il.Instrs.Count < 4)
+            return false;
+        const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        FieldInfo? masterField = typeof(AdamantineConfig).GetField(nameof(AdamantineConfig.MasterEnabled), sflags);
+        if (masterField is null)
+            return false;
+
+        var c = new ILCursor(il);
+        Instruction origStart = il.Instrs[0];
+        c.Emit(OpCodes.Ldsfld, il.Import(masterField));
+        c.Emit(OpCodes.Brfalse_S, origStart);
+        for (int i = 0; i < argCount; i++)
+        {
+            if (i == 0) c.Emit(OpCodes.Ldarg_0);
+            else if (i == 1) c.Emit(OpCodes.Ldarg_1);
+            else if (i == 2) c.Emit(OpCodes.Ldarg_2);
+            else if (i == 3) c.Emit(OpCodes.Ldarg_3);
+            else c.Emit(OpCodes.Ldarg_S, il.Body.Method.Parameters[i]);
+        }
+        c.Emit(OpCodes.Call, il.Import(helper));
+        c.Emit(OpCodes.Ret);
+        return true;
+    }
+
+    internal static bool PatchInfoDisplayName(ILContext il)
+    {
+        if (il.Instrs.Count < 4)
+            return false;
+        const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        FieldInfo? masterField = typeof(AdamantineConfig).GetField(nameof(AdamantineConfig.MasterEnabled), sflags);
+        MethodInfo? helper = typeof(FastModCompatSystem).GetMethod(nameof(GetCachedInfoDisplayName), sflags);
+        if (masterField is null || helper is null)
+            return false;
+
+        var c = new ILCursor(il);
+        Instruction origStart = il.Instrs[0];
+        c.Emit(OpCodes.Ldsfld, il.Import(masterField));
+        c.Emit(OpCodes.Brfalse_S, origStart);
+        c.Emit(OpCodes.Ldarg_0);
+        c.Emit(OpCodes.Call, il.Import(helper));
+        c.Emit(OpCodes.Ret);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static LocalizedText GetCachedInfoDisplayName(InfoDisplay display)
+    {
+        if (InfoDisplayNameCache.TryGetValue(display, out LocalizedText? cached))
+            return cached;
+        LocalizedText txt = display.GetLocalization("DisplayName", display.PrettyPrintName);
+        InfoDisplayNameCache[display] = txt;
+        return txt;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool RunInfoDisplayActiveFast(InfoDisplay currentDisplay)
+    {
+        bool active = currentDisplay.Active();
+        IList<GlobalInfoDisplay>? list = _globalInfoDisplays;
+        if (list is null)
+            return active;
+        int count = list.Count;
+        for (int i = 0; i < count; i++)
+        {
+            bool? ov = list[i].Active(currentDisplay);
+            if (ov.HasValue)
+                active &= ov.Value;
+        }
+        return active;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void RunInfoDisplayModifyNameFast(InfoDisplay currentDisplay, ref string displayName)
+    {
+        IList<GlobalInfoDisplay>? list = _globalInfoDisplays;
+        if (list is null)
+            return;
+        int count = list.Count;
+        if (count == 0)
+            return;
+        InfoDisplayModifyNameDel? cb = _callGlobalInfoModifyName;
+        if (cb is null)
+            return;
+        for (int i = 0; i < count; i++)
+            cb(list[i], currentDisplay, ref displayName);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void RunInfoDisplayModifyValueFast(InfoDisplay currentDisplay, ref string displayValue)
+    {
+        IList<GlobalInfoDisplay>? list = _globalInfoDisplays;
+        if (list is null)
+            return;
+        int count = list.Count;
+        if (count == 0)
+            return;
+        InfoDisplayModifyNameDel? cb = _callGlobalInfoModifyValue;
+        if (cb is null)
+            return;
+        for (int i = 0; i < count; i++)
+            cb(list[i], currentDisplay, ref displayValue);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void RunInfoDisplayModifyColorFast(InfoDisplay currentDisplay, ref Color displayColor, ref Color displayShadowColor)
+    {
+        IList<GlobalInfoDisplay>? list = _globalInfoDisplays;
+        if (list is null)
+            return;
+        int count = list.Count;
+        if (count == 0)
+            return;
+        InfoDisplayModifyColorDel? cb = _callGlobalInfoModifyColor;
+        if (cb is null)
+            return;
+        for (int i = 0; i < count; i++)
+            cb(list[i], currentDisplay, ref displayColor, ref displayShadowColor);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void RunInfoDisplayModifyParamsFast(
+        InfoDisplay currentDisplay,
+        ref string displayValue,
+        ref string displayName,
+        ref Color displayColor,
+        ref Color displayShadowColor)
+    {
+        IList<GlobalInfoDisplay>? list = _globalInfoDisplays;
+        if (list is null)
+            return;
+        int count = list.Count;
+        for (int i = 0; i < count; i++)
+            list[i].ModifyDisplayParameters(currentDisplay, ref displayValue, ref displayName, ref displayColor, ref displayShadowColor);
+    }
+
+    private static class FargoParticleFastCheck<TLayer> where TLayer : notnull
+    {
+        internal static Dictionary<TLayer, ParticleRenderer>? RegularByLayer;
+        internal static Dictionary<TLayer, ParticleRenderer>? PixelatedByLayer;
+        internal static System.Collections.IDictionary? ManualHandlersDict;
+        internal static readonly List<Dictionary<TLayer, List<IParticle>>> ManualLayerDicts = new();
+        internal static Dictionary<TLayer, List<IParticle>>? BlendingSmokeLayerDict;
+        internal static int ExpectedManualCount = -1;
+
+        internal static void Clear()
+        {
+            RegularByLayer = null;
+            PixelatedByLayer = null;
+            ManualHandlersDict = null;
+            ManualLayerDicts.Clear();
+            BlendingSmokeLayerDict = null;
+            ExpectedManualCount = -1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldSkipDrawTargets(TLayer layer)
+        {
+            if (!AdamantineConfig.MasterEnabled)
+                return false;
+
+            Dictionary<TLayer, ParticleRenderer>? reg = RegularByLayer;
+            if (reg is not null && reg.TryGetValue(layer, out ParticleRenderer? rpr) && rpr.Particles.Count > 0)
+                return false;
+
+            Dictionary<TLayer, ParticleRenderer>? pix = PixelatedByLayer;
+            if (pix is not null && pix.TryGetValue(layer, out ParticleRenderer? ppr) && ppr.Particles.Count > 0)
+                return false;
+
+            System.Collections.IDictionary? mh = ManualHandlersDict;
+            if (mh is not null && mh.Count != ExpectedManualCount)
+                return false;
+
+            int mCount = ManualLayerDicts.Count;
+            for (int i = 0; i < mCount; i++)
+            {
+                if (ManualLayerDicts[i].TryGetValue(layer, out List<IParticle>? list) && list.Count > 0)
+                    return false;
+            }
+
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldSkipDrawTargetAtLayer(TLayer layer, bool pixelated)
+        {
+            if (!AdamantineConfig.MasterEnabled)
+                return false;
+
+            Dictionary<TLayer, ParticleRenderer>? dict = pixelated ? PixelatedByLayer : RegularByLayer;
+            if (dict is null)
+                return false;
+            return !dict.TryGetValue(layer, out ParticleRenderer? pr) || pr.Particles.Count <= 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldSkipDrawParticlesToTargets(bool pixelated)
+        {
+            if (!AdamantineConfig.MasterEnabled)
+                return false;
+
+            Dictionary<TLayer, ParticleRenderer>? dict = pixelated ? PixelatedByLayer : RegularByLayer;
+            if (dict is null)
+                return false;
+            if (dict.Count == 0)
+                return true;
+
+            foreach (ParticleRenderer pr in dict.Values)
+            {
+                if (pr.Particles.Count > 0)
+                    return false;
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldSkipBlendingSmoke(TLayer layer)
+        {
+            if (!AdamantineConfig.MasterEnabled)
+                return false;
+
+            Dictionary<TLayer, List<IParticle>>? dict = BlendingSmokeLayerDict;
+            if (dict is null)
+                return false;
+            return !dict.TryGetValue(layer, out List<IParticle>? list) || list.Count <= 0;
+        }
+    }
+
+    private static void TryPatchFargoGlobalParticleEmptyGuards()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) || souls.Code is null)
+                return;
+
+            const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? gpsType = souls.Code.GetType("FargowiltasSouls.Common.Graphics.Particles.ParticleCore.GlobalParticleSystem");
+            Type? drawLayerType = souls.Code.GetType("FargowiltasSouls.Common.Graphics.Layering.DrawLayer");
+            Type? smokeHandlerType = souls.Code.GetType("FargowiltasSouls.Common.Graphics.Particles.ParticleTypes.BlendingSmokeParticleHandler");
+            if (gpsType is null || drawLayerType is null)
+                return;
+
+            object? regObj = gpsType.GetField("RegularParticleRenderersByLayer", any)?.GetValue(null);
+            object? pixObj = gpsType.GetField("PixelatedParticleRenderersByLayer", any)?.GetValue(null);
+            object? manualObj = gpsType.GetField("ManualParticleHandlers", any)?.GetValue(null);
+            if (regObj is null || pixObj is null || manualObj is not System.Collections.IDictionary manualDict)
+                return;
+
+            Type helperType = typeof(FargoParticleFastCheck<>).MakeGenericType(drawLayerType);
+            helperType.GetField("RegularByLayer", any)?.SetValue(null, regObj);
+            helperType.GetField("PixelatedByLayer", any)?.SetValue(null, pixObj);
+            helperType.GetField("ManualHandlersDict", any)?.SetValue(null, manualDict);
+
+            var manualLayerList = helperType.GetField("ManualLayerDicts", any)?.GetValue(null) as System.Collections.IList;
+            if (manualLayerList is null)
+                return;
+            manualLayerList.Clear();
+
+            bool allManualMapped = true;
+            foreach (object? handler in manualDict.Values)
+            {
+                if (handler is null)
+                {
+                    allManualMapped = false;
+                    break;
+                }
+                FieldInfo? layerDictField = null;
+                for (Type? cur = handler.GetType(); cur is not null && layerDictField is null; cur = cur.BaseType)
+                    layerDictField = cur.GetField("_particlesByDrawLayer", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
+                object? layerDictObj = layerDictField?.GetValue(handler);
+                if (layerDictObj is null)
+                {
+                    allManualMapped = false;
+                    break;
+                }
+                manualLayerList.Add(layerDictObj);
+                if (smokeHandlerType is not null && handler.GetType() == smokeHandlerType)
+                    helperType.GetField("BlendingSmokeLayerDict", any)?.SetValue(null, layerDictObj);
+            }
+
+            if (allManualMapped)
+                helperType.GetField("ExpectedManualCount", any)?.SetValue(null, manualDict.Count);
+
+            MethodInfo? clearMethod = helperType.GetMethod("Clear", any);
+            if (clearMethod is not null)
+                _clearFargoParticleCheck = (Action)Delegate.CreateDelegate(typeof(Action), clearMethod);
+
+            int patched = 0;
+
+            // 1. GlobalParticleSystem.DrawTargets(DrawLayer layer)
+            MethodInfo? drawTargets = gpsType.GetMethod("DrawTargets", any, null, new[] { drawLayerType }, null);
+            MethodInfo? skipDrawTargets = helperType.GetMethod("ShouldSkipDrawTargets", any);
+            if (drawTargets is not null && skipDrawTargets is not null && allManualMapped)
+            {
+                bool ok = false;
+                var h = new ILHook(drawTargets, il =>
+                {
+                    int baseIdx = il.Body.Method.HasThis ? 0 : (drawTargets.IsStatic ? 0 : 1);
+                    if (il.Instrs.Count < 4 || il.Body.Method.Parameters.Count <= baseIdx)
+                        return;
+                    var c = new ILCursor(il);
+                    Instruction orig = il.Instrs[0];
+                    c.Emit(OpCodes.Ldarg, il.Body.Method.Parameters[baseIdx]);
+                    c.Emit(OpCodes.Call, il.Import(skipDrawTargets));
+                    c.Emit(OpCodes.Brfalse_S, orig);
+                    c.Emit(OpCodes.Ret);
+                    ok = true;
+                });
+                if (ok) { FargoParticleGuardIlHooks.Add(h); patched++; }
+                else h.Dispose();
+            }
+
+            // 2. GlobalParticleSystem.DrawTargetAtLayer(DrawLayer layer, SpriteBatch sb, bool pixelated)
+            MethodInfo? drawAtLayer = gpsType.GetMethod("DrawTargetAtLayer", any, null, new[] { drawLayerType, typeof(SpriteBatch), typeof(bool) }, null);
+            MethodInfo? skipAtLayer = helperType.GetMethod("ShouldSkipDrawTargetAtLayer", any);
+            if (drawAtLayer is not null && skipAtLayer is not null)
+            {
+                bool ok = false;
+                var h = new ILHook(drawAtLayer, il =>
+                {
+                    int baseIdx = il.Body.Method.HasThis ? 0 : (drawAtLayer.IsStatic ? 0 : 1);
+                    if (il.Instrs.Count < 4 || il.Body.Method.Parameters.Count <= baseIdx + 2)
+                        return;
+                    var c = new ILCursor(il);
+                    Instruction orig = il.Instrs[0];
+                    c.Emit(OpCodes.Ldarg, il.Body.Method.Parameters[baseIdx]);
+                    c.Emit(OpCodes.Ldarg, il.Body.Method.Parameters[baseIdx + 2]);
+                    c.Emit(OpCodes.Call, il.Import(skipAtLayer));
+                    c.Emit(OpCodes.Brfalse_S, orig);
+                    c.Emit(OpCodes.Ret);
+                    ok = true;
+                });
+                if (ok) { FargoParticleGuardIlHooks.Add(h); patched++; }
+                else h.Dispose();
+            }
+
+            // 3. GlobalParticleSystem.DrawParticlesToTargets(SpriteBatch sb, bool pixelated)
+            MethodInfo? drawToTargets = gpsType.GetMethod("DrawParticlesToTargets", any, null, new[] { typeof(SpriteBatch), typeof(bool) }, null);
+            MethodInfo? skipToTargets = helperType.GetMethod("ShouldSkipDrawParticlesToTargets", any);
+            if (drawToTargets is not null && skipToTargets is not null)
+            {
+                bool ok = false;
+                var h = new ILHook(drawToTargets, il =>
+                {
+                    int baseIdx = il.Body.Method.HasThis ? 0 : (drawToTargets.IsStatic ? 0 : 1);
+                    if (il.Instrs.Count < 4 || il.Body.Method.Parameters.Count <= baseIdx + 1)
+                        return;
+                    var c = new ILCursor(il);
+                    Instruction orig = il.Instrs[0];
+                    c.Emit(OpCodes.Ldarg, il.Body.Method.Parameters[baseIdx + 1]);
+                    c.Emit(OpCodes.Call, il.Import(skipToTargets));
+                    c.Emit(OpCodes.Brfalse_S, orig);
+                    c.Emit(OpCodes.Ret);
+                    ok = true;
+                });
+                if (ok) { FargoParticleGuardIlHooks.Add(h); patched++; }
+                else h.Dispose();
+            }
+
+            // 4. BlendingSmokeParticleHandler.DrawParticles(SpriteBatch, DrawLayer, ref ParticleRendererSettings)
+            MethodInfo? smokeDraw = smokeHandlerType?.GetMethod(
+                "DrawParticles",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(SpriteBatch), drawLayerType, typeof(ParticleRendererSettings).MakeByRefType() },
+                null);
+            MethodInfo? skipSmoke = helperType.GetMethod("ShouldSkipBlendingSmoke", any);
+            if (smokeDraw is not null && skipSmoke is not null)
+            {
+                bool ok = false;
+                var h = new ILHook(smokeDraw, il =>
+                {
+                    int baseIdx = il.Body.Method.HasThis ? 0 : 1;
+                    if (il.Instrs.Count < 4 || il.Body.Method.Parameters.Count <= baseIdx + 1)
+                        return;
+                    var c = new ILCursor(il);
+                    Instruction orig = il.Instrs[0];
+                    c.Emit(OpCodes.Ldarg, il.Body.Method.Parameters[baseIdx + 1]);
+                    c.Emit(OpCodes.Call, il.Import(skipSmoke));
+                    c.Emit(OpCodes.Brfalse_S, orig);
+                    c.Emit(OpCodes.Ret);
+                    ok = true;
+                });
+                if (ok) { FargoParticleGuardIlHooks.Add(h); patched++; }
+                else h.Dispose();
+            }
+
+            if (patched > 0)
+            {
+                Adamantine.Instance?.Logger.Info(
+                    $"[Adamantine] FastModCompat: FargowiltasSouls GlobalParticleSystem empty-layer guards active ({patched}/4 hooks, manualHandlers={manualLayerList.Count}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargowiltasSouls GlobalParticleSystem patch skipped: {ex.Message}");
+            foreach (ILHook h in FargoParticleGuardIlHooks)
+                h.Dispose();
+            FargoParticleGuardIlHooks.Clear();
+            _clearFargoParticleCheck?.Invoke();
+            _clearFargoParticleCheck = null;
+        }
+    }
+
+    private static void TryPatchFargoFancySwingsCache()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) || souls.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? emodeProjType = souls.Code.GetType("FargowiltasSouls.Content.Projectiles.EModeGlobalProjectile");
+            MethodInfo? getter = emodeProjType?.GetProperty("FancySwings", sflags)?.GetGetMethod(true);
+            FieldInfo? cachedField = typeof(FastModCompatSystem).GetField(nameof(CachedFargoFancySwings), sflags);
+            if (getter is null || cachedField is null)
+                return;
+
+            if (getter.Invoke(null, null) is not HashSet<int> initial || initial.Count == 0)
+                return;
+            CachedFargoFancySwings = new HashSet<int>(initial);
+
+            bool ok = false;
+            _fargoFancySwingsIlHook = new ILHook(getter, il =>
+            {
+                ok = PatchReturnCachedArray(il, cachedField);
+            });
+            if (!ok)
+            {
+                _fargoFancySwingsIlHook.Dispose();
+                _fargoFancySwingsIlHook = null;
+                CachedFargoFancySwings = null;
+                return;
+            }
+
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] FastModCompat: FargowiltasSouls EModeGlobalProjectile.FancySwings cached ({CachedFargoFancySwings.Count} ids, zero-alloc).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] EModeGlobalProjectile.FancySwings patch skipped: {ex.Message}");
+            _fargoFancySwingsIlHook?.Dispose();
+            _fargoFancySwingsIlHook = null;
+            CachedFargoFancySwings = null;
+        }
+    }
+
+    private static void TryPatchFargoSoulsGlobalNpcPreAi()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) || souls.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? npcGlobalType = souls.Code.GetType("FargowiltasSouls.Core.Globals.FargoSoulsGlobalNPC");
+            MethodInfo? preAi = npcGlobalType?.GetMethod(
+                "PreAI",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(NPC) },
+                null);
+            MethodInfo? helper = typeof(FastModCompatSystem).GetMethod(nameof(AnyPlayerCachedForTick), sflags);
+            if (preAi is null || helper is null)
+                return;
+
+            int replaced = 0;
+            _fargoGlobalNpcPreAiIlHook = new ILHook(preAi, il =>
+            {
+                var instrs = il.Instrs;
+                for (int i = 0; i < instrs.Count; i++)
+                {
+                    if (instrs[i].OpCode == OpCodes.Call &&
+                        instrs[i].Operand is MethodReference mr &&
+                        mr.Name == "Any" &&
+                        mr.DeclaringType.FullName == "System.Linq.Enumerable" &&
+                        mr.FullName.Contains("Terraria.Player"))
+                    {
+                        instrs[i].Operand = il.Import(helper);
+                        replaced++;
+                    }
+                }
+            });
+
+            if (replaced == 0)
+            {
+                _fargoGlobalNpcPreAiIlHook.Dispose();
+                _fargoGlobalNpcPreAiIlHook = null;
+                return;
+            }
+
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] FastModCompat: FargowiltasSouls FargoSoulsGlobalNPC.PreAI tick-cached player scan active (sites={replaced}).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargoSoulsGlobalNPC.PreAI patch skipped: {ex.Message}");
+            _fargoGlobalNpcPreAiIlHook?.Dispose();
+            _fargoGlobalNpcPreAiIlHook = null;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool AnyPlayerCachedForTick(Player[] players, Func<Player, bool> predicate)
+    {
+        if (players is null || predicate is null)
+            return false;
+
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (predicate(players[i]))
+                    return true;
+            }
+            return false;
+        }
+
+        uint tick = Main.GameUpdateCount;
+        if (_sinisterIconTick == tick)
+            return _sinisterIconAnyAlive;
+
+        bool any = false;
+        int len = players.Length;
+        for (int i = 0; i < len; i++)
+        {
+            Player? p = players[i];
+            if (p is not null && p.active && predicate(p))
+            {
+                any = true;
+                break;
+            }
+        }
+        _sinisterIconTick = tick;
+        _sinisterIconAnyAlive = any;
+        return any;
+    }
+
+    private static void TryPatchSummonersAssociationLazyHook()
+    {
+        try
+        {
+            if (CachedMinionTargetType < 0)
+                return;
+            if (!ModLoader.TryGetMod("SummonersAssociation", out Mod? sa) || sa.Code is null)
+                return;
+
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? mcrType = sa.Code.GetType("SummonersAssociation.Items.MinionControlRod");
+            FieldInfo? hookField = mcrType?.GetField("ProjectileAIHook", sflags);
+            if (hookField?.GetValue(null) is not Hook extHook || !extHook.IsValid)
+                return;
+
+            _summonersProjectileAiExternalHook = extHook;
+            _summonersHookDetached = false;
+
+            if (AdamantineConfig.MasterEnabled)
+                SyncSummonersProjectileAiHook(false);
+
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] FastModCompat: SummonersAssociation MinionControlRod.ProjectileAIHook lazy-gated (targetType={CachedMinionTargetType}, detached={_summonersHookDetached}).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SummonersAssociation lazy-hook skipped: {ex.Message}");
+            _summonersProjectileAiExternalHook = null;
+            _summonersHookDetached = false;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void SyncSummonersProjectileAiHook(bool hasMinionTarget)
+    {
+        Hook? h = _summonersProjectileAiExternalHook;
+        if (h is null || !h.IsValid)
+            return;
+
+        if (!AdamantineConfig.MasterEnabled || hasMinionTarget)
+        {
+            if (_summonersHookDetached && !h.IsApplied)
+                h.Apply();
+            _summonersHookDetached = false;
+        }
+        else if (!_summonersHookDetached && h.IsApplied)
+        {
+            h.Undo();
+            _summonersHookDetached = true;
+        }
+    }
+
+    private static void RestoreSummonersProjectileAiHook()
+    {
+        Hook? h = _summonersProjectileAiExternalHook;
+        if (h is not null && _summonersHookDetached && h.IsValid && !h.IsApplied)
+        {
+            try { h.Apply(); } catch { /* ignore */ }
+        }
+        _summonersHookDetached = false;
+    }
+
+    private static void TryPatchSpiritChainObjectPostDraw()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? sysType = spirit.Code.GetType("SpiritReforged.Content.Ziggurat.Tiles.Chains.ChainObjectSystem");
+            Type? chainType = spirit.Code.GetType("SpiritReforged.Content.Ziggurat.Tiles.Chains.ChainObject");
+            Type? miscExtType = spirit.Code.GetType("SpiritReforged.Common.Misc.MiscExtensions");
+            if (sysType is null || chainType is null || miscExtType is null)
+                return;
+
+            MethodInfo? postDraw = sysType.GetMethod("PostDrawTiles", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            FieldInfo? dictField = sysType.GetField("ObjectByCoords", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? onScreenM = chainType.GetMethod("OnScreen", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            MethodInfo? drawM = chainType.GetMethod("Draw", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(SpriteBatch) }, null);
+            MethodInfo? beginDefM = miscExtType.GetMethod("BeginDefault", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(SpriteBatch) }, null);
+            if (postDraw is null || dictField is null || onScreenM is null || drawM is null || beginDefM is null)
+                return;
+
+            MethodInfo? genericRunner = typeof(FastModCompatSystem)
+                .GetMethod(nameof(BuildSpiritChainPostDrawRunner), any)
+                ?.MakeGenericMethod(chainType);
+            if (genericRunner is null)
+                return;
+
+            _runSpiritChainPostDrawFast = (Action?)genericRunner.Invoke(null, new object[] { dictField, onScreenM, drawM, beginDefM });
+            if (_runSpiritChainPostDrawFast is null)
+                return;
+
+            _spiritChainPostDrawHook = new Hook(postDraw, (HookVoidSelf)OnSpiritChainPostDrawTiles);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: SpiritReforged ChainObjectSystem.PostDrawTiles zero-box/zero-flush hook active.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged ChainObjectSystem patch skipped: {ex.Message}");
+            _spiritChainPostDrawHook?.Dispose();
+            _spiritChainPostDrawHook = null;
+            _runSpiritChainPostDrawFast = null;
+        }
+    }
+
+    private static Action BuildSpiritChainPostDrawRunner<TChain>(
+        FieldInfo dictField,
+        MethodInfo onScreenMethod,
+        MethodInfo drawMethod,
+        MethodInfo beginDefaultMethod) where TChain : class
+    {
+        var pChain = Expression.Parameter(typeof(TChain), "c");
+        var pSb = Expression.Parameter(typeof(SpriteBatch), "sb");
+        var getDict = Expression.Lambda<Func<Dictionary<Terraria.DataStructures.Point16, TChain>?>>(
+            Expression.Field(null, dictField)).Compile();
+        var onScreen = Expression.Lambda<Func<TChain, bool>>(
+            Expression.Call(pChain, onScreenMethod), pChain).Compile();
+        var draw = Expression.Lambda<Action<TChain, SpriteBatch>>(
+            Expression.Call(pChain, drawMethod, pSb), pChain, pSb).Compile();
+        var beginDef = (Action<SpriteBatch>)Delegate.CreateDelegate(typeof(Action<SpriteBatch>), beginDefaultMethod);
+
+        return () =>
+        {
+            Dictionary<Terraria.DataStructures.Point16, TChain>? dict = getDict();
+            if (dict is null || dict.Count == 0)
+                return;
+
+            bool begun = false;
+            SpriteBatch sb = Main.spriteBatch;
+            foreach (TChain obj in dict.Values)
+            {
+                if (obj is not null && onScreen(obj))
+                {
+                    if (!begun)
+                    {
+                        beginDef(sb);
+                        begun = true;
+                    }
+                    draw(obj, sb);
+                }
+            }
+            if (begun)
+                sb.End();
+        };
+    }
+
+    private static void OnSpiritChainPostDrawTiles(OrigVoidSelf orig, object self)
+    {
+        if (!AdamantineConfig.MasterEnabled || _runSpiritChainPostDrawFast is null)
+        {
+            orig(self);
+            return;
+        }
+        _runSpiritChainPostDrawFast();
+    }
+
+    private static void TryPatchSpiritSquarePrimitiveBuffers()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            Type? sqType = spirit.Code.GetType("SpiritReforged.Common.PrimitiveRendering.PrimitiveShape.SquarePrimitive");
+            if (sqType is null)
+                return;
+
+            MethodInfo? primStruct = sqType.GetMethod(
+                "PrimitiveStructure",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(VertexPositionColorTexture[]).MakeByRefType(), typeof(short[]).MakeByRefType() },
+                null);
+            if (primStruct is null)
+                return;
+
+            static Func<object, T>? CompileGetter<T>(Type t, string propName)
+            {
+                MethodInfo? gm = t.GetProperty(propName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetGetMethod(true);
+                if (gm is null) return null;
+                var p = Expression.Parameter(typeof(object), "o");
+                return Expression.Lambda<Func<object, T>>(Expression.Call(Expression.Convert(p, t), gm), p).Compile();
+            }
+
+            _getSquarePos = CompileGetter<Vector2>(sqType, "Position");
+            _getSquareHeight = CompileGetter<float>(sqType, "Height");
+            _getSquareLength = CompileGetter<float>(sqType, "Length");
+            _getSquareColor = CompileGetter<Color>(sqType, "Color");
+            _getSquareColorXCoordMod = CompileGetter<float>(sqType, "ColorXCoordMod");
+            _getSquareRotation = CompileGetter<float>(sqType, "Rotation");
+            _getSquareBottomPosOffset = CompileGetter<float>(sqType, "BottomPosOffset");
+
+            if (_getSquarePos is null || _getSquareHeight is null || _getSquareLength is null ||
+                _getSquareColor is null || _getSquareColorXCoordMod is null || _getSquareRotation is null ||
+                _getSquareBottomPosOffset is null)
+            {
+                return;
+            }
+
+            _spiritSquarePrimitiveHook = new Hook(primStruct, (HookSquarePrimitiveStructure)OnSpiritSquarePrimitiveStructure);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: SpiritReforged SquarePrimitive.PrimitiveStructure zero-alloc buffer reuse active.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged SquarePrimitive patch skipped: {ex.Message}");
+            _spiritSquarePrimitiveHook?.Dispose();
+            _spiritSquarePrimitiveHook = null;
+        }
+    }
+
+    internal static void FillSquarePrimitiveVertices(
+        VertexPositionColorTexture[] verts,
+        Vector2 position,
+        float length,
+        float height,
+        Color color,
+        float colorXCoordMod,
+        float rotation,
+        float bottomPosOffset)
+    {
+        float halfLen = length * 0.5f;
+        float halfHeight = height * 0.5f;
+        Vector2 bottomOffsetRot = new Vector2(bottomPosOffset, 0f).RotatedBy(rotation);
+
+        int idx = 0;
+        for (int i = 1; i >= -1; i -= 2)
+        {
+            float u = (float)((-i + 1) / 2);
+            Color c = color * (float)(byte)MathHelper.Lerp(1f, colorXCoordMod, u);
+            for (int j = -1; j <= 1; j += 2)
+            {
+                Vector2 offset = j == -1 ? bottomOffsetRot : Vector2.Zero;
+                Vector2 corner = new Vector2(i * halfLen, j * halfHeight).RotatedBy(rotation);
+                Vector2 vPos = (position - corner) + offset;
+                float v = (float)((-j + 1) / 2);
+                verts[idx++] = new VertexPositionColorTexture(new Vector3(vPos, 0f), c, new Vector2(u, v));
+            }
+        }
+    }
+
+    private static void OnSpiritSquarePrimitiveStructure(
+        OrigSquarePrimitiveStructure orig,
+        object self,
+        out VertexPositionColorTexture[] vertices,
+        out short[] indices)
+    {
+        if (!AdamantineConfig.MasterEnabled ||
+            _getSquarePos is null || _getSquareLength is null || _getSquareHeight is null ||
+            _getSquareColor is null || _getSquareColorXCoordMod is null || _getSquareRotation is null ||
+            _getSquareBottomPosOffset is null)
+        {
+            orig(self, out vertices, out indices);
+            return;
+        }
+
+        VertexPositionColorTexture[] verts = _reusableSquareVertices ??= new VertexPositionColorTexture[4];
+        FillSquarePrimitiveVertices(
+            verts,
+            _getSquarePos(self),
+            _getSquareLength(self),
+            _getSquareHeight(self),
+            _getSquareColor(self),
+            _getSquareColorXCoordMod(self),
+            _getSquareRotation(self),
+            _getSquareBottomPosOffset(self));
+        vertices = verts;
+        indices = SquarePrimitiveIndices;
+    }
+
+    private static void TryPatchPrismaAlchemyBuffBox()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("PrismaAlchemy", out Mod? prisma) || prisma.Code is null)
+                return;
+
+            Type? sysType = prisma.Code.GetType("PrismaAlchemy.Common.UI.BuffBox.BuffBoxSystem");
+            if (sysType is null)
+                return;
+
+            MethodInfo? modLayers = sysType.GetMethod(
+                "ModifyInterfaceLayers",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(List<GameInterfaceLayer>) },
+                null);
+            if (modLayers is null)
+                return;
+
+            MethodInfo? drawCallback = null;
+            foreach (MethodInfo m in sysType.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+            {
+                if (m.Name.StartsWith("<ModifyInterfaceLayers>b__", StringComparison.Ordinal) &&
+                    m.ReturnType == typeof(bool) &&
+                    m.GetParameters().Length == 0)
+                {
+                    drawCallback = m;
+                    break;
+                }
+            }
+            if (drawCallback is null)
+                return;
+
+            _prismaBuffBoxDrawMethod = drawCallback;
+            _prismaBuffBoxLayersHook = new Hook(modLayers, (HookModifyInterfaceLayersSelf)OnPrismaBuffBoxModifyInterfaceLayers);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: PrismaAlchemy BuffBoxSystem.ModifyInterfaceLayers cached layer hook active.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] PrismaAlchemy BuffBoxSystem patch skipped: {ex.Message}");
+            _prismaBuffBoxLayersHook?.Dispose();
+            _prismaBuffBoxLayersHook = null;
+            _prismaBuffBoxDrawMethod = null;
+        }
+    }
+
+    private static void OnPrismaBuffBoxModifyInterfaceLayers(
+        OrigModifyInterfaceLayersSelf orig,
+        object self,
+        List<GameInterfaceLayer> layers)
+    {
+        if (!AdamantineConfig.MasterEnabled || _prismaBuffBoxDrawMethod is null || layers is null)
+        {
+            orig(self, layers!);
+            return;
+        }
+
+        int mouseTextIdx = -1;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            if (layers[i].Name == "Vanilla: Mouse Text")
+            {
+                mouseTextIdx = i;
+                break;
+            }
+        }
+        if (mouseTextIdx == -1)
+            return;
+
+        if (!PrismaBuffBoxLayerCache.TryGetValue(self, out LegacyGameInterfaceLayer? layer))
+        {
+            var cb = (GameInterfaceDrawMethod)Delegate.CreateDelegate(typeof(GameInterfaceDrawMethod), self, _prismaBuffBoxDrawMethod);
+            layer = new LegacyGameInterfaceLayer("PrismaAclchemy: BuffBoxInterface", cb, InterfaceScaleType.UI);
+            PrismaBuffBoxLayerCache[self] = layer;
+        }
+        layers.Insert(mouseTextIdx, layer);
+    }
 }

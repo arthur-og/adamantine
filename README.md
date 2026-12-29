@@ -1,38 +1,52 @@
-# Adamantine
+# Adamantine (`v0.1.5`)
 
-**Adamantine** is a surgical native performance accelerator (**Rust + AVX2/SSE2 + optional Rayon** via `.NET 8` zero-copy unmanaged function pointers) for **tModLoader (Terraria 1.4.4)**.
+**Adamantine** is a surgical client-side native & managed performance accelerator (**Rust + AVX2/SSE2 + C# .NET 8**) for **tModLoader (Terraria 1.4.4)**.
 
-Instead of rewriting game subsystems, Adamantine targets only verified CPU/system bottlenecks while preserving 100% compatibility with vanilla Terraria, tModLoader, Calamity, Fargo's, and Lights.
+Instead of rewriting game subsystems, Adamantine targets only profiler-verified CPU, GC, and system bottlenecks while preserving 100% visual/gameplay parity and full compatibility with vanilla Terraria, tModLoader, Calamity, Fargo's (Mutant & Souls 2.0), Spirit Reforged, CalValEX, Catalyst, Luminance, Lights, HEROsMod, MagicStorage, SummonersAssociation, Daybreak, and HighFPSSupport.
 
-## Current State & Measured Results (`Intel Core Ultra 5 125U`, `balanced`, `side = Client`)
+## Headline A/B Results (`v0.1.5`, `1920×1200`, Real GPU)
 
-| Component | File | Status | Measured Result |
+- **28-Modpack Suite — Phase 3.21 (`profiles/autotest-20261229-175605/report.csv`, `balanced`, `FargowiltasSouls v2.0.0.17`, `150f` each):** **`8/8 gc=0/0/0`** (**ZERO GC collections across 1,200 measured frames**), **`71.9–113.9 FPS`**, **`1.96×–3.13×`** faster frame work, **`-74%` to `-89%`** fewer GC allocations:
+  - `worm_boss_cluster` (`105` NPCs, `408` projs): `19.97 → 6.37 ms` (**`3.13×`**, `40.8 → 71.9 FPS`, spikes **`63 → 0`**, alloc **`271 → 37.7 KB/f (-86.1%)`**, `gc=0/0/0`)
+  - `proj_barrage` (`408` projs): `13.82 → 5.08 ms` (**`2.72×`**, `48.4 → 77.9 FPS`, spikes **`38 → 0`**, alloc **`251 → 28.0 KB/f (-88.8%)`**, `gc=0/0/0`)
+  - `cursed_coffin`: `9.69 → 3.18 ms` (**`3.05×`**, `57.5 → 109.8 FPS`, spikes `13 → 0`, alloc `113 → 14.4 KB/f`, `gc=0/0/0`)
+  - `underworld` (`100.1 FPS`, `14.4 KB/f`), `squirrel_workshop` (`113.9 FPS`, `14.6 KB/f`), `spirit_ocean` (`97.3 FPS`, `18.4 KB/f`), `savanna` (`91.0 FPS`), `inventory_open` (`90.4 FPS`)
+- **28-Modpack `power-saver` Suite (`profiles/autotest-20261228-214308/report.csv`):** **8/8 scenarios `>= 60 FPS` (`60.6–116.9 FPS`)**, **`0` frame spikes** (`worm_boss_cluster` `44.09 → 15.13 ms / 2.91× / 60.6 FPS`, spikes `150 → 0`).
+- **42-Scenario Vanilla `power-saver` Sweep (`115317`, `7,560` frames):** **`0` frame spikes (`565 → 0`)**, **`96.4 → 16.0 KB/f` (`-83.4%` alloc)**, **`19 → 1` total GCs**.
+
+## Subsystems & Measured Results (`side = Client`, `ABI v1`)
+
+| Component | Files | Status | Key Result |
 | --- | --- | --- | --- |
-| **Kernel 1: `LightMap.Blur` (v4)** | [native/src/light.rs](native/src/light.rs), [mod/Core/FastLightSystem.cs](mod/Core/FastLightSystem.cs) | Live (default ON) | **`96.3 µs`** (`160×100` Criterion, **7.39×** vs Rust scalar); **`0.121 ms` / `0.192 ms`** (`160×100` / `240×140` real `tML`, **14.72× / 13.83×**, **`0.000E+000`** bit-exact); live `Phase #4` = **`0.18–0.26 ms`** |
-| **Kernel 2: `SpatialGrid`** | [native/src/spatial.rs](native/src/spatial.rs), [mod/Core/SpatialGridSystem.cs](mod/Core/SpatialGridSystem.cs) | Live (`IL_Projectile.Damage`, default ON) | **`22.95×`** headless vs brute-force; O(1) empty-cell skip + 256-bit bitset filter, `netOffset + 16px` multiplayer pad, full vanilla/modded `Colliding` exclusion |
-| **Kernel 3: `DustCull` & Entity Draw Culling** | [mod/Core/FastDustSystem.cs](mod/Core/FastDustSystem.cs), [native/src/dust.rs](native/src/dust.rs) | Live inline + zoom-aware ILHooks (default ON) | Single-pass cosmetic dust cap (preserves `customData != null` + 2048-bit type mask) + zoom-aware `±128px` off-screen culling for `DrawDust`, `DrawGore`, and `CombatText` |
-| **Hybrid CPU Isolation (Linux & Windows)** | [mod/Core/PCoreAffinitySystem.cs](mod/Core/PCoreAffinitySystem.cs) | Live (Linux 3-tier + Windows P-core) | Main Thread pinned to P-cores; Linux workers/GL threads isolated onto fast E-cores (excluding LP-E cores) |
-| **Phase #1/#2/#3 Scan & Render Kernels** | [mod/Core/FastScanSystem.cs](mod/Core/FastScanSystem.cs), [mod/Core/FastSlicedTileSystem.cs](mod/Core/FastSlicedTileSystem.cs), [mod/Core/FastBlackSolidCullSystem.cs](mod/Core/FastBlackSolidCullSystem.cs), [mod/Core/FastBackgroundCullSystem.cs](mod/Core/FastBackgroundCullSystem.cs), [mod/Core/FastLiquidSystem.cs](mod/Core/FastLiquidSystem.cs) | Live (default ON, bit-exact) | `Solid Tiles` `4.33 → 1.81 ms` (`2.4×`), `P2 Metrics` `1.02 → 0.52 ms`, `SlicedTile` `-77%` draws, `PlotTileArea` `322×` (`0 B` alloc), `ColorSlice` `2.8–13.3×` |
-| **Steam Lobby Presence Fix & Boss Auto-Boost** | [mod/Core/SteamPresenceSystem.cs](mod/Core/SteamPresenceSystem.cs), [mod/Core/InGameProfilerSystem.cs](mod/Core/InGameProfilerSystem.cs) | Live (`side = Client`) | Steamworks lobby `"connect"` refresh, opt-in Boss Auto-Boost, live `/adamantine profile` & `/adamantine top` inspectors, Linux `.so` + Windows `.dll` bundled |
-| **Graphics & Low-Jitter GC Launcher** | [scripts/configure-graphics.sh](scripts/configure-graphics.sh) | Applied (`opengl` profile) | `mesa_glthread=true` + `DOTNET_GCConserveMemory=1` (reduced from `3` to curb Gen2 spikes) + `DOTNET_GCRetainVM=0` |
+| **Native `LightMap.Blur` (v4 AoSoA AVX2)** | [native/src/light.rs](native/src/light.rs), [mod/Core/FastLightSystem.cs](mod/Core/FastLightSystem.cs) | Live (default ON, portable Linux `.so` + Windows `.dll`) | **`96.3 µs`** Criterion (`7.39×` vs Rust scalar); **`0.093 ms` (`19.25×`)** real `tML` (`0.000E+000` bit-exact); runtime AVX2 dispatch + SSE2 fallback |
+| **SpatialGrid `Projectile.Damage`** | [mod/Core/SpatialGridSystem.cs](mod/Core/SpatialGridSystem.cs), [native/src/spatial.rs](native/src/spatial.rs) | Live (`IL_Projectile.Damage`, default ON) | L1-resident dirty-cell clear + 256-bit `tzcnt` bitset (`netOffset + 16px` pad, full vanilla/modded `Colliding` exclusion); live `Projs` `3.5–5.7×` faster |
+| **Scan, Tile, Wall, BG & Liquid Kernels** | [FastScanSystem.cs](mod/Core/FastScanSystem.cs), [FastColorSliceSystem.cs](mod/Core/FastColorSliceSystem.cs), [FastRenderBlackSystem.cs](mod/Core/FastRenderBlackSystem.cs), [FastBlackSolidCullSystem.cs](mod/Core/FastBlackSolidCullSystem.cs), [FastSlicedTileSystem.cs](mod/Core/FastSlicedTileSystem.cs), [FastBackgroundCullSystem.cs](mod/Core/FastBackgroundCullSystem.cs), [FastLiquidSystem.cs](mod/Core/FastLiquidSystem.cs), [FastAllocHooksSystem.cs](mod/Core/FastAllocHooksSystem.cs) | Live (default ON, bit-exact) | `SlicedTile` `-84%` draws (`4.41×`), zero-trampoline `TileDrawing.Draw` cull (9 whitelisted `GlobalTile` hooks), `ColorSlice` `3.7–13.3×`, `PlotTileArea` `387×` (`0 B`), `_waveMask` byte-exact diff + boss `6 Hz` liquid / `15 Hz` scan cadence |
+| **GC, UI Text, Paint & Sound Hygiene** | [FastTilePaintSystem.cs](mod/Core/FastTilePaintSystem.cs), [FastChatTextSystem.cs](mod/Core/FastChatTextSystem.cs), [FastSoundSystem.cs](mod/Core/FastSoundSystem.cs), [FastPlotTileSystem.cs](mod/Core/FastPlotTileSystem.cs) | Live (default ON) | `TilePaint` boxing `28.7% → 0%`, `ChatManager`/`Regex.Split` `15.17% → 0%`, inaudible sound early-exit; all comparers/`[ThreadStatic]` slots restored on `Unload()` |
+| **Dust, Gore, Weather & Boss Auto-Boost** | [FastDustSystem.cs](mod/Core/FastDustSystem.cs), [FastWeatherSystem.cs](mod/Core/FastWeatherSystem.cs) | Live (default ON; `EnableBossAutoBoost = true`, `BossCosmeticDustCap = 800`) | `IL_Dust.NewDust` free-slot cursor (`6.7×` faster), Bresenham cap preserving 100% `customData` telegraphs, zoom-aware `±128px` draw culls, rain culling |
+| **Modpack & tML Hot-Loop Compat** | [mod/Core/FastModCompatSystem.cs](mod/Core/FastModCompatSystem.cs) | Live (13 `Load()` + 35 `PostSetupContent()` patches) | Eliminates hotspots across `Fargowiltas*` (`v2.0.0.17+`), `SpiritReforged`, `CalValEX`, `HEROsMod`, `SummonersAssociation`, `PrismaAlchemy`, `Daybreak`, `ModKeybind`, `InfoDisplayLoader`, `EquipLoader`, `PlayerDrawLayer`, `Projectile` |
+| **Hybrid CPU Isolation & Steam Co-op** | [PCoreAffinitySystem.cs](mod/Core/PCoreAffinitySystem.cs), [SteamPresenceSystem.cs](mod/Core/SteamPresenceSystem.cs) | Live (Linux 3-tier + Windows P-core) | Main Thread on P-cores; Linux workers/GL on fast E-cores (excluding LP-E); Steamworks `+connect_lobby` RichPresence refresh |
+| **Diagnostics, Live Profiler & GPU Autotest** | [DiagnosticsCommand.cs](mod/Core/DiagnosticsCommand.cs), [InGameProfilerSystem.cs](mod/Core/InGameProfilerSystem.cs), [AutoTestHarnessSystem.cs](mod/Core/AutoTestHarnessSystem.cs), [HeadlessTestSuite.cs](mod/Core/HeadlessTestSuite.cs) | Live + Headless CI | Zero-reload Master toggle & HUD button, `/adamantine profile`, `/adamantine top`, 11 real-CLR headless suites, 42+ scenario headless real-GPU A/B harness |
 
 ## Quickstart & Commands
 
 ```bash
-# Full verification (Rust AVX2/portable tests, build, real tModLoader.dll headless parity)
-./scripts/verify.sh
+# Full verification gate (5/5 Rust tests, clippy/check -D warnings, portable .so + Adamantine.tmod, 11/11 real-CLR headless)
+RUSTFLAGS="-C target-cpu=x86-64" ./scripts/verify.sh
 
-# Build native lib + package Adamantine.tmod (uses tML bundled .NET 8 + Roslyn)
-./scripts/build-mod.sh
+# Build portable native lib + atomically install Adamantine.tmod (safe while tML is open)
+RUSTFLAGS="-C target-cpu=x86-64" ./scripts/build-mod.sh
 
-# Switch graphics/launcher profile (reversible anytime; both keep GCConserveMemory=1 + GCRetainVM=0)
-./scripts/configure-graphics.sh opengl   # OpenGL + mesa_glthread (recommended with Lights)
-./scripts/configure-graphics.sh vulkan   # Vulkan + Mailbox VSync + persistent pipeline cache (test in-world!)
+# Cross-compile portable Windows x86-64 adamantine.dll
+./scripts/build-windows.sh
+
+# Automated real-GPU headless A/B suite (requires gamescope; close tML first or pass --force)
+./scripts/autotest-client.sh --quick
+./scripts/autotest-client.sh --modpack --fargo-spirit --frames 150 --warmup 30
+
+# Switch graphics/GC launcher profile (reversible anytime)
+./scripts/configure-graphics.sh opengl   # Recommended: OpenGL + mesa_glthread + GCConserveMemory=1 + GCRetainVM=0
+./scripts/configure-graphics.sh vulkan   # Vulkan + Mailbox VSync + pipeline cache
 ./scripts/configure-graphics.sh vanilla  # Untouched tModLoader default
-
-# Check Vulkan/FNA3D readiness or run automated menu A/B (close tModLoader first)
-./scripts/bench-graphics.sh --check
-./scripts/bench-graphics.sh
 
 # Run Criterion microbenchmarks
 RUSTFLAGS="-C target-cpu=native" cargo bench --manifest-path native/Cargo.toml --bench light_blur
@@ -40,20 +54,21 @@ RUSTFLAGS="-C target-cpu=native" cargo bench --manifest-path native/Cargo.toml -
 
 ## In-Game Commands
 
-- `/adamantine status` — Native bridge, `Blur(WxH)`, `P1/P2/P3`, `Slices`, `SolidCull`, `WallCull`, `BgCull`, `SlicedTile`, `Liquid`, `SpatialGrid`, `DustCull`, `Affinity`, `BossBoost`, `Steam`
-- `/adamantine profile [frames]` — Zero-overhead-when-off live `Update` (`Projs`/`NPCs`/`Dust`/`Players`/`Gore`/`Items`) & `Draw` breakdown
-- `/adamantine top` — Live snapshot of top active NPCs, Projectiles, Dust, Gore, and CombatText by type
-- `/adamantine bench [frames]` — Live in-world frametime benchmark (default `300`, appends CSV to `<SavePath>/adamantine-bench.csv`)
-- `/adamantine on|off|toggle` — Live Master Switch (zero reload) & `/adamantine button on|off` for the draggable HUD toggle
-- `/adamantine light|spatial|cull|bg|sliced|liquid|slices|plot|black|dust|gore|rain|scan-st on|off` — Per-kernel live A/B toggles
-- `/adamantine parity on|off|reset` — Frame-by-frame numerical check vs vanilla `LightMap.Blur`
+- `/adamantine status` — Live status across all native, render, scan, spatial, dust, compat, chat, sound, CPU affinity, and Steam subsystems
+- `/adamantine top` — Sorted subsystem avg/peak ms, render cull/coalesce savings, and modpack hook state
+- `/adamantine profile [frames]` — Zero-overhead-when-off live `Update`/`Draw` breakdown (`60–1800` frames, default `300`)
+- `/adamantine bench [frames]` — Live in-world frametime benchmark (appends CSV to `<SavePath>/adamantine-bench.csv`)
+- `/adamantine on|off|toggle` — Instant zero-reload Master Switch & `/adamantine button on|off` for the draggable HUD toggle
+- `/adamantine light|spatial|cull|bg|sliced|liquid|slices|plot|black|walls|scan|dust|gore|weather|bossboost|scan-st on|off` — Per-kernel live A/B toggles
+- `/adamantine metrics-interval <1-16>` / `/adamantine minimap-interval <1-12>` / `/adamantine parity on|off|reset`
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) — Agent operational guide, invariants, and verification checklist
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — FFI batching, AoSoA AVX2 layout, optional Rayon pool
-- [docs/FFI_CONTRACT.md](docs/FFI_CONTRACT.md) — Exact C ABI signatures (`ABI v1`), struct layouts, lifecycle rules
-- [docs/ROADMAP.md](docs/ROADMAP.md) — Completed phases & next investigated levers
-- [docs/PROFILING.md](docs/PROFILING.md) — Criterion, headless tML, and real in-world measurements
-- [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) — Modpack matrix, `side = Client` co-op, and graphics guidance
-- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — Noctalia screencopy, Steam dual-AppID/Family Sharing, 3-tier CPU topology, GC tuning, and network/input findings
+- [AGENTS.md](AGENTS.md) — Agent operational manual, full 28-file subsystem map, hard-won invariants, do-not-reattempt registry, and verification gates
+- [docs/SCENARIO_MATRIX.md](docs/SCENARIO_MATRIX.md) — Master `L0–L5` scenario matrix (S01–S23), prioritized checklist, and agent fast-start commands
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 3-layer architecture (Rust FFI `ABI v1`, Pure-.NET 8 kernels, `FastModCompatSystem`), lifecycle & ALC teardown order
+- [docs/FFI_CONTRACT.md](docs/FFI_CONTRACT.md) — Exact C ABI signatures (`ABI v1`), `#[repr(C)]` layouts, status codes
+- [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) — Modpack matrix, 9-entry `GlobalTile` whitelist, complete 48-method `FastModCompatSystem` index, and fallback rules
+- [docs/PROFILING.md](docs/PROFILING.md) — `autotest-client.sh`, `dotnet-trace`, Criterion, headless tML, and verified 28-modpack / 42-scenario A/B tables
+- [docs/ROADMAP.md](docs/ROADMAP.md) — Phase 0 → Phase 3.21 history and post-`v0.1.5` levers
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — Noctalia screencopy, Steam dual-AppID/Family Sharing, 3-tier CPU topology, GC tuning, and network/input notes

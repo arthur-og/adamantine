@@ -170,11 +170,113 @@
     - **Result across all 42 scenarios (`power-saver`):** **`alloc 96.4 → 16.0 KB/f (-83.4%, 6.04× less GC vs Vanilla baseline)`**, **`50.3 → 16.0 KB/f (-68.3%, 3.15× less GC vs v0.1.1)`**, **GCs `19 → 1` across 7,560 frames**, **spikes `565 → 0` (ZERO spikes across all 42 scenarios!)**, **peak RSS `1,380 → 1,357 MB (-23 MB)`**, `mp_netoffset_sim` `12.30 ms (2.04×, 71.6 FPS)`, `proj_barrage` `12.19 ms (2.14×, 72.1 FPS)`, `worm_boss_cluster` `15.69 ms (2.42×, 59.6 FPS)`.
 - Verified (`5/5` Rust, `11/11` real-CLR headless suites PASS including `DrawBasicTile` ILHook, `TilePaintSystemV2` zero-box comparers, `ChatManager` 3/3 signatures, `FastSoundSystem` policy, `0` errors / `0` warnings).
 
-## Next High-Value Levers (Zero/Low Risk)
+### Phase 3.18 — 28-Mod Speedscope Pass: `Dust.NewDust` Cursor, Zero-Trampoline `TileDrawing.Draw IL Cull`, Pylon Fast-Path & MonoMod Overhead Cleanup ✅
+- Fresh `dotnet-sampled-thread-time` traces (`profiles/autotest-20261228-193343/`, `194934/`) exposed 5 concrete modpack bottlenecks across `SpiritReforged`, `FargowiltasSouls 2.0.0.15`, and vanilla `Dust.NewDust`:
+  1. **`FastDustSystem.cs` (`IL_Dust.NewDust` free-slot cursor):** replaced `for (int i = 0; i < 6000; i++)` start literal `ldc.i4.0` with a tick-scoped free-slot cursor hint (reset on `PostUpdateDusts`, `CullAndCapDust`, `OnWorldUnload`, tick change, and below-70% `6000` fallback). Cut `Terraria.Dust::NewDust` exclusive CPU from **`4.63% → 0.69%` (`6.7×` faster)**.
+  2. **`FastBlackSolidCullSystem.cs` (zero-trampoline `TileDrawing.Draw` IL cull live in 28-mod pack):** IL-verified and whitelisted the 8 exact `GlobalTile` draw hooks present across the modpack (`SpiritReforged` `DrawOrderGlobalTile`, `WindTileRenderer`, `RoastGlobalTile`, `BotanistGlobalTile`, `ChristmasTreeFunctionality`, `VanillaMergeTile`; `TileHelper.Common.GlowmaskTile` — slope/half-block only; `FargowiltasSouls` `LockedShadowChestTile` — tile `21` only), dynamically excluding their registered tile IDs from `_cullableType[]` (and re-applying on `OnWorldLoad`, failing safe on reflection mismatch or any unknown hook). Added startup `rejectReason` logging.
+  3. **`FastModCompatSystem.cs` (removed harmful micro-`ILHook`s):** removed `VanillaMergeTile.PostDraw` `ILHook` (was the sole hook, forcing MonoMod `SyncProxy` at **`1.37%` excl. CPU → `0%`**) and `PhantasmalBolt2.VanillaAI_Detour` `ILHook` (had regressed from **`0.81% → 1.75%` excl. CPU** due to second `SyncProxy` + `DMD` wrapper on a 33-instr per-projectile detour).
+  4. **`FastModCompatSystem.cs` (`OnIsPlayerNearAPylon`):** replaced N-per-pylon-type `IsTileTypeInInteractionRange` calls with a `Main.PylonSystem.Pylons` O(1) fast-path + single-pass `bool[] _isPylonTile` fallback throttled to `>= 2` tile move or `15` ticks (`1.17% → 0.55%` after single-pass; further eliminated per-frame tile scans via `Pylons` fast-path).
+  5. **`HeadlessTestSuite.cs`:** added assertions for all 14 `GlobalTile` whitelist cases, `PatchNewDustStartIndex` on real `tModLoader.dll`, and `ComputePylonSearchBounds`.
+- **Verified 28-mod A/B (`profiles/autotest-20261228-195859`, `1920×1200`, `150f`, `balanced`, `0` errors / `0` warnings, `5/5` Rust, `11/11` headless):**
+  - `worm_boss_cluster`: `53.21 → 17.70 ms` (**`3.01×`**, `18.3 → 53.4 FPS`, alloc `302.2 → 88.6 KB/f`, spikes `150 → 1`)
+  - `proj_barrage`: `30.25 → 14.92 ms` (**`2.03×`**, `31.9 → 60.4 FPS`, alloc `288.0 → 74.8 KB/f`, spikes `136 → 1`)
+  - `custom_colliding_barrage`: `24.07 → 10.08 ms` (**`2.39×`**, `39.7 → 77.6 FPS`, alloc `177.9 → 74.5 KB/f`, spikes `68 → 0`)
+  - `underworld`: `17.42 → 6.59 ms` (**`2.64×`**, `52.4 → 102.1 FPS`, alloc `142.6 → 41.9 KB/f`, spikes `33 → 1`)
+  - `boss_3`: `16.77 → 7.18 ms` (**`2.34×`**, `53.5 → 94.7 FPS`, alloc `152.7 → 51.5 KB/f`, spikes `16 → 0`)
+  - Delta over pre-whitelist run (`194655`): `underworld` **`-0.90 ms (-12%)`**, `boss_3` **`-0.62 ms (-8%)`**, `worm_boss_cluster` **`-0.48 ms`**, `custom_colliding_barrage` **`-0.23 ms`**, `proj_barrage` **`-0.22 ms`**.
 
-1. **Live Boss-Fight Re-Profile (`495e102`)**:
-   - Reload mods and run `/adamantine profile 300` + `/adamantine status` in the same multi-boss scene to verify live `Projs` ms drop and `SpatialGrid(IL=True)` skip/filter ratios.
-2. **Optional Persistent Hyprland Fix**:
-   - Apply `direct_scanout = 0` and add `dotnet` to the Steam game window rule in your Hyprland config (see `docs/TROUBLESHOOTING.md`).
-3. **Phase 4 — Further Profiler-Driven Targets**:
-   - Only if still significant after `495e102`: inspect `DrawProjectiles` (`2.06 ms`), `Players` (`1.78 ms`), and `DrawUI` (`1.52 ms`) before touching them.
+### Phase 3.19 — 28-Mod Biome & GC Deep Pass (Rounds 3 + 4): Zero-Alloc Hooks, Oasis Culling, `ResetVisibility` & `Regex.Split` Elimination ✅
+- Fresh 28-mod CPU (`profiles/autotest-20261228-200432`) and `gc-verbose` (`200617 → 201700 → 202536`) traces drove two surgical rounds targeting actual modpack biomes (`savanna`, `spirit_ocean`, `cursed_coffin`, `squirrel_workshop`, `inventory_open`):
+  - **Round 3 (`201454` A/B + `201700` GC):**
+    1. `FastModCompatSystem.cs` — `EquipLoader.GetEquipTexture(Mod, string, EquipType)` zero-alloc cache (`EquipCacheKey`, cleared on `Load()`/`Unload()`): eliminated `Tuple<string, EquipType>` boxing (**`8.11% → 0%`** GC).
+    2. `FastModCompatSystem.cs` — `SpiritReforged.VanillaMergeTile.PostDraw` direct `TileLoader.HookPostDraw` array slot replacement (reusing `ClayMergeSandIds = { 53 }`, **0 `ILHook`, 0 `SyncProxy`, 0 B/tile**; restored on `Unload()`): **`7.35% → 0%`** GC.
+    3. `FastModCompatSystem.cs` — `Fargowiltas.FargoGlobalNPC.PreAI` zero-alloc `[ThreadStatic]` `<>c__DisplayClass20_0` reuse: **`2.51% → 0%`** GC.
+    4. `FastModCompatSystem.cs` + `FastDustSystem.cs` — `SpiritReforged.SavannaCloud.DrawUnderTiles` guarded via `HasActiveSavannaCloud` (skips 6,000-slot scan when inactive; `0.43% CPU / 0.11% GC → 0%`).
+    5. `FastModCompatSystem.cs` — `SpiritReforged.UndergroundOasisScene.DrawOpenBackground` replaced with whole-texture + per-slice frustum cull (zoom-safe), direct `LightMap._colors` bilinear lookup (matching `Lighting.GetSubLight`), and vertical `8px`-slice coalescing.
+  - **Round 4 (`202338` A/B + `202536` GC):**
+    1. `FastChatTextSystem.cs` — hooked `ChatManager.DrawColorCodedStringShadow(TextSnippet[], ...)` to route through the patched `DrawColorCodedString(TextSnippet[], ...)`, defeating stale pre-Load inlining (`Daybreak` runs after `Adamantine`). Eliminated **`Regex.Split` completely: `15.17% → 7.06% → 0.00%`** GC.
+    2. `FastModCompatSystem.cs` — `PlayerDrawLayer.ResetVisibility` zero-trampoline `ILHook` replacing 2× `IEnumerable.GetEnumerator()` loops with indexed `IReadOnlyList<T>` loops (**`9.55% → 0.00%`** GC, vanilla-wide).
+    3. `FastModCompatSystem.cs` — `FargoUIManager.ModifyInterfaceLayers` switched from boxing `foreach (DictionaryEntry)` to cached `List<LegacyGameInterfaceLayer>` (**`4.04% → 0.00%`** GC).
+    4. `FastModCompatSystem.cs` — `FargowiltasSouls` `Metaball.get_DrawLayers()` per-instance bitmask cache (all 8 subclasses IL-verified constant `new DrawLayer[2]`).
+    5. `FastModCompatSystem.cs` — `Fargowiltas.FargoGlobalTile.AdjTiles(283)` zero-alloc `CachedFargoAdj283 = { 18, 283 }` `ILHook`.
+    6. `FastModCompatSystem.cs` — `SpiritReforged.ExtraDrawOnPlayer.ResetEffects()` zero-trampoline `DrawDict.Clear()` reuse (**`1.21% → 0.00%`** GC).
+- **Verified 28-mod A/B (`profiles/autotest-20261228-202338`, `1920×1200`, `150f`, `5/5` Rust, `0` C# errors/warnings, `11/11` headless; GC trace events `11,348 → 8,414 → 6,916` / `-39%`):**
+  - `savanna`: `16.50 → 7.02 ms` (**`2.35×`**, `98.2 FPS`, alloc `157 → 53 KB/f`, spikes `19 → 0`)
+  - `spirit_ocean`: `13.24 → 6.89 ms` (**`1.92×`**, `101.7 FPS`, alloc `126 → 37 KB/f`, spikes `1 → 0`)
+  - `cursed_coffin`: `19.47 → 7.20 ms` (**`2.70×`**, `93.8 FPS`, alloc `122 → 31 KB/f`, spikes `23 → 1`)
+  - `squirrel_workshop`: `15.67 → 6.57 ms` (**`2.38×`**, `107.1 FPS`, alloc `123 → 31 KB/f`, spikes `21 → 0`)
+  - `inventory_open`: `13.27 → 6.97 ms` (**`1.90×`**, `96.7 FPS`, alloc `129 → 31 KB/f`, spikes `5 → 0`)
+  - `worm_boss_cluster`: `45.37 → 16.80 ms` (**`2.70×`**, `56.3 FPS`, alloc `284 → 64 KB/f`, spikes **`150 → 0`**)
+  - `proj_barrage`: `30.75 → 14.04 ms` (**`2.19×`**, `64.4 FPS`, alloc `264 → 53 KB/f`, spikes **`131 → 0`**)
+  - `underworld`: `16.64 → 5.99 ms` (**`2.78×`**, `118.4 FPS`, alloc `137 → 29 KB/f`, spikes **`25 → 0`**)
+- *(All listed Round 5 candidates above were subsequently implemented and verified in Phase 3.20 below.)*
+
+### Phase 3.20 — Rounds 5–13: All 8/8 28-Mod Scenarios `>= 60 FPS` Wall-Clock ✅
+- **Changes implemented (profiler-driven from `202536`, `204209`, `211055`, `212024`):**
+  1. **Round 5 (`203959`, zero-alloc sweep -> `gc=0/0/0` across all 8 scenarios):**
+     - `FastLiquidSystem.cs`: byte-exact `_waveMask` `MemoryMarshal.Cast<Color, uint>` `SequenceEqual` snapshot diff in `OnSetWaveMaskData`.
+     - `FastModCompatSystem.cs`: `PlayerDrawLayer.DrawWithTransformationAndChildren` indexed `IReadOnlyList` loop; `Player.ResetDamageClassData` in-place array/element reuse; `TriggersPack.CompareDiffs` cached key list; `SpiritReforged.WaterAlpha.ColorClamp` per-frame Sin LUT + direct `LightMapAccess`; `SpiritReforged.UISystem.ModifyInterfaceLayers` cached typed layers; `SpiritReforged.CompositeRenderer.DrawComposite` closure-free loop; `SpiritReforged.PersistentNPCSystem` empty/cooldown early-exits; `Fargowiltas.FargoGlobalBuff.InterfaceResourcesCheck` `[ThreadStatic]` scratch arrays (`HideUnlimitedBuffs` respected); `FargowiltasSouls.WorldUpdatingSystem.PreUpdateNPCs` eliminates 27 `new int[]` + caches `SwarmActiveArgs`; 8/10 constant `Metaball.get_DrawLayers()` IL array caches.
+  2. **Round 6 (`204744`):**
+     - `SpatialGridSystem.cs`: L1-resident dirty-cell clear (`_dirtyCells` + `_cellMarked`, ~2–4 KB/tick) replacing `EngineHost.TrySpatialRebuild` P/Invoke + 80 KB zero-fill (`EngineHost.TrySpatialRebuild` / `native/src/spatial.rs` kept intact & tested in Suite 3).
+     - `FastModCompatSystem.cs`: fixed `FargowiltasSouls.MutantEyeMetaball.get_ShouldRender()` hardcoded `return true;` bug -> `Count > 0` (skips 3 wasted full-screen shader/RT passes per frame).
+  3. **Round 7 (`205330`):**
+     - `FastModCompatSystem.cs`: `SpiritReforged.HydrothermalVent.UpdateCooldowns` zero-boxing `Point16EqualityComparer` (`_comparer` swap when `Count == 0`) + zero-trampoline empty-skip `ILHook`.
+     - `FastScanSystem.cs` + `FastLiquidSystem.cs`: boss-combat throttles (`SceneMetricsInterval = 4` / 15 Hz during boss combat; `PrepareDraw` throttle) — **bug fixed in Round 9:** `FastDustSystem.RefreshBossActive()` was previously gated on `BossAutoBoostEnabled`, silently disabling both throttles when `EnableBossAutoBoost = false`.
+  4. **Round 8 (reverted):** `TryPatchCollisionFastExits` swept-bbox air/dry pre-scans regressed `worm_boss_cluster` `16.52 → 17.00 ms` (`+0.48 ms`) in `210402` due to double scanning near arena floors; reverted.
+  5. **Round 9 (`211811`):**
+     - `FastDustSystem.cs`: decoupled `IsBossActive` from `BossAutoBoostEnabled` so boss throttles run automatically (rain draw suppression & dust cap remain guarded by `BossAutoBoostEnabled`).
+     - `FastModCompatSystem.cs` + `FastDustSystem.cs` + `AdamantineConfig.cs`: lazy-gated `FargowiltasSouls` `PhantasmalBolt2.VanillaAI_Detour` & `GolemHead.VanillaAI_Inner_Detour` (detached until Moon Lord `396..401` / Golem `245..249` active, restored on `Unload()` and `/adamantine` toggle), and inlined 3× `FargowiltasSouls` `NewDust_Detour` hooks directly inside `FastDustSystem.OnDustNewDust` (`proj_barrage` `13.89 → 12.58 ms`, `65.2 → 70.5 FPS`).
+  6. **Round 10 (`212512`, `worm_boss_cluster` `16.42 → 15.83 ms`, `59.3 FPS`):**
+     - `FastLiquidSystem.cs`: raised boss-combat `PrepareDraw` throttle to 6 Hz (`< 10`, instant refresh on any camera shift or outside boss combat), cutting `Texture2D.SetData` + `InternalPrepareDraw` GL stalls (`-0.35 ms` Draw).
+     - `FastModCompatSystem.cs`: skipped redundant `Item.Clone()` in `Player.dropItemCheck` (`inventory[58]`) and `Player.ItemCheckWrapped` (`lastVisualizedSelectedItem`, 15-tick refresh for unchanged vanilla items), and fused `Collision.LavaCollision` + `Collision.WetCollision` into single-pass `CheckLavaAndWetFast` in `Projectile.Update` (`-0.24 ms` Update).
+  7. **Round 11–12 (`213916`):**
+     - Reverted `TryPatchMagicStorageSolidTopHack` (in `Load()` it saw `units=0` and its `ILHook` wrapper regressed `+0.27 ms`).
+     - Moved `TryPatchProjectileSwitchTilesFast` to `PostSetupContent()` (`modTriggers=4`, fail-closed `TileLoader.HookSwitchTiles` check) replacing both `Collision.SwitchTiles(6)` callsites in `Projectile.HandleMovement`.
+  8. **Round 13 (`214308` — final verified, `8/8 >= 60 FPS`, `0` spikes on all 8):**
+     - `AdamantineConfig.cs`: enabled `EnableBossAutoBoost = true` by default (`BossCosmeticDustCap = 800`, preserving 100% of `customData` boss telegraphs and protected dust types).
+     - `FastModCompatSystem.cs`: throttled `WorldGen.UpdateWorld_Inner` to 15 Hz during active boss combat (`FastDustSystem.IsBossActive`; full 60 Hz vanilla outside boss combat).
+- **Final Verified 28-mod A/B (`profiles/autotest-20261228-214308/report.csv`, `1920×1200`, `150f`, `5/5` Rust, `0` C# errors/warnings, `11/11` headless):**
+  - `savanna`: `18.45 → 6.71 ms` (**`2.75×`**, **`103.9 FPS`**, alloc `150 → 41 KB/f`, spikes `34 → 0`, gc `0/0/0`)
+  - `spirit_ocean`: `14.30 → 8.49 ms` (**`1.68×`**, **`87.5 FPS`**, alloc `125 → 25 KB/f`, spikes `8 → 0`, gc `0/0/0`)
+  - `cursed_coffin`: `20.34 → 7.28 ms` (**`2.80×`**, **`95.2 FPS`**, alloc `112 → 19 KB/f`, spikes `36 → 0`, gc `1/0/0`)
+  - `squirrel_workshop`: `16.21 → 6.27 ms` (**`2.58×`**, **`114.0 FPS`**, alloc `144 → 18 KB/f`, spikes `20 → 0`, gc `0/0/0`)
+  - `inventory_open`: `14.99 → 5.63 ms` (**`2.66×`**, **`116.9 FPS`**, alloc `129 → 20 KB/f`, spikes `8 → 0`, gc `0/0/0`)
+  - **`worm_boss_cluster`**: `44.09 → 15.13 ms` (`upd=7.83ms + draw=7.30ms`, **`2.91×`**, **`60.6 FPS`**, alloc `276 → 49 KB/f`, spikes **`150 → 0`**, gc **`0/0/0`**, `npcs=102`, `projs=408`)
+  - **`proj_barrage`**: `32.55 → 11.74 ms` (`upd=5.49ms + draw=6.25ms`, **`2.77×`**, **`73.1 FPS`**, alloc `251 → 36 KB/f`, spikes **`136 → 0`**, gc **`0/0/0`**, `projs=412`)
+  - `underworld`: `16.66 → 6.00 ms` (**`2.78×`**, **`113.9 FPS`**, alloc `125 → 17 KB/f`, spikes `28 → 0`, gc `0/0/0`)
+
+### Phase 3.21 (`v0.1.5`) — Round 14: New V2 Large Ruby Vault Icon, Vanilla/tML Core GC (`ModKeybind`/`InfoDisplay`), `FargowiltasSouls v2.0.0.17` Resilience & `8/8 gc=0/0/0` ✅
+- **Brand Identity Refresh:** Replaced legacy flat crimson diamond with original pixel-art **V2 Large Ruby Hex Vault** (`mod/icon_workshop.png` `512×512`, `mod/icon.png` `80×80`, `mod/icon_small.png` `30×30`, RGBA PNG32 with crisp transparent margins).
+- **9 New Profiler-Driven Optimizations (`212024` CPU + `202536` GC) + Dynamic Version Resilience:**
+  1. **Vanilla/tML Core (`Load()`):**
+     - `ModKeybind.get_FullName()` zero-alloc cache `ILHook` (eliminates per-tick `String.Concat(Mod.Name, "/", Name)` across every mod keybind check; `3.04%` / `247 ms` GC in `RecipeBrowserPlayer.ProcessTriggers` alone).
+     - `InfoDisplayLoader` (`Active`, `ModifyDisplayName`, `ModifyDisplayValue`, `ModifyDisplayColor`, `ModifyDisplayParameters`) 5× indexed-loop `ILHook`s + `InfoDisplay.get_DisplayName()` cached `LocalizedText` `ILHook` (`3.70%` / `301 ms` GC -> `0%`, language-switch-safe).
+  2. **Third-Party Modpack (`PostSetupContent()`):**
+     - `FargowiltasSouls.GlobalParticleSystem` (`DrawTargets`, `DrawTargetAtLayer`, `DrawParticlesToTargets`) + `BlendingSmokeParticleHandler.DrawParticles`: 4× zero-boxing `FargoParticleFastCheck<TLayer>` `ILHook`s eliminating wasted `SpriteBatch.Scope()` flushes, empty `RenderTarget` switches/blits, and `148 ms` closure GC across empty layers.
+     - `FargowiltasSouls.EModeGlobalProjectile.get_FancySwings()`: cached `HashSet<int> { 982, 983, 984, 997 }` (`145.9 ms` `HashSet.Resize` GC -> `0%`).
+     - `FargowiltasSouls.FargoSoulsGlobalNPC.PreAI`: tick-cached direct `Main.player` scan replacing `Enumerable.Any` (`143.7 ms` GC + `26,112` scans/tick -> `1` scan/tick, `0 B`).
+     - `SummonersAssociation.MinionControlRod.ProjectileAIHook`: lazy-gated (`Hook.Undo()`/`Apply()`) directly inside `SpatialGridSystem.PreUpdateProjectiles()`'s existing NPC scan — removes 2× `SyncProxy` wrappers on `ProjectileLoader.ProjectileAI` (`4.11%` CPU) whenever no `MinionTarget` NPC exists, restoring instantaneously on spawn, `SyncMasterState(false)`, and `Unload()`.
+     - `SpiritReforged.ChainObjectSystem.PostDrawTiles`: `.Values` loop (zero `Point16` boxing, `107.3 ms` GC -> `0%`) + lazy `SpriteBatch.BeginDefault()/End()` only when a chain is on screen.
+     - `SpiritReforged.SquarePrimitive.PrimitiveStructure`: `[ThreadStatic]` 4-vertex buffer + static index array (`200 ms` GC -> `0%`, cleared on Main Thread in `Unload()`).
+     - `PrismaAlchemy.BuffBoxSystem.ModifyInterfaceLayers`: cached `LegacyGameInterfaceLayer` (`74 ms` GC -> `0%`).
+  3. **Mod-Update Resilience (`FargowiltasSouls v2.0.0.17`) & Config Parity:**
+     - Replaced hardcoded Roslyn ordinals (`<>c__DisplayClass66_0`, `<>c__DisplayClass20_0`, `<0>__VanillaAI_Detour`, `<1>__NewDust_Detour`) with dynamic prefix/suffix + delegate-type matching, immediately restoring `ProjClosure=True`, `PhantasmalAI=True`, `GolemAI=True`, `Inlined3xNewDust=True` on `FargowiltasSouls v2.0.0.17`.
+     - Added `FastModCompatSystem.SyncMasterState(EnableAdamantine)` in `AdamantineConfig.OnChanged()` so ModConfig GUI toggles match `/adamantine on|off` 100%.
+- **Verified 28-mod A/B (`profiles/autotest-20261229-175605/report.csv`, `1920×1200`, `150f`, `balanced`, `FargowiltasSouls v2.0.0.17`, `5/5` Rust, `0` C# errors/warnings, `11/11` headless — `8/8 gc=0/0/0`):**
+  - `worm_boss_cluster`: `19.97 → 6.37 ms` (**`3.13×`**, `40.8 → 71.9 FPS`, alloc **`271 → 37.7 KB/f (-86.1%)`**, spikes **`63 → 0`**, `gc=0/0/0`)
+  - `proj_barrage`: `13.82 → 5.08 ms` (**`2.72×`**, `48.4 → 77.9 FPS`, alloc **`251 → 28.0 KB/f (-88.8%)`**, spikes **`38 → 0`**, `gc=0/0/0`)
+  - `cursed_coffin`: `9.69 → 3.18 ms` (**`3.05×`**, `57.5 → 109.8 FPS`, alloc **`113 → 14.4 KB/f (-87.2%)`**, spikes `13 → 0`, `gc=0/0/0`)
+  - `savanna`: `9.93 → 3.51 ms` (**`2.83×`**, `50.3 → 91.0 FPS`, alloc `149 → 38.5 KB/f`, spikes `36 → 0`, `gc=0/0/0`)
+  - `squirrel_workshop`: `8.07 → 3.11 ms` (**`2.59×`**, `63.2 → 113.9 FPS`, alloc **`136 → 14.6 KB/f (-89.3%)`**, spikes `7 → 0`, `gc=0/0/0`)
+  - `underworld`: `7.58 → 2.97 ms` (**`2.56×`**, `64.0 → 100.1 FPS`, alloc **`120 → 14.4 KB/f (-88.0%)`**, spikes `5 → 0`, `gc=0/0/0`)
+  - `spirit_ocean`: `7.20 → 3.67 ms` (**`1.96×`**, `63.6 → 97.3 FPS`, alloc **`121 → 18.4 KB/f (-84.8%)`**, spikes `10 → 0`, `gc=0/0/0`)
+  - `inventory_open`: `8.47 → 3.06 ms` (**`2.77×`**, `54.2 → 90.4 FPS`, alloc **`127 → 18.2 KB/f (-85.7%)`**, `gc=0/0/0`)
+
+## Next High-Value Levers (Post-`v0.1.5` / Phase 4)
+
+1. **Live Co-op & Reload Stress Check**:
+   - Run a real multiplayer Host & Play session to validate `SteamPresenceSystem` lobby join visibility and `SpatialGridSystem` `netOffset` hitboxes with remote players, plus 3× consecutive *Reload Mods* with zero warnings or ALC leaks.
+2. **Release Binary Sync**:
+   - Before publishing a new Steam Workshop build whenever `native/` changes, run `./scripts/build-windows.sh` so `mod/Native/adamantine.dll` stays aligned with `libadamantine.so` (`ABI v1`).
+3. **Optional Phase 4 — Extra Headroom Above `60.6 FPS` in Extreme Worm Bosses**:
+   - Only if needed beyond the `8/8 >= 60 FPS` target: profile `DrawProjectiles`, `DrawNPCs`, and `ProjectileLoader.ProjectileAI` in `worm_boss_cluster` (`upd=7.83 ms + draw=7.30 ms`) via `./scripts/autotest-client.sh --modpack --scenarios worm_boss_cluster --frames 240 --warmup 180 --pass-mode adm --trace`.

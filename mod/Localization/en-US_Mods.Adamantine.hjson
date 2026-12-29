@@ -35,8 +35,8 @@ Configs: {
 		}
 
 		EnableFastRenderBlack: {
-			Label: Fast RenderBlack (Parallel + Zero-Alloc)
-			Tooltip: Reuses DepthStencilState.Default in RenderBlack, drops per-frame Stopwatch, and computes DrawBlack spans across E-cores.
+			Label: Fast RenderBlack (Column-Major + Zero-Alloc)
+			Tooltip: Reuses DepthStencilState.Default in RenderBlack, drops per-frame Stopwatch, and runs brightness-first column-major DrawBlack spans on the P-core.
 		}
 
 		EnableFastRenderWalls: {
@@ -51,7 +51,7 @@ Configs: {
 
 		EnableFastBlackSolidCull: {
 			Label: Fast Black Solid Cull (Occluded Tiles)
-			Tooltip: Skips DrawSingleTile for strictly vanilla, pitch-black, fullbright-free solid tiles surrounded on all 4 sides by opaque solid blocks.
+			Tooltip: Skips DrawSingleTile for pitch-black, fullbright-free vanilla and safe modded opaque solid tiles surrounded on all 4 sides by opaque solid blocks.
 		}
 
 		EnableFastSlicedTile: {
@@ -60,8 +60,8 @@ Configs: {
 		}
 
 		EnableFastLiquid: {
-			Label: Fast Liquid Rendering (PrepareDraw Dedup)
-			Tooltip: Deduplicates identical back-to-back LiquidRenderer.PrepareDraw calls per frame and swaps GetCornerColors/LilyPad lookups in-place inside DrawNormalLiquids.
+			Label: Fast Liquid Rendering (Dedup + WaveMask Diff)
+			Tooltip: Deduplicates back-to-back LiquidRenderer.PrepareDraw calls (6 Hz during active boss fights, instant on camera move), skips unchanged _waveMask GPU uploads, and swaps GetCornerColors/LilyPad lookups in-place inside DrawNormalLiquids.
 		}
 
 		EnableFastBackgroundCull: {
@@ -85,7 +85,7 @@ Configs: {
 		}
 
 		EnableBossAutoBoost: {
-			Label: Boss Fight Auto-Boost (Opt-In)
+			Label: Boss Fight Auto-Boost
 			Tooltip: When a boss is active, automatically applies BossCosmeticDustCap (preserving 100% of customData boss telegraphs) and suppresses rain drawing for smoother boss fights.
 		}
 
@@ -95,8 +95,8 @@ Configs: {
 		}
 
 		EnableSpatialGrid: {
-			Label: Spatial Grid Projectile Collision (Rust Bitset)
-			Tooltip: Rebuilds a 256-bit NPC spatial bitset each tick and skips distant NPCs inside Projectile.Damage (preserves all custom Colliding projectiles, whips, flails, and multiplayer netOffset).
+			Label: Spatial Grid Projectile Collision (256-Bit Bitset)
+			Tooltip: Rebuilds an L1-resident 256-bit NPC spatial bitset each tick and skips distant NPCs inside Projectile.Damage via tzcnt (preserves all custom Colliding projectiles, whips, flails, and multiplayer netOffset).
 		}
 
 		EnableFastDustCulling: {
@@ -121,12 +121,12 @@ Configs: {
 
 		SceneMetricsInterval: {
 			Label: Scene Metrics Interval
-			Tooltip: Runs SceneMetrics (biomes/campfires/Fargowiltas counts) every N lighting frames. Refreshes immediately on >=6 tile movement.
+			Tooltip: Runs SceneMetrics (biomes/campfires/Fargowiltas counts) every N lighting frames (default = 1; automatically 15 Hz during active boss fights). Refreshes immediately on >=12 tile movement.
 		}
 
 		MiniMapUpdateInterval: {
 			Label: MiniMap Update Interval
-			Tooltip: Runs ExportToMiniMap every N lighting frames. Refreshes immediately on >=6 tile movement or fullscreen map.
+			Tooltip: Runs ExportToMiniMap every N lighting frames (default = 4). Refreshes immediately on >=12 tile movement or fullscreen map.
 		}
 
 		EnableSteamPresenceFix: {

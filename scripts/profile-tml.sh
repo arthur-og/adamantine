@@ -24,10 +24,12 @@ fi
 mkdir -p "$PROFILES_DIR"
 echo "[adamantine] Recording ${DURATION}s Speedscope trace from tModLoader PID=$PID -> ${OUT_BASE}.speedscope.json"
 
+DUR_HMS="$(printf '%02d:%02d:%02d' $((DURATION/3600)) $(((DURATION%3600)/60)) $((DURATION%60)))"
+
 dotnet-trace collect \
   --process-id "$PID" \
   --format Speedscope \
-  --duration "00:00:$(printf '%02d' "$DURATION")" \
+  --duration "$DUR_HMS" \
   --output "${OUT_BASE}.nettrace"
 
 echo "[adamantine] Done. Open ${OUT_BASE}.speedscope.json in https://www.speedscope.app/ (Left Heavy view)."

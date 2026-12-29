@@ -31,13 +31,66 @@ ilspycmd -t Terraria.Graphics.Light.LightMap \
 3. Open <https://www.speedscope.app/> (runs 100% locally in browser) and load the `.speedscope.json` file.
 4. Switch to **Left Heavy** view and record the table below.
 
-## 3. Baseline vs Optimized Log
+## 3. Automated Real-GPU Headless A/B & Trace Pipeline (`scripts/autotest-client.sh`)
 
-| Scenario / Date | `LightMap.Blur` | `Projectile.Damage` | `Dust.UpdateDust` | `Main.DrawDust` | `TileDrawing.Draw` | Avg FPS / P99 |
-| --- | --- | --- | --- | --- | --- | --- |
-| *Phase 0 baseline (pending)* | — | — | — | — | — | — |
-| *Phase 2 (LightMap)* | — | — | — | — | — | — |
-| *Phase 4 (Full)* | — | — | — | — | — | — |
+`scripts/autotest-client.sh` + `mod/Core/AutoTestHarnessSystem.cs` run real `tModLoader` inside `gamescope --backend headless` on the real GPU (`1920×1200`, isolated `-tmlsavedirectory`, zero audio/window, never touches user saves or Steam Cloud), writing `report.csv`, `report.json`, `run.log`, and optional `.speedscope.json` / `.nettrace` into `profiles/autotest-<timestamp>/`.
+
+```bash
+# Quick 5-scenario vanilla A/B
+./scripts/autotest-client.sh --quick
+
+# Full 28-modpack 8-scenario biome + boss A/B
+./scripts/autotest-client.sh --modpack \
+  --scenarios savanna,spirit_ocean,cursed_coffin,squirrel_workshop,inventory_open,worm_boss_cluster,proj_barrage,underworld \
+  --frames 150 --warmup 30
+
+# CPU sampling trace (IMPORTANT: omit --trace-profile; "cpu-sampling" is NOT a valid dotnet-trace profile!)
+./scripts/autotest-client.sh --modpack --scenarios worm_boss_cluster --frames 240 --warmup 180 --pass-mode adm --trace
+
+# GC allocation trace (valid profile: gc-verbose)
+./scripts/autotest-client.sh --modpack --fargo-spirit --frames 120 --warmup 30 --pass-mode adm --trace --trace-profile gc-verbose
+```
+
+### 3.1 Verified 28-Modpack `power-saver` A/B (`v0.1.5` / Phase 3.20 — `profiles/autotest-20261228-214308/report.csv`)
+
+Measured at `1920×1200`, `150` measured frames + `30` warmup frames, all 28 active mods (`Fargowiltas`, `FargowiltasSouls 2.0`, `SpiritReforged`, `MagicStorage`, `Daybreak`, `TileHelper`, etc.) — **8/8 scenarios `>= 60 FPS` wall-clock, `0` frame spikes**:
+
+| Scenario | Vanilla (work / FPS) | Adamantine (work / FPS) | Work Speedup | Spikes (`>25ms`) | Alloc (`KB/f`) | Adm GC (`0/1/2`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `savanna` | `18.45 ms` / `50.0` | `6.71 ms` / **`103.9`** | `2.75×` | `34 → 0` | `149.9 → 41.1` | `0/0/0` |
+| `spirit_ocean` | `14.30 ms` / `61.6` | `8.49 ms` / **`87.5`** | `1.68×` | `8 → 0` | `124.7 → 25.0` | `0/0/0` |
+| `cursed_coffin` | `20.34 ms` / `46.7` | `7.28 ms` / **`95.2`** | `2.80×` | `36 → 0` | `111.8 → 18.6` | `1/0/0` |
+| `squirrel_workshop` | `16.21 ms` / `56.6` | `6.27 ms` / **`114.0`** | `2.58×` | `20 → 0` | `144.3 → 17.6` | `0/0/0` |
+| `inventory_open` | `14.99 ms` / `60.0` | `5.63 ms` / **`116.9`** | `2.66×` | `8 → 0` | `129.4 → 20.5` | `0/0/0` |
+| **`worm_boss_cluster`** | `44.09 ms` / `22.1` | `15.13 ms` / **`60.6`** | **`2.91×`** | **`150 → 0`** | `276.4 → 49.0` | **`0/0/0`** |
+| **`proj_barrage`** | `32.55 ms` / `29.7` | `11.74 ms` / **`73.1`** | `2.77×` | **`136 → 0`** | `251.4 → 36.3` | **`0/0/0`** |
+| `underworld` | `16.66 ms` / `55.1` | `6.00 ms` / **`113.9`** | `2.78×` | `28 → 0` | `125.1 → 17.1` | `0/0/0` |
+
+### 3.2 Final Verified 28-Modpack A/B — `v0.1.5` / Round 14 / Phase 3.21 (`profiles/autotest-20261229-175605/report.csv`, `balanced`, `FargowiltasSouls v2.0.0.17`)
+
+Measured at `1920×1200`, `150f + 30f` warmup, all 28 mods + all 9 Round 14 patches + dynamic Roslyn resilience — **8/8 scenarios `gc=0/0/0` (zero GC collections across 1,200 measured frames), `71.9–113.9 FPS`, `-74%` to `-89%` allocations**:
+
+| Scenario | Vanilla (work / FPS) | Adamantine (work / FPS) | Work Speedup | Spikes (`>25ms`) | Alloc (`KB/f`) | Adm GC (`0/1/2`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `savanna` | `9.93 ms` / `50.3` | `3.51 ms` / **`91.0`** | `2.83×` | `36 → 0` | `149.0 → 38.5` | **`0/0/0`** |
+| `spirit_ocean` | `7.20 ms` / `63.6` | `3.67 ms` / **`97.3`** | `1.96×` | `10 → 0` | `120.7 → 18.4` | **`0/0/0`** |
+| `cursed_coffin` | `9.69 ms` / `57.5` | `3.18 ms` / **`109.8`** | `3.05×` | `13 → 0` | `112.5 → 14.4` | **`0/0/0`** |
+| `squirrel_workshop` | `8.07 ms` / `63.2` | `3.11 ms` / **`113.9`** | `2.59×` | `7 → 0` | `136.4 → 14.6` | **`0/0/0`** |
+| `inventory_open` | `8.47 ms` / `54.2` | `3.06 ms` / **`90.4`** | `2.77×` | `28 → 1` | `127.0 → 18.2` | **`0/0/0`** |
+| **`worm_boss_cluster`** | `19.97 ms` / `40.8` | `6.37 ms` / **`71.9`** | **`3.13×`** | **`63 → 0`** | **`271.4 → 37.7`** | **`0/0/0`** |
+| **`proj_barrage`** | `13.82 ms` / `48.4` | `5.08 ms` / **`77.9`** | `2.72×` | **`38 → 0`** | **`251.5 → 28.0`** | **`0/0/0`** |
+| `underworld` | `7.58 ms` / `64.0` | `2.97 ms` / **`100.1`** | `2.56×` | `5 → 0` | `120.3 → 14.4` | **`0/0/0`** |
+
+### 3.3 Full 42-Scenario `power-saver` A/B & GC Progression
+
+- **42-scenario vanilla `power-saver` sweep (`115317`, `1920×1200`, `180f` each = `7,560` frames):**
+  - Mean allocation: **`96.4 → 16.0 KB/f`** (**`-83.4%`**, `6.04×` fewer allocations)
+  - Total GC collections across all 42 scenarios: **`19 → 1`**
+  - Frame spikes (`>25 ms`): **`565 → 0`** (**ZERO spikes across all 42 scenarios**)
+  - Peak RSS: **`1,380 → 1,357 MB`**
+- **28-modpack `gc-verbose` allocation progression (`200617 → 201700 → 202536 → 214308`):**
+  - Total `gc-verbose` events: `11,348 → 8,414 → 6,916` (`-39%` before Round 5), followed by Round 5–13 cutting per-frame allocations to `17.1–49.0 KB/f` (`-72%` to `-88%` vs vanilla, `gc=0/0/0` on 7/8 scenarios).
+  - Eliminated top allocation hotspots: `TilePaintSystemV2` (`28.7% → 0%`), `ChatManager`/`Regex.Split` (`15.17% → 0%`), `PlayerDrawLayer.ResetVisibility` (`9.55% → 0%`), `EquipLoader.GetEquipTexture` (`8.11% → 0%`), `VanillaMergeTile.PostDraw` (`7.35% → 0%`), `FargoUIManager` (`4.04% → 0%`), `FargoGlobalNPC.PreAI` (`2.51% → 0%`), `ExtraDrawOnPlayer.ResetEffects` (`1.21% → 0%`).
 
 ## 4. Rust Microbenchmarks (`criterion`)
 
@@ -76,7 +129,7 @@ Measured on `tModLoader v2026.10.3.1` (`Intel Core Ultra 5 125U`, `target-cpu=na
 | `GetCornerColors` (`VertexColors`, `200k` calls, 3-col streaming) | **3200/3200 bit-exact** | 27.72 ms | **7.56 ms** | **3.67×** |
 | `Lighting.GetColor(x, y)` probe (`200k` calls) | *Rejected (do not hook)* | **0.74 ms** | 1.99 ms | **0.37×** (JIT devirtualizes vanilla) |
 | `Utils.PlotTileArea` (`Disk r=5`, zero-alloc) | **149/149 unique tiles exact (0B alloc)** | 436.4 µs/call (`3,341` inv.) | **1.1 µs/call (`149` inv.)** | **387.30×** |
-| `DrawBlack` / `RenderBlack` / `RenderWalls` / `DrawBackground` / `TileDrawing.Draw` | `BgIL(sd=2/2, coal=4/4, dir=8)` + `TileCullIL OK` + `WallFastIL OK` + `RenderBlackColMajor OK` + `ScanBind 3/3` | Per-quad 9/4-slice, per-tile trampolines, E-core `DrawBlack` | Strip-coalesced 9/4-slice, LightMap-first IL culls, column-major `DrawBlack` | Pending live `power-saver` re-test |
+| `DrawBlack` / `RenderBlack` / `RenderWalls` / `DrawBackground` / `TileDrawing.Draw` | `BgIL(sd=2/2, coal=4/4, dir=8)` + `TileCullIL OK` + `WallFastIL OK` + `RenderBlackColMajor OK` + `ScanBind 3/3` | Per-quad 9/4-slice, per-tile trampolines, E-core `DrawBlack` | Strip-coalesced 9/4-slice, LightMap-first IL culls, column-major `DrawBlack` | Verified in 42-scenario `115317` (`0` spikes) & 28-mod `214308` (8/8 `>= 60 FPS`) |
 
 ## 6. Automated Menu Frametime Benchmark (All 31 Mods Loaded — Menu Only!)
 

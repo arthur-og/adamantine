@@ -44,6 +44,14 @@ public sealed class FastBlackSolidCullSystem : ModSystem
 
     private static bool[]? _cullableType;
     private static bool[]? _opaqueNeighborType;
+    private static Assembly? _spiritAssembly;
+    private static bool _spiritDrawOrderActive;
+    private static bool _spiritWindActive;
+    private static bool _spiritRoastActive;
+    private static bool _spiritBotanistActive;
+    private static bool _spiritChristmasActive;
+    private static bool _spiritVanillaMergeActive;
+    private static bool _fargoShadowChestActive;
     private static readonly int ModTileBaseInterfaceCount = typeof(ModTile).GetInterfaces().Length;
 
     // Hoisted per-pass state (populated in OnPreDrawTiles for zero per-tile config/grid overhead)
@@ -77,6 +85,14 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         LightMapAccess.EnsureInitialized();
         _cullableType = null;
         _opaqueNeighborType = null;
+        _spiritAssembly = null;
+        _spiritDrawOrderActive = false;
+        _spiritWindActive = false;
+        _spiritRoastActive = false;
+        _spiritBotanistActive = false;
+        _spiritChristmasActive = false;
+        _spiritVanillaMergeActive = false;
+        _fargoShadowChestActive = false;
         ModdedCullableTileTypes = 0;
         _zeroGlobalTileDrawHooks = false;
         _ilPatchApplied = false;
@@ -120,10 +136,22 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             Mod.Logger.Info(
                 $"[Adamantine] Pitch-black solid cull: {ModdedCullableTileTypes} modded opaque terrain tiles enabled (glow/custom-draw tiles preserved).");
         }
-        _zeroGlobalTileDrawHooks = CheckAllowedGlobalTileDrawHooks(out bool whitelistedCalamity);
+        _zeroGlobalTileDrawHooks = CheckAllowedGlobalTileDrawHooks(
+            out bool whitelistedCalamity,
+            out bool whitelistedSpirit,
+            out int spiritExcluded,
+            out string rejectReason);
         if (whitelistedCalamity && TileDrawIlCullActive)
         {
             Mod.Logger.Info("[Adamantine] Whitelisted CalamityMod FancyTileMergeGlobalTile.PostDraw; zero-trampoline TileDrawing.Draw IL cull stays active.");
+        }
+        if (whitelistedSpirit && TileDrawIlCullActive)
+        {
+            Mod.Logger.Info($"[Adamantine] Whitelisted SpiritReforged GlobalTile draw hooks (excluded {spiritExcluded} special tile types); zero-trampoline TileDrawing.Draw IL cull stays active.");
+        }
+        if (!TileDrawIlCullActive && !string.IsNullOrEmpty(rejectReason))
+        {
+            Mod.Logger.Info($"[Adamantine] TileDrawing.Draw IL cull deferred to DrawSingleTile fallback ({rejectReason}).");
         }
 
         // Only attach the per-tile DrawSingleTile detour if the zero-trampoline ILHook cannot run.
@@ -131,6 +159,23 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         {
             On_TileDrawing.DrawSingleTile += OnDrawSingleTile;
             _drawSingleTileHooked = true;
+        }
+    }
+
+    public override void OnWorldLoad()
+    {
+        if (Main.dedServ || !_zeroGlobalTileDrawHooks || _cullableType is null || _spiritAssembly is null)
+            return;
+
+        // Re-apply SpiritReforged exclusion sets on world load in case any registry was populated during PostSetupContent.
+        if (!ApplySpiritExclusions(_spiritAssembly, _cullableType, out _))
+        {
+            _zeroGlobalTileDrawHooks = false;
+            if (!_drawSingleTileHooked)
+            {
+                On_TileDrawing.DrawSingleTile += OnDrawSingleTile;
+                _drawSingleTileHooked = true;
+            }
         }
     }
 
@@ -152,6 +197,14 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         _zeroGlobalTileDrawHooks = false;
         _cullableType = null;
         _opaqueNeighborType = null;
+        _spiritAssembly = null;
+        _spiritDrawOrderActive = false;
+        _spiritWindActive = false;
+        _spiritRoastActive = false;
+        _spiritBotanistActive = false;
+        _spiritChristmasActive = false;
+        _spiritVanillaMergeActive = false;
+        _fargoShadowChestActive = false;
         ModdedCullableTileTypes = 0;
         _passSolidActive = false;
         _canCullThisFrame = false;
@@ -159,44 +212,233 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         _passColors = null;
     }
 
+    internal static bool IsAllowedPreDrawHook(string? declaringTypeFullName, string? methodName) =>
+        methodName == "PreDraw" &&
+        declaringTypeFullName is
+            "SpiritReforged.Common.TileCommon.DrawOrderGlobalTile" or
+            "SpiritReforged.Common.TileCommon.WindTileRenderer" or
+            "SpiritReforged.Content.Savanna.Items.RoastGlobalTile" or
+            "SpiritReforged.Content.Forest.Botanist.Items.BotanistGlobalTile" or
+            "FargowiltasSouls.Content.NPCs.EternityModeNPCs.VanillaEnemies.Hell.LockedShadowChestTile";
+
     internal static bool IsAllowedPostDrawHook(string? declaringTypeFullName, string? methodName) =>
         methodName == "PostDraw" &&
-        declaringTypeFullName == "CalamityMod.Systems.TileBlendMergeSystem+FancyTileMergeGlobalTile";
+        declaringTypeFullName is
+            "CalamityMod.Systems.TileBlendMergeSystem+FancyTileMergeGlobalTile" or
+            "SpiritReforged.Common.TileCommon.TileMerging.VanillaMergeTile" or
+            "SpiritReforged.Content.Forest.Misc.ChristmasTreeTops.ChristmasTreeFunctionality" or
+            "TileHelper.Common.GlowmaskTile";
 
-    private static bool CheckAllowedGlobalTileDrawHooks(out bool whitelistedCalamity)
+    private static bool CheckAllowedGlobalTileDrawHooks(
+        out bool whitelistedCalamity,
+        out bool whitelistedSpirit,
+        out int spiritExcluded,
+        out string rejectReason)
     {
         whitelistedCalamity = false;
+        whitelistedSpirit = false;
+        spiritExcluded = 0;
+        rejectReason = "";
+        _spiritAssembly = null;
+        _spiritDrawOrderActive = false;
+        _spiritWindActive = false;
+        _spiritRoastActive = false;
+        _spiritBotanistActive = false;
+        _spiritChristmasActive = false;
+        _spiritVanillaMergeActive = false;
+        _fargoShadowChestActive = false;
         try
         {
             const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
             FieldInfo? preField = typeof(TileLoader).GetField("HookPreDraw", flags);
             FieldInfo? postField = typeof(TileLoader).GetField("HookPostDraw", flags);
             if (preField?.GetValue(null) is not Array pre || postField?.GetValue(null) is not Array post)
+            {
+                rejectReason = "HookPreDraw/HookPostDraw missing";
                 return false;
+            }
 
-            if (pre.Length != 0)
-                return false;
-
-            if (post.Length == 0)
-                return true;
+            Assembly? spiritAsm = null;
+            foreach (object? item in pre)
+            {
+                if (item is not Delegate d)
+                {
+                    rejectReason = "non-delegate PreDraw hook";
+                    return false;
+                }
+                MethodInfo mi = d.Method;
+                string? typeName = d.Target?.GetType().FullName ?? mi.DeclaringType?.FullName;
+                if (!IsAllowedPreDrawHook(typeName, mi.Name))
+                {
+                    rejectReason = $"PreDraw={typeName}.{mi.Name}";
+                    return false;
+                }
+                if (typeName == "FargowiltasSouls.Content.NPCs.EternityModeNPCs.VanillaEnemies.Hell.LockedShadowChestTile")
+                {
+                    _fargoShadowChestActive = true;
+                }
+                else
+                {
+                    whitelistedSpirit = true;
+                    spiritAsm ??= d.Target?.GetType().Assembly ?? mi.DeclaringType?.Assembly;
+                    switch (typeName)
+                    {
+                        case "SpiritReforged.Common.TileCommon.DrawOrderGlobalTile": _spiritDrawOrderActive = true; break;
+                        case "SpiritReforged.Common.TileCommon.WindTileRenderer": _spiritWindActive = true; break;
+                        case "SpiritReforged.Content.Savanna.Items.RoastGlobalTile": _spiritRoastActive = true; break;
+                        case "SpiritReforged.Content.Forest.Botanist.Items.BotanistGlobalTile": _spiritBotanistActive = true; break;
+                    }
+                }
+            }
 
             foreach (object? item in post)
             {
                 if (item is not Delegate d)
+                {
+                    rejectReason = "non-delegate PostDraw hook";
                     return false;
+                }
                 MethodInfo mi = d.Method;
                 string? typeName = d.Target?.GetType().FullName ?? mi.DeclaringType?.FullName;
                 if (!IsAllowedPostDrawHook(typeName, mi.Name))
+                {
+                    rejectReason = $"PostDraw={typeName}.{mi.Name}";
                     return false;
-                whitelistedCalamity = true;
+                }
+                if (typeName == "CalamityMod.Systems.TileBlendMergeSystem+FancyTileMergeGlobalTile")
+                {
+                    whitelistedCalamity = true;
+                }
+                else if (typeName == "TileHelper.Common.GlowmaskTile")
+                {
+                    // GlowmaskTile.PostDraw only runs for sloped/half-block tiles; ShouldSkipSolidTileInDraw already excludes both.
+                    whitelistedSpirit = true;
+                    spiritAsm ??= d.Target?.GetType().Assembly ?? mi.DeclaringType?.Assembly;
+                }
+                else
+                {
+                    whitelistedSpirit = true;
+                    spiritAsm ??= d.Target?.GetType().Assembly ?? mi.DeclaringType?.Assembly;
+                    if (typeName == "SpiritReforged.Common.TileCommon.TileMerging.VanillaMergeTile")
+                        _spiritVanillaMergeActive = true;
+                    else if (typeName == "SpiritReforged.Content.Forest.Misc.ChristmasTreeTops.ChristmasTreeFunctionality")
+                        _spiritChristmasActive = true;
+                }
             }
+
+            if (_fargoShadowChestActive && _cullableType is not null && TileID.Containers < _cullableType.Length)
+            {
+                _cullableType[TileID.Containers] = false;
+            }
+            if (whitelistedSpirit)
+            {
+                if (spiritAsm is null || _cullableType is null)
+                {
+                    rejectReason = "spiritAsm or cullable table null";
+                    return false;
+                }
+                if (!ApplySpiritExclusions(spiritAsm, _cullableType, out spiritExcluded))
+                {
+                    rejectReason = "ApplySpiritExclusions failed";
+                    return false;
+                }
+                _spiritAssembly = spiritAsm;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            rejectReason = ex.Message;
+            // Fail safe: fall back to DrawSingleTile detour.
+        }
+        return false;
+    }
+
+    private static bool ApplySpiritExclusions(Assembly spiritAsm, bool[] cullable, out int excludedCount)
+    {
+        excludedCount = 0;
+        const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        try
+        {
+            if (_spiritDrawOrderActive)
+            {
+                Type? dos = spiritAsm.GetType("SpiritReforged.Common.TileCommon.DrawOrderSystem");
+                if (dos?.GetField("DrawOrderTypes", sflags)?.GetValue(null) is not System.Collections.IDictionary dict)
+                    return false;
+                foreach (object? key in dict.Keys)
+                {
+                    if (key is int t && (uint)t < (uint)cullable.Length && cullable[t])
+                    {
+                        cullable[t] = false;
+                        excludedCount++;
+                    }
+                }
+            }
+
+            if (_spiritWindActive)
+            {
+                Type? wtr = spiritAsm.GetType("SpiritReforged.Common.TileCommon.WindTileRenderer");
+                if (wtr?.GetField("TileDrawInWind", sflags)?.GetValue(null) is not System.Collections.IList list)
+                    return false;
+                int limit = Math.Min(list.Count, cullable.Length);
+                for (int t = 0; t < limit; t++)
+                {
+                    if (list[t] is not null && cullable[t])
+                    {
+                        cullable[t] = false;
+                        excludedCount++;
+                    }
+                }
+            }
+
+            if (_spiritRoastActive)
+            {
+                bool[] campfires = TileID.Sets.Campfire;
+                int limit = Math.Min(campfires.Length, cullable.Length);
+                for (int t = 0; t < limit; t++)
+                {
+                    if (campfires[t] && cullable[t])
+                    {
+                        cullable[t] = false;
+                        excludedCount++;
+                    }
+                }
+            }
+
+            if (_spiritBotanistActive)
+            {
+                Type? hs = spiritAsm.GetType("SpiritReforged.Common.TileCommon.PresetTiles.HerbSet");
+                if (hs?.GetField("IsHerb", sflags)?.GetValue(null) is not bool[] herbs)
+                    return false;
+                int limit = Math.Min(herbs.Length, cullable.Length);
+                for (int t = 0; t < limit; t++)
+                {
+                    if (herbs[t] && cullable[t])
+                    {
+                        cullable[t] = false;
+                        excludedCount++;
+                    }
+                }
+            }
+
+            if (_spiritChristmasActive && 171 < cullable.Length && cullable[171])
+            {
+                cullable[171] = false;
+                excludedCount++;
+            }
+
+            if (_spiritVanillaMergeActive && 40 < cullable.Length && cullable[40])
+            {
+                cullable[40] = false;
+                excludedCount++;
+            }
+
             return true;
         }
         catch
         {
-            // Fail safe: fall back to DrawSingleTile detour.
+            return false;
         }
-        return false;
     }
 
     internal static bool PatchTileDrawSolidCull(ILContext il)

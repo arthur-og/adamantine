@@ -13,6 +13,12 @@ public sealed class Adamantine : Mod
     private static GCLatencyMode _previousGcMode = GCLatencyMode.Interactive;
     private static bool _gcModeModified;
 
+    public Adamantine()
+    {
+        // Set early so ModSystem.Load() (which runs before Mod.Load()) can log via Adamantine.Instance?.Logger.
+        Instance = this;
+    }
+
     public override void Load()
     {
         Instance = this;

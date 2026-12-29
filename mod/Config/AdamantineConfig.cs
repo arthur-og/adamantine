@@ -29,7 +29,7 @@ public sealed class AdamantineConfig : ModConfig
     internal static bool FastDustCullingEnabled = true;
     internal static bool FastWeatherEnabled = true;
     internal static bool SpatialGridEnabled = true;
-    internal static bool BossAutoBoostEnabled;
+    internal static bool BossAutoBoostEnabled = true;
 
     internal static void ClearInstance()
     {
@@ -50,7 +50,7 @@ public sealed class AdamantineConfig : ModConfig
         FastDustCullingEnabled = true;
         FastWeatherEnabled = true;
         SpatialGridEnabled = true;
-        BossAutoBoostEnabled = false;
+        BossAutoBoostEnabled = true;
     }
 
     internal static void RefreshCachedFlags()
@@ -104,14 +104,14 @@ public sealed class AdamantineConfig : ModConfig
             FastDustCullingEnabled = enabled;
             FastWeatherEnabled = enabled;
             SpatialGridEnabled = enabled;
-            if (!enabled)
-                BossAutoBoostEnabled = false;
+            BossAutoBoostEnabled = enabled;
         }
 
         FastScanSystem.InvalidateCaches();
         FastLiquidSystem.InvalidateDedup();
         LightMapAccess.InvalidateGridCache();
         PCoreAffinitySystem.SyncMasterState(enabled && (cfg?.EnableMainThreadPCorePin ?? true));
+        FastModCompatSystem.SyncMasterState(enabled);
         Adamantine.SyncLowLatencyGc(enabled && (cfg?.EnableLowLatencyGc ?? false));
     }
 
@@ -173,8 +173,8 @@ public sealed class AdamantineConfig : ModConfig
     [DefaultValue(2400)]
     public int MaxOnScreenCosmeticDust { get; set; } = 2400;
 
-    [DefaultValue(false)]
-    public bool EnableBossAutoBoost { get; set; } = false;
+    [DefaultValue(true)]
+    public bool EnableBossAutoBoost { get; set; } = true;
 
     [Range(200, 2400)]
     [Increment(100)]
@@ -251,6 +251,7 @@ public sealed class AdamantineConfig : ModConfig
         FastLiquidSystem.InvalidateDedup();
         LightMapAccess.InvalidateGridCache();
         PCoreAffinitySystem.SyncMasterState(EnableAdamantine && EnableMainThreadPCorePin);
+        FastModCompatSystem.SyncMasterState(EnableAdamantine);
         Adamantine.SyncLowLatencyGc(EnableAdamantine && EnableLowLatencyGc);
         if (NativeBridge.IsReady)
         {

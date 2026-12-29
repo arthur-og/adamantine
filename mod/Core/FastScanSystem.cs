@@ -108,7 +108,7 @@ public sealed class FastScanSystem : ModSystem
     private static Action<int, int, int, bool>? _spiritMossHook;
     private static Action<int, int, int, bool>? _spiritStargrassHook;
     private static Action<int, int, int, bool>? _spiritTileEventsHook;
-    private static FieldInfo? _spiritTileEventsOnNearbyField;
+    private static Func<object?>? _getSpiritTileEventsOnNearby;
     private static Func<bool>? _getSpiritInNeonMoss;
     private static Func<bool>? _getSoulsEternityModeForScan;
     private static int[]? _fargoBuffStationTileToItem;
@@ -193,7 +193,7 @@ public sealed class FastScanSystem : ModSystem
         _spiritMossHook = null;
         _spiritStargrassHook = null;
         _spiritTileEventsHook = null;
-        _spiritTileEventsOnNearbyField = null;
+        _getSpiritTileEventsOnNearby = null;
         _getSpiritInNeonMoss = null;
         _getSoulsEternityModeForScan = null;
         _fargoBuffStationTileToItem = null;
@@ -316,7 +316,7 @@ public sealed class FastScanSystem : ModSystem
         _spiritMossHook = null;
         _spiritStargrassHook = null;
         _spiritTileEventsHook = null;
-        _spiritTileEventsOnNearbyField = null;
+        _getSpiritTileEventsOnNearby = null;
         _getSpiritInNeonMoss = null;
         _getSoulsEternityModeForScan = null;
         _fargoBuffStationTileToItem = null;
@@ -608,7 +608,7 @@ public sealed class FastScanSystem : ModSystem
     private static void BuildSceneMetricsTables()
     {
         _fargoBuffStationTileToItem = null;
-        _spiritTileEventsOnNearbyField = null;
+        _getSpiritTileEventsOnNearby = null;
         _getSpiritInNeonMoss = null;
         _getSoulsEternityModeForScan = null;
         const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
@@ -627,7 +627,10 @@ public sealed class FastScanSystem : ModSystem
             }
             if (ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) && spirit.Code is not null)
             {
-                _spiritTileEventsOnNearbyField = spirit.Code.GetType("SpiritReforged.Common.TileCommon.TileEvents")?.GetField("OnNearby", sflags);
+                FieldInfo? onNearbyField = spirit.Code.GetType("SpiritReforged.Common.TileCommon.TileEvents")?.GetField("OnNearby", sflags);
+                if (onNearbyField is not null)
+                    _getSpiritTileEventsOnNearby = Expression.Lambda<Func<object?>>(
+                        Expression.Convert(Expression.Field(null, onNearbyField), typeof(object))).Compile();
                 MethodInfo? neonGetter = spirit.Code.GetType("SpiritReforged.Content.Underground.Moss.NeonMossScene")?.GetProperty("InNeonMoss", sflags)?.GetMethod;
                 if (neonGetter is not null)
                     _getSpiritInNeonMoss = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), neonGetter);
@@ -861,6 +864,8 @@ public sealed class FastScanSystem : ModSystem
     private static int GetEffectiveMetricsInterval(AdamantineConfig? cfg)
     {
         int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 1, 1, 16);
+        if (interval == 1 && FastDustSystem.IsBossActive)
+            interval = 4; // 15 Hz during boss combat; instant refresh on >=12 tile move / world / ore-finder change.
         return (interval > 1 && LastMetricsMs > 3.0) ? Math.Min(interval * 2, 12) : interval;
     }
 
@@ -1179,15 +1184,6 @@ public sealed class FastScanSystem : ModSystem
         }
         finally
         {
-            _ctxScanner = null;
-            _ctxColors = null;
-            _ctxMask = null;
-            _ctxTileLighted = null;
-            _ctxTileNoSunLight = null;
-            _ctxTileBlockLight = null;
-            _ctxWallLight = null;
-            _ctxAllowLightInWater = null;
-            _ctxNonEmissiveWall = null;
             if (singleThread && !prev)
                 FastParallel.ForceTasksOnCallingThread = prev;
         }
@@ -1433,7 +1429,7 @@ public sealed class FastScanSystem : ModSystem
             return false;
         if (!hasTile)
             return liquidAmount == 0 || (liquidType == LiquidID.Water && !waterStyleEmitsLight);
-        return (liquidAmount == 0 || liquidType == LiquidID.Water) && !tileLighted;
+        return (liquidAmount == 0 || (liquidType == LiquidID.Water && !waterStyleEmitsLight)) && !tileLighted;
     }
 
     internal static int ClassifySurfaceSkipTest(
@@ -1621,7 +1617,7 @@ public sealed class FastScanSystem : ModSystem
             spiritMossHook = null;
         Action<int, int, int, bool>? spiritStargrassHook = _spiritStargrassHook;
         Action<int, int, int, bool>? spiritTileEventsHook = _spiritTileEventsHook;
-        if (spiritTileEventsHook is not null && _spiritTileEventsOnNearbyField is not null && _spiritTileEventsOnNearbyField.GetValue(null) is null)
+        if (spiritTileEventsHook is not null && _getSpiritTileEventsOnNearby is not null && _getSpiritTileEventsOnNearby() is null)
             spiritTileEventsHook = null;
         Action<int, int, int, bool>[] otherHooks = _otherNearbyHooks ?? Array.Empty<Action<int, int, int, bool>>();
         int otherLen = otherHooks.Length;

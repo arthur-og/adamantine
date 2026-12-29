@@ -268,6 +268,10 @@ public sealed class AdamantineToggleUiSystem : ModSystem
         FastBackgroundCullSystem.ResetStats();
         FastDustSystem.ResetStats();
         FastWeatherSystem.ResetStats();
+        SpatialGridSystem.ResetStats();
+        FastChatTextSystem.ResetStats();
+        FastSoundSystem.ResetStats();
+        FastModCompatSystem.ResetStats();
 
         if (!Main.dedServ)
         {

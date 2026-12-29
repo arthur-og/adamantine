@@ -118,13 +118,40 @@ public sealed class FastChatTextSystem : ModSystem
     [ThreadStatic]
     private static SpaceCacheEntry[]? _spaceCache;
 
+    private delegate void OrigDrawSnippetsShadow(
+        SpriteBatch spriteBatch,
+        DynamicSpriteFont font,
+        TextSnippet[] snippets,
+        Vector2 position,
+        Color baseColor,
+        float rotation,
+        Vector2 origin,
+        Vector2 baseScale,
+        float maxWidth,
+        float spread);
+
+    private delegate void HookDrawSnippetsShadow(
+        OrigDrawSnippetsShadow orig,
+        SpriteBatch spriteBatch,
+        DynamicSpriteFont font,
+        TextSnippet[] snippets,
+        Vector2 position,
+        Color baseColor,
+        float rotation,
+        Vector2 origin,
+        Vector2 baseScale,
+        float maxWidth,
+        float spread);
+
     private static Hook? _drawHook;
     private static Hook? _drawWithShadowHook;
     private static Hook? _drawShadowHook;
-    private static ILHook? _drawSnippetsIlHook;
+    private static Hook? _drawShadowSnippetsHook;
+    private static bool _drawSnippetsEventHooked;
 
     internal static int HookedCount { get; private set; }
     internal static bool SnippetIlPatched { get; private set; }
+    internal static int SnippetPatchesApplied { get; private set; }
     internal static long FastPathDraws { get; private set; }
     internal static long FastSnippetSplits { get; private set; }
 
@@ -189,10 +216,45 @@ public sealed class FastChatTextSystem : ModSystem
             out _drawShadowHook,
             "ChatManager.DrawColorCodedStringShadow");
 
-        TryPatchDrawSnippetsRegex(cm, flags);
+        TryHook(
+            cm.GetMethod(
+                nameof(ChatManager.DrawColorCodedStringShadow),
+                flags,
+                null,
+                new[]
+                {
+                    typeof(SpriteBatch), typeof(DynamicSpriteFont), typeof(TextSnippet[]),
+                    typeof(Vector2), typeof(Color), typeof(float), typeof(Vector2), typeof(Vector2),
+                    typeof(float), typeof(float),
+                },
+                null),
+            (HookDrawSnippetsShadow)OnDrawColorCodedStringShadowSnippets,
+            out _drawShadowSnippetsHook,
+            "ChatManager.DrawColorCodedStringShadow(TextSnippet[])");
+
+        TryPatchDrawSnippetsRegex();
 
         if (HookedCount > 0 || SnippetIlPatched)
-            Mod.Logger.Info($"[Adamantine] FastChatText: zero-alloc plain-text fast-path active ({HookedCount}/3 ChatManager hooks, snippetsIL={SnippetIlPatched}).");
+            Mod.Logger.Info($"[Adamantine] FastChatText: zero-alloc plain-text fast-path active ({HookedCount}/4 ChatManager hooks, snippetsIL={SnippetIlPatched}, patches={SnippetPatchesApplied}).");
+    }
+
+    public override void OnWorldUnload()
+    {
+        if (!Main.dedServ && (FastSnippetSplits > 0 || FastPathDraws > 0))
+            Mod.Logger.Info($"[Adamantine] FastChatText stats: fastDraws={FastPathDraws}, fastSnippetSplits={FastSnippetSplits}.");
+    }
+
+    public override void PostSetupContent()
+    {
+        if (Main.dedServ || !_drawSnippetsEventHooked)
+            return;
+
+        // Audit whether another mod's ILHook (e.g. Daybreak FormattingTagHandler) left any Regex.Split in place.
+        try
+        {
+            Mod.Logger.Info($"[Adamantine] FastChatText post-load check: snippetsIL={SnippetIlPatched}, patches={SnippetPatchesApplied}.");
+        }
+        catch { }
     }
 
     public override void Unload()
@@ -203,15 +265,32 @@ public sealed class FastChatTextSystem : ModSystem
         _drawWithShadowHook = null;
         _drawShadowHook?.Dispose();
         _drawShadowHook = null;
-        _drawSnippetsIlHook?.Dispose();
-        _drawSnippetsIlHook = null;
+        _drawShadowSnippetsHook?.Dispose();
+        _drawShadowSnippetsHook = null;
+        if (_drawSnippetsEventHooked)
+        {
+            IL_ChatManager.DrawColorCodedString_SpriteBatch_DynamicSpriteFont_TextSnippetArray_Vector2_Color_float_Vector2_Vector2_refInt32_float_bool -= OnIlDrawSnippetsRegex;
+            _drawSnippetsEventHooked = false;
+        }
         HookedCount = 0;
         SnippetIlPatched = false;
+        SnippetPatchesApplied = 0;
         FastPathDraws = 0;
         FastSnippetSplits = 0;
         _singleNewlineArr = null;
         _singleSpaceArr = null;
         _spaceCache = null;
+        if (!Main.dedServ)
+        {
+            // Clear Main Thread [ThreadStatic] cache (SpaceCacheEntry[] is a mod-assembly type)
+            // so collectible AssemblyLoadContext unload is never pinned on mod reload.
+            Main.QueueMainThreadAction(static () =>
+            {
+                _singleNewlineArr = null;
+                _singleSpaceArr = null;
+                _spaceCache = null;
+            });
+        }
     }
 
     internal static void ResetStats()
@@ -220,36 +299,32 @@ public sealed class FastChatTextSystem : ModSystem
         FastSnippetSplits = 0;
     }
 
-    private void TryPatchDrawSnippetsRegex(Type cm, BindingFlags flags)
+    private static void OnIlDrawSnippetsRegex(ILContext il)
+    {
+        SnippetIlPatched = PatchDrawSnippetsRegex(il);
+    }
+
+    private void TryPatchDrawSnippetsRegex()
     {
         try
         {
-            MethodInfo? target = cm.GetMethod(
-                nameof(ChatManager.DrawColorCodedString),
-                flags,
-                null,
-                new[]
-                {
-                    typeof(SpriteBatch), typeof(DynamicSpriteFont), typeof(TextSnippet[]),
-                    typeof(Vector2), typeof(Color), typeof(float), typeof(Vector2), typeof(Vector2),
-                    typeof(int).MakeByRefType(), typeof(float), typeof(bool),
-                },
-                null);
-            if (target is null)
-                return;
-
-            _drawSnippetsIlHook = new ILHook(target, static il => SnippetIlPatched = PatchDrawSnippetsRegex(il));
+            SnippetPatchesApplied = 0;
+            IL_ChatManager.DrawColorCodedString_SpriteBatch_DynamicSpriteFont_TextSnippetArray_Vector2_Color_float_Vector2_Vector2_refInt32_float_bool += OnIlDrawSnippetsRegex;
+            _drawSnippetsEventHooked = true;
             if (!SnippetIlPatched)
             {
-                _drawSnippetsIlHook.Dispose();
-                _drawSnippetsIlHook = null;
+                IL_ChatManager.DrawColorCodedString_SpriteBatch_DynamicSpriteFont_TextSnippetArray_Vector2_Color_float_Vector2_Vector2_refInt32_float_bool -= OnIlDrawSnippetsRegex;
+                _drawSnippetsEventHooked = false;
             }
         }
         catch (Exception ex)
         {
             Mod.Logger.Debug($"[Adamantine] FastChatText snippet ILHook skipped: {ex.Message}");
-            _drawSnippetsIlHook?.Dispose();
-            _drawSnippetsIlHook = null;
+            if (_drawSnippetsEventHooked)
+            {
+                IL_ChatManager.DrawColorCodedString_SpriteBatch_DynamicSpriteFont_TextSnippetArray_Vector2_Color_float_Vector2_Vector2_refInt32_float_bool -= OnIlDrawSnippetsRegex;
+                _drawSnippetsEventHooked = false;
+            }
             SnippetIlPatched = false;
         }
     }
@@ -277,7 +352,7 @@ public sealed class FastChatTextSystem : ModSystem
             if ((ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt) && ins.Operand is MethodReference mr)
             {
                 // 1. Dead snippet.Text.Split('\n', None) immediately followed by Regex.Split(snippet.Text, "(\n)")
-                if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.String" &&
+                if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.String" && mr.Parameters.Count == 2 &&
                     i + 1 < instrs.Count && instrs[i + 1].OpCode.Name.StartsWith("stloc", StringComparison.Ordinal) &&
                     i + 4 < instrs.Count && instrs[i + 4].OpCode == OpCodes.Ldstr && (string)instrs[i + 4].Operand == "(\n)")
                 {
@@ -286,7 +361,7 @@ public sealed class FastChatTextSystem : ModSystem
                     patched++;
                 }
                 // 2. Regex.Split(text, "(\n)") -> zero-regex SplitKeepNewlineFast
-                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.Text.RegularExpressions.Regex" &&
+                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.Text.RegularExpressions.Regex" && mr.Parameters.Count == 2 &&
                          i >= 1 && instrs[i - 1].OpCode == OpCodes.Ldstr && (string)instrs[i - 1].Operand == "(\n)")
                 {
                     instrs[i - 1].OpCode = OpCodes.Nop;
@@ -296,7 +371,7 @@ public sealed class FastChatTextSystem : ModSystem
                     patched++;
                 }
                 // 3. Dead Regex.Split(s, "( )") immediately overwritten by s.Split(' ', None)
-                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.Text.RegularExpressions.Regex" &&
+                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.Text.RegularExpressions.Regex" && mr.Parameters.Count == 2 &&
                          i >= 1 && instrs[i - 1].OpCode == OpCodes.Ldstr && (string)instrs[i - 1].Operand == "( )")
                 {
                     ins.OpCode = OpCodes.Call;
@@ -304,7 +379,7 @@ public sealed class FastChatTextSystem : ModSystem
                     patched++;
                 }
                 // 4. s.Split(' ', None) -> fast path for single-word / no-space segments
-                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.String" &&
+                else if (mr.Name == "Split" && mr.DeclaringType.FullName == "System.String" && mr.Parameters.Count == 2 &&
                          i >= 2 && instrs[i - 2].OpCode == OpCodes.Ldc_I4_S && (sbyte)instrs[i - 2].Operand == 32 &&
                          instrs[i - 1].OpCode == OpCodes.Ldc_I4_0)
                 {
@@ -315,6 +390,7 @@ public sealed class FastChatTextSystem : ModSystem
             }
         }
 
+        SnippetPatchesApplied = patched;
         return patched >= 2;
     }
 
@@ -331,9 +407,6 @@ public sealed class FastChatTextSystem : ModSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string[] SplitKeepNewlineFast(string? text)
     {
-        if (!AdamantineConfig.MasterEnabled)
-            return text is null ? Array.Empty<string>() : System.Text.RegularExpressions.Regex.Split(text, "(\n)");
-
         if (string.IsNullOrEmpty(text))
         {
             FastSnippetSplits++;
@@ -524,5 +597,35 @@ public sealed class FastChatTextSystem : ModSystem
         }
 
         orig(spriteBatch!, font!, text, position, baseColor, rotation, origin, baseScale, maxWidth, spread);
+    }
+
+    private static void OnDrawColorCodedStringShadowSnippets(
+        OrigDrawSnippetsShadow orig,
+        SpriteBatch spriteBatch,
+        DynamicSpriteFont font,
+        TextSnippet[] snippets,
+        Vector2 position,
+        Color baseColor,
+        float rotation,
+        Vector2 origin,
+        Vector2 baseScale,
+        float maxWidth,
+        float spread)
+    {
+        if (!AdamantineConfig.MasterEnabled || !SnippetIlPatched)
+        {
+            orig(spriteBatch, font, snippets, position, baseColor, rotation, origin, baseScale, maxWidth, spread);
+            return;
+        }
+
+        // Route directly through the patched ChatManager.DrawColorCodedString(TextSnippet[]) entry point
+        // so stale pre-Load inlining inside DrawColorCodedStringShadow can never invoke Regex.Split.
+        Vector2[] dirs = ChatManager.ShadowDirections;
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            ChatManager.DrawColorCodedString(
+                spriteBatch, font, snippets, position + dirs[i] * spread,
+                baseColor, rotation, origin, baseScale, out _, maxWidth, ignoreColors: true);
+        }
     }
 }

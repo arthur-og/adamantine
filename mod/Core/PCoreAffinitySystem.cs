@@ -39,7 +39,6 @@ public sealed class PCoreAffinitySystem : ModSystem
     private static byte[]? _reclaimProbeMask;
     private static uint _winMainTid;
     private static nuint _winOriginalMask;
-    private static nuint _winPCoreMask;
     private static string _status = "Not checked";
 
     internal static string Status => _status;
@@ -152,7 +151,6 @@ public sealed class PCoreAffinitySystem : ModSystem
         _mainTid = 0;
         _winMainTid = 0;
         _winOriginalMask = 0;
-        _winPCoreMask = 0;
         _reclaimCountdown = 0;
         _reclaimBackoffTicks = ReclaimBaseTicks;
         _reclaimRunning = 0;
@@ -217,7 +215,6 @@ public sealed class PCoreAffinitySystem : ModSystem
             _mainTid = 0;
             _winMainTid = 0;
             _winOriginalMask = 0;
-            _winPCoreMask = 0;
             _originalMask = null;
             _pCoreMask = null;
             _workerMask = null;
@@ -439,8 +436,9 @@ public sealed class PCoreAffinitySystem : ModSystem
             {
                 foreach (string entry in Directory.EnumerateDirectories("/proc/self/task"))
                 {
-                    string name = Path.GetFileName(entry);
-                    if (!int.TryParse(name, out int tid) || tid == _mainTid)
+                    int slash = entry.LastIndexOf('/');
+                    ReadOnlySpan<char> tidSpan = slash >= 0 ? entry.AsSpan(slash + 1) : entry.AsSpan();
+                    if (!int.TryParse(tidSpan, out int tid) || tid == _mainTid)
                         continue;
 
                     if (sched_getaffinity(tid, CpuSetBytes, probe) != 0)
@@ -478,10 +476,20 @@ public sealed class PCoreAffinitySystem : ModSystem
                 return;
             }
 
-            byte[] newPMask = BuildMask(pCores, out int pSetCount);
-            if (pSetCount == 0)
+            // Restrict P-core mask to CPUs originally allowed by OS/cgroup/taskset.
+            var effectivePCores = new List<int>(pCores.Count);
+            byte[] newPMask = new byte[CpuSetBytes];
+            foreach (int cpu in pCores)
             {
-                _status = "No valid P-core IDs";
+                if (cpu >= 0 && cpu < CpuSetBytes * 8 && (prevMask[cpu >> 3] & (1 << (cpu & 7))) != 0)
+                {
+                    newPMask[cpu >> 3] |= (byte)(1 << (cpu & 7));
+                    effectivePCores.Add(cpu);
+                }
+            }
+            if (effectivePCores.Count == 0)
+            {
+                _status = "No allowed P-core IDs";
                 return;
             }
 
@@ -507,13 +515,16 @@ public sealed class PCoreAffinitySystem : ModSystem
 
             if (sched_setaffinity(0, CpuSetBytes, newPMask) == 0)
             {
-                _mainTid = gettid();
-                _originalMask ??= prevMask;
-                _pCoreMask = newPMask;
-                _workerMask = newWorkerMask;
-                _pinned = true;
+                lock (AffinityLock)
+                {
+                    _mainTid = gettid();
+                    _originalMask ??= prevMask;
+                    _pCoreMask = newPMask;
+                    _workerMask = newWorkerMask;
+                    _pinned = true;
+                }
 
-                string pLabel = FormatRange(pCores);
+                string pLabel = FormatRange(effectivePCores);
                 string wLabel = effectiveWorkers.Count > 0 ? FormatRange(effectiveWorkers) : "all";
                 _status = $"Main=P[{pLabel}] Workers=E[{wLabel}]";
                 Adamantine.Instance?.Logger.Info($"[Adamantine] {_status}");
@@ -527,21 +538,6 @@ public sealed class PCoreAffinitySystem : ModSystem
         {
             _status = $"Error: {ex.Message}";
         }
-    }
-
-    private static byte[] BuildMask(List<int> cpus, out int count)
-    {
-        byte[] mask = new byte[CpuSetBytes];
-        count = 0;
-        foreach (int cpu in cpus)
-        {
-            if (cpu >= 0 && cpu < CpuSetBytes * 8)
-            {
-                mask[cpu >> 3] |= (byte)(1 << (cpu & 7));
-                count++;
-            }
-        }
-        return mask;
     }
 
     private static string FormatRange(List<int> cpus)
@@ -587,11 +583,18 @@ public sealed class PCoreAffinitySystem : ModSystem
             if (!File.Exists(path))
                 continue;
 
-            if (long.TryParse(File.ReadAllText(path).Trim(), out long khz) && khz > 0)
+            try
             {
-                freqs.Add((cpu, khz));
-                if (khz > globalMax) globalMax = khz;
-                if (khz < globalMin) globalMin = khz;
+                if (long.TryParse(File.ReadAllText(path).Trim(), out long khz) && khz > 0)
+                {
+                    freqs.Add((cpu, khz));
+                    if (khz > globalMax) globalMax = khz;
+                    if (khz < globalMin) globalMin = khz;
+                }
+            }
+            catch
+            {
+                // Ignore offline or unreadable CPU sysfs nodes
             }
         }
 
@@ -734,7 +737,6 @@ public sealed class PCoreAffinitySystem : ModSystem
                     _winMainTid = GetCurrentThreadId();
                     if (_winOriginalMask == 0)
                         _winOriginalMask = prev;
-                    _winPCoreMask = targetMask;
                     _pinned = true;
                     _status = $"Win32 Main=P({pCount}/{total} cores, mask=0x{pMask:X})";
                     Adamantine.Instance?.Logger.Info($"[Adamantine] {_status}");

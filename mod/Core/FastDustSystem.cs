@@ -34,6 +34,8 @@ public sealed class FastDustSystem : ModSystem
         typeof(FastDustSystem).GetMethod(nameof(ShouldSkipGoreDraw), BindingFlags.Static | BindingFlags.Public);
     private static readonly MethodInfo? ShouldSkipCombatTextDrawMethod =
         typeof(FastDustSystem).GetMethod(nameof(ShouldSkipCombatTextDraw), BindingFlags.Static | BindingFlags.Public);
+    private static readonly MethodInfo? GetDustScanStartIndexMethod =
+        typeof(FastDustSystem).GetMethod(nameof(GetDustScanStartIndex), BindingFlags.Static | BindingFlags.Public);
 
     private static ulong[]? _protectedBitset;
     private static bool _hasProtectedDust;
@@ -41,6 +43,8 @@ public sealed class FastDustSystem : ModSystem
     private static int _lastActiveGore = 40;
     private static int _estimatedActiveDust;
     private static int _effectiveDustCap = 2400;
+    private static int _dustFreeHint;
+    private static uint _dustHintTick;
     private static float _dustViewMinX;
     private static float _dustViewMinY;
     private static float _dustViewMaxX;
@@ -51,9 +55,13 @@ public sealed class FastDustSystem : ModSystem
     private static int _bossProbeTick;
     private static bool _isBossActive;
 
+    internal static int SavannaCloudDustType = -1;
+    internal static bool HasActiveSavannaCloud = true;
+
     internal static bool DrawDustIlPatched { get; private set; }
     internal static bool DrawGoreIlPatched { get; private set; }
     internal static bool DrawCombatTextIlPatched { get; private set; }
+    internal static bool NewDustStartIlPatched { get; private set; }
     internal static bool IsBossActive => _isBossActive;
     internal static long TotalCulledDust { get; private set; }
     internal static long TotalThinnedDust { get; private set; }
@@ -72,11 +80,13 @@ public sealed class FastDustSystem : ModSystem
         DrawDustIlPatched = false;
         DrawGoreIlPatched = false;
         DrawCombatTextIlPatched = false;
+        NewDustStartIlPatched = false;
         AdamantineConfig.RefreshCachedFlags();
         ResetStats();
         IL_Main.DrawDust += OnIlDrawDust;
         IL_Main.DrawGore += OnIlDrawGore;
         IL_Main.DoDraw += OnIlDoDrawCombatText;
+        IL_Dust.NewDust += OnIlDustNewDust;
         On_Dust.NewDust += OnDustNewDust;
     }
 
@@ -87,7 +97,12 @@ public sealed class FastDustSystem : ModSystem
         _lastActiveDust = 400;
         _lastActiveGore = 40;
         _estimatedActiveDust = 0;
+        _dustFreeHint = 0;
+        _dustHintTick = 0;
         _dustViewBoundsValid = false;
+        HasActiveSavannaCloud = SavannaCloudDustType < 0;
+        if (Main.dust is not null && Main.dust.Length > 6000 && Main.dust[6000] is not null)
+            Main.dust[6000].customData = null;
     }
 
     public override void Unload()
@@ -97,14 +112,20 @@ public sealed class FastDustSystem : ModSystem
             IL_Main.DrawDust -= OnIlDrawDust;
             IL_Main.DrawGore -= OnIlDrawGore;
             IL_Main.DoDraw -= OnIlDoDrawCombatText;
+            IL_Dust.NewDust -= OnIlDustNewDust;
             On_Dust.NewDust -= OnDustNewDust;
         }
         DrawDustIlPatched = false;
         DrawGoreIlPatched = false;
         DrawCombatTextIlPatched = false;
+        NewDustStartIlPatched = false;
         _protectedBitset = null;
         _isBossActive = false;
+        _dustFreeHint = 0;
+        _dustHintTick = 0;
         _dustViewBoundsValid = false;
+        SavannaCloudDustType = -1;
+        HasActiveSavannaCloud = true;
     }
 
     private static int OnDustNewDust(
@@ -152,10 +173,73 @@ public sealed class FastDustSystem : ModSystem
             }
         }
 
+        if (Type == SavannaCloudDustType && SavannaCloudDustType >= 0)
+            HasActiveSavannaCloud = true;
+
+        if (FastModCompatSystem.FargoNewDustHooksInlined)
+            FastModCompatSystem.ApplyInlinedFargoDustOverrides(ref Position, ref Type, ref newColor);
+
         int idx = orig(Position, Width, Height, Type, SpeedX, SpeedY, Alpha, newColor, Scale);
         if (idx < 6000)
+        {
             _estimatedActiveDust++;
+            if (idx >= _dustFreeHint)
+                _dustFreeHint = idx + 1;
+        }
+        else if (_dustFreeHint > 0 && _dustFreeHint < (Main.maxDustToDraw * 7 / 10))
+        {
+            // Below vanilla's 70% stochastic-drop threshold, reaching 6000 means a slot below the hint may have been freed mid-tick.
+            _dustFreeHint = 0;
+        }
         return idx;
+    }
+
+    public static int GetDustScanStartIndex()
+    {
+        if (!AdamantineConfig.FastDustCullingEnabled)
+            return 0;
+
+        uint tick = Main.GameUpdateCount;
+        if (tick != _dustHintTick)
+        {
+            _dustHintTick = tick;
+            _dustFreeHint = 0;
+            return 0;
+        }
+
+        int hint = _dustFreeHint;
+        return (uint)hint < 6000u ? hint : 0;
+    }
+
+    private static void OnIlDustNewDust(ILContext il)
+    {
+        NewDustStartIlPatched = PatchNewDustStartIndex(il);
+    }
+
+    /// <summary>
+    /// Strictly in-place 1-instruction swap turning Terraria.Dust.NewDust's per-call O(N) linear scan
+    /// from index 0 (O(N^2) per tick under barrage) into a tick-scoped free-slot cursor hint.
+    /// </summary>
+    internal static bool PatchNewDustStartIndex(ILContext il)
+    {
+        if (GetDustScanStartIndexMethod is null)
+            return false;
+
+        var instrs = il.Instrs;
+        for (int i = 0; i + 4 < instrs.Count; i++)
+        {
+            if (instrs[i].MatchLdcI4(6000) &&
+                instrs[i + 1].MatchStloc(3) &&
+                instrs[i + 2].OpCode == OpCodes.Ldc_I4_0 &&
+                instrs[i + 3].MatchStloc(out _) &&
+                (instrs[i + 4].OpCode == OpCodes.Br || instrs[i + 4].OpCode == OpCodes.Br_S))
+            {
+                instrs[i + 2].OpCode = OpCodes.Call;
+                instrs[i + 2].Operand = il.Import(GetDustScanStartIndexMethod);
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void OnIlDrawDust(ILContext il)
@@ -341,7 +425,7 @@ public sealed class FastDustSystem : ModSystem
 
     private static void RefreshBossActive()
     {
-        if (!AdamantineConfig.BossAutoBoostEnabled)
+        if (!AdamantineConfig.MasterEnabled)
         {
             _isBossActive = false;
             return;
@@ -351,6 +435,8 @@ public sealed class FastDustSystem : ModSystem
             return;
 
         bool found = false;
+        bool hasGolem = false;
+        bool hasMoonLord = false;
         NPC[]? npcs = Main.npc;
         if (npcs is not null)
         {
@@ -358,14 +444,19 @@ public sealed class FastDustSystem : ModSystem
             for (int i = 0; i < limit; i++)
             {
                 NPC? npc = npcs[i];
-                if (npc is not null && npc.active && (npc.boss || NPCID.Sets.ShouldBeCountedAsBoss[npc.type]))
-                {
+                if (npc is null || !npc.active)
+                    continue;
+                int t = npc.type;
+                if (npc.boss || NPCID.Sets.ShouldBeCountedAsBoss[t])
                     found = true;
-                    break;
-                }
+                if ((uint)(t - 245) <= 4u)
+                    hasGolem = true;
+                else if ((uint)(t - 396) <= 5u)
+                    hasMoonLord = true;
             }
         }
         _isBossActive = found;
+        FastModCompatSystem.SyncFargoBossDetours(hasGolem, hasMoonLord);
     }
 
     internal static void ResetStats()
@@ -379,6 +470,8 @@ public sealed class FastDustSystem : ModSystem
         _lastActiveDust = 400;
         _lastActiveGore = 40;
         _estimatedActiveDust = 0;
+        _dustFreeHint = 0;
+        _dustHintTick = 0;
         _dustViewBoundsValid = false;
         _dustTick = 0;
         _goreTick = 0;
@@ -423,10 +516,24 @@ public sealed class FastDustSystem : ModSystem
 
     public override void PreUpdateDusts()
     {
-        if (Main.dedServ || !AdamantineConfig.FastDustCullingEnabled || _protectedBitset is null)
+        if (Main.dedServ)
+            return;
+
+        // Refresh boss state before any dust-culling early returns so BossAutoBoost
+        // rain suppression remains active even if FastDustCulling is disabled.
+        RefreshBossActive();
+
+        if (!AdamantineConfig.FastDustCullingEnabled || _protectedBitset is null)
             return;
 
         var cfg = AdamantineConfig.Instance;
+        int effectiveCap = ComputeEffectiveDustCap(
+            cfg?.MaxOnScreenCosmeticDust ?? 2400,
+            cfg?.BossCosmeticDustCap ?? 800,
+            AdamantineConfig.BossAutoBoostEnabled,
+            _isBossActive);
+        _effectiveDustCap = effectiveCap;
+
         float pad = cfg?.DustCullPaddingPx ?? 240f;
         ComputeExpandedViewBounds(pad, out float minX, out float minY, out float maxX, out float maxY);
         // Always refresh spawn-guard bounds every tick so teleports/dashes never hit stale screen coords.
@@ -436,16 +543,9 @@ public sealed class FastDustSystem : ModSystem
         _dustViewMaxY = maxY + 128f;
         _dustViewBoundsValid = true;
 
-        if (_lastActiveDust < 400 && (++_dustTick & 3) != 0)
+        if (_lastActiveDust < 400 && _estimatedActiveDust < 400 && (++_dustTick & 3) != 0)
             return;
 
-        RefreshBossActive();
-        int effectiveCap = ComputeEffectiveDustCap(
-            cfg?.MaxOnScreenCosmeticDust ?? 2400,
-            cfg?.BossCosmeticDustCap ?? 800,
-            AdamantineConfig.BossAutoBoostEnabled,
-            _isBossActive);
-        _effectiveDustCap = effectiveCap;
         CullAndCapDust(
             minX,
             minY,
@@ -456,6 +556,15 @@ public sealed class FastDustSystem : ModSystem
             _hasProtectedDust);
 
         BatchTicks++;
+    }
+
+    public override void PostUpdateDusts()
+    {
+        if (Main.dedServ)
+            return;
+
+        // Dust.UpdateDust() just freed expired slots; restart the free-slot cursor from 0 next tick.
+        _dustFreeHint = 0;
     }
 
     private static void CullAndCapDust(
@@ -472,16 +581,24 @@ public sealed class FastDustSystem : ModSystem
         int protectedLen = protectedBits.Length;
         int culledOffscreen = 0;
         int onScreenCosmetic = 0;
+        int savannaType = SavannaCloudDustType;
+        bool sawSavanna = savannaType < 0;
 
         for (int i = 0; i < limit; i++)
         {
             Dust d = dusts[i];
-            if (d is null || !d.active || d.customData is not null)
+            if (d is null || !d.active)
+                continue;
+
+            int dtype = d.type;
+            if (!sawSavanna && dtype == savannaType)
+                sawSavanna = true;
+
+            if (d.customData is not null)
                 continue;
 
             if (hasProtected)
             {
-                int dtype = d.type;
                 if (dtype >= 0)
                 {
                     int word = dtype >> 6;
@@ -504,6 +621,8 @@ public sealed class FastDustSystem : ModSystem
 
         _lastActiveDust = onScreenCosmetic;
         _estimatedActiveDust = onScreenCosmetic;
+        _dustFreeHint = 0;
+        HasActiveSavannaCloud = sawSavanna;
         TotalCulledDust += culledOffscreen;
 
         // Soft on-screen cap: only triggers under extreme saturation (e.g. 50x Blood Moon / dense spam).
