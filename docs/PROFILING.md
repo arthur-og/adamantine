@@ -81,6 +81,13 @@ Measured at `1920×1200`, `150f + 30f` warmup, all 28 mods + all 9 Round 14 patc
 | **`proj_barrage`** | `13.82 ms` / `48.4` | `5.08 ms` / **`77.9`** | `2.72×` | **`38 → 0`** | **`251.5 → 28.0`** | **`0/0/0`** |
 | `underworld` | `7.58 ms` / `64.0` | `2.97 ms` / **`100.1`** | `2.56×` | `5 → 0` | `120.3 → 14.4` | **`0/0/0`** |
 
+### 3.2b Round 15 Real-World `Unhurting_Salt` + 28-Modpack A/B (`profiles/autotest-20261230-132630` & `132832`)
+
+Targeted fixes driven by real-GPU Speedscope profiling of `Unhurting_Salt` + `arthur2` (Large `8400×2400` world, 30 completed `Fargowiltas` `PotionCooler` potions, 6 `FargowiltasSouls` enchantments, permanent Spelunker/Night Owl/Dangersense/Hunter):
+- **`Unhurting_Salt` `custom_spot` (`132630`, `180f`):** Vanilla `24.05 ms` (`39.3 FPS`, `75` spikes, `327.9 KB/f`) → Pre-R15 Adamantine `7.70 ms` (`62.6 FPS`, `7` spikes, `186.8 KB/f`, `solid_cull=0`) → **Post-R15 Adamantine `6.78 ms` (`116.1 FPS`, `3.55×`, `0` spikes, `29.9 KB/f` `-91%`, `solid_cull=243,310`)**.
+- **`Unhurting_Salt` `cave_dark` (`132630`, `180f`, Spelunker+NightOwl+Dangersense+Inferno):** Vanilla `23.14 ms` (`40.9 FPS`, `79` spikes, `331.0 KB/f`) → **Post-R15 Adamantine `12.68 ms` (`67.9 FPS`, `1.83×`, `44.1 KB/f`, `solid_cull=65,367`)**.
+- **28-Modpack 8-Scenario Gate (`132832`, `120f`, `8/8 gc=0/0/0`, `411 → 0` spikes):** `savanna` `103.8 FPS (3.32×)`, `spirit_ocean` **`109.7 FPS (2.82×)`** (up from `1.96×` via 3-slot `_viscosityMaskChain` ring-buffer cache + zero-SyncProxy inlined `WaterAlpha`), `cursed_coffin` `108.6 FPS (3.33×)`, `squirrel_workshop` `118.0 FPS (3.34×)`, `inventory_open` `114.3 FPS (3.01×)`, `worm_boss_cluster` `61.3 FPS (3.20×, 119→0 spikes)`, `proj_barrage` `72.9 FPS (3.03×, 108→0 spikes)`, `underworld` `118.0 FPS (3.42×)`.
+
 ### 3.3 Full 42-Scenario `power-saver` A/B & GC Progression
 
 - **42-scenario vanilla `power-saver` sweep (`115317`, `1920×1200`, `180f` each = `7,560` frames):**

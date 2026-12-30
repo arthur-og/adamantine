@@ -272,7 +272,19 @@
   - `spirit_ocean`: `7.20 → 3.67 ms` (**`1.96×`**, `63.6 → 97.3 FPS`, alloc **`121 → 18.4 KB/f (-84.8%)`**, spikes `10 → 0`, `gc=0/0/0`)
   - `inventory_open`: `8.47 → 3.06 ms` (**`2.77×`**, `54.2 → 90.4 FPS`, alloc **`127 → 18.2 KB/f (-85.7%)`**, `gc=0/0/0`)
 
-## Next High-Value Levers (Post-`v0.1.5` / Phase 4)
+### Phase 3.22 (`v0.1.6`) — Round 15: Buff-Aware Solid Cull, 3-Slot WaveMask Dedup, Zero-Alloc Fargo PotionBag & Revenge, First-Class macOS Universal2 Support ✅
+- **macOS First-Class Native Support (Linux + Windows + macOS Parity):**
+  - Bundled real Apple-linked **Mach-O Universal2** `mod/Native/libadamantine.dylib` (`arm64` Apple Silicon NEON + `x86_64` Intel/Rosetta 2 with runtime AVX2 dispatch, `@rpath` install name, ad-hoc `codesign`).
+  - Added macOS XNU QoS P-core scheduling in `PCoreAffinitySystem.cs` (`QOS_CLASS_USER_INTERACTIVE` for Main Thread, `QOS_CLASS_USER_INITIATED` for Rayon workers, clean restore on `/adamantine off` and `Unload()`).
+  - Hardened `NativeBridge.cs` (`chmod 0755` on Unix extraction + architecture diagnostics), added `scripts/build-macos.sh`, and fixed `.github/workflows/build.yml` for SHA-256 Git repos (`git clone`) + `macos-latest`.
+- **Round 15 Real-World Performance Wins (`autotest-20261230-132630` & `132832`):**
+  - `FastBlackSolidCullSystem`: per-buff `byte[] _cullMask` (Spelunker/Danger/BiomeSight only skip matching highlighted tiles; removed NightVision/Hunter full-cull bailouts) → `solid_cull: 0 → 243,310` under full buff setups.
+  - `FastLiquidSystem`: 4-slot `WaterShaderData._viscosityMaskChain` ring-buffer tracking (`wmHit: 0% → 98%+`).
+  - `FastColorSliceSystem`: inlined `SpiritReforged.WaterAlpha` clamp directly inside `GetCornerColorsForLiquidDirect`, eliminating `14.2 ms` `SyncProxy` overhead (`spirit_ocean: 1.96× → 2.82×`, `109.7 FPS`).
+  - `FastModCompatSystem`: zero-alloc `Fargowiltas.PotionBagSystem.ApplyCoolerBuffs`, zero-alloc `CoinLossRevengeSystem.CheckRespawns`, idle skip `Chest.UpdateChestFrames`, open-sky skip in `WorldGen.UpdateWorld_Inner`, cached `PrismaAlchemy.IntroMessageSystem` layer.
+  - `mod/build.txt`: cleaned `displayName = Adamantine` (fixes duplicate title in tML's `Updated Mods:` popup).
+
+## Next High-Value Levers (Post-`v0.1.6` / Phase 4)
 
 1. **Live Co-op & Reload Stress Check**:
    - Run a real multiplayer Host & Play session to validate `SteamPresenceSystem` lobby join visibility and `SpatialGridSystem` `netOffset` hitboxes with remote players, plus 3× consecutive *Reload Mods* with zero warnings or ALC leaks.

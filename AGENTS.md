@@ -1,6 +1,6 @@
 # AGENTS.md — Adamantine Operational Guide
 
-**Adamantine** (`v0.1.5`, `side = Client`, `ABI v1`) is a surgical **Rust + SIMD + C# (.NET 8 / C# 12)** performance accelerator for **tModLoader (Terraria 1.4.4)**.
+**Adamantine** (`v0.1.6`, `side = Client`, `ABI v1`) is a surgical **Rust + SIMD + C# (.NET 8 / C# 12)** performance accelerator for **tModLoader (Terraria 1.4.4)**.
 It replaces only verified CPU, GC, and system hot paths while preserving 100% visual/gameplay parity and modpack compatibility (vanilla, Calamity, Fargo's Mutant & Souls 2.0, Spirit Reforged, CalValEX, Catalyst, Luminance, Lights, HEROsMod, MagicStorage, SummonersAssociation, Daybreak, HighFPSSupport).
 
 > **Agent Fast-Start:** Read this file + [`docs/SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md) before touching code. Check the **Do-Not-Reattempt Registry** and **Hard-Won Invariants** below before writing any `ILHook`, `Hook`, or native change.
@@ -31,11 +31,11 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 
 | Path | Purpose |
 | --- | --- |
-| `native/` | Rust crate (`adamantine` v0.1.5): FFI boundary (`lib.rs`), `EngineState` (`state.rs`), AoSoA AVX2/SSE2 `light.rs`, `spatial.rs`, `dust.rs`, Criterion bench (`benches/light_blur.rs`), parity/ABI tests (`tests/parity_and_abi.rs`) |
+| `native/` | Rust crate (`adamantine` v0.1.6): FFI boundary (`lib.rs`), `EngineState` (`state.rs`), AoSoA AVX2/SSE2 `light.rs`, `spatial.rs`, `dust.rs`, Criterion bench (`benches/light_blur.rs`), parity/ABI tests (`tests/parity_and_abi.rs`) |
 | `mod/Adamantine.cs` | `Mod` entry: early ctor `Instance = this`, `NativeBridge.TryInit`, `EngineHost.Initialize`, `SustainedLowLatency` GC sync, strict teardown order in `Unload()` |
 | `mod/Config/AdamantineConfig.cs` | Client-side `ModConfig` + cached static hot-path flags (`MasterEnabled`, `Fast*Enabled`, `BossAutoBoostEnabled`, etc.); `SetMasterEnabled` + `OnChanged` cache/state sync |
 | `mod/Core/` | 28 C# files implementing native FFI bridge, lighting/render/simulation/GC kernels, modpack compat patches, diagnostics, headless tests, and GPU autotest harness (table below) |
-| `mod/Native/` | Bundled portable `x86-64` native libs: `libadamantine.so` (Linux) and `adamantine.dll` (Windows) — runtime AVX2 dispatch + SSE2 fallback |
+| `mod/Native/` | Bundled portable native libs: `libadamantine.so` (Linux x86-64), `adamantine.dll` (Windows x86-64), and `libadamantine.dylib` (macOS Universal2 arm64 + x86-64) — runtime AVX2 dispatch + SSE2/NEON |
 | `mod/Localization/` | `en-US_Mods.Adamantine.hjson` — ModConfig labels & tooltips |
 | `scripts/` | Build, verification, graphics config, and profiling/autotest automation (Section 6) |
 | `docs/` | [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`FFI_CONTRACT.md`](docs/FFI_CONTRACT.md), [`SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md), [`COMPATIBILITY.md`](docs/COMPATIBILITY.md), [`PROFILING.md`](docs/PROFILING.md), [`ROADMAP.md`](docs/ROADMAP.md), [`TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) |
@@ -63,7 +63,7 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 | | `FastWeatherSystem.cs` | `Main.DrawRain` + `Rain.Update` pitch-black/off-screen culling & boss rain draw suppression |
 | | `FastChatTextSystem.cs` | Plain-string fast-path across `ChatManager` `string` overloads + `DrawColorCodedStringShadow(TextSnippet[])` routing through patched `DrawColorCodedString(TextSnippet[])` (0% `Regex.Split`) |
 | | `FastSoundSystem.cs` | `SoundPlayer.Play_Inner` early-exit for strictly inaudible calls (muted or `>3200px`, no loops/callbacks) |
-| **System & Modpack Compat** | `PCoreAffinitySystem.cs` | Linux 3-tier (`Main=P`, `Workers=E`, excludes `LP-E`) + Windows hybrid P-core pinning; lock-guarded off-thread reclaim + clean `Unload()` restore |
+| **System & Modpack Compat** | `PCoreAffinitySystem.cs` | Linux 3-tier (`Main=P`, `Workers=E`, excludes `LP-E`) + Windows hybrid P-core pinning + macOS XNU QoS (`USER_INTERACTIVE`); lock-guarded off-thread reclaim + clean `Unload()` restore |
 | | `SteamPresenceSystem.cs` | Periodic Steamworks `"connect"` (`+connect_lobby <id>`) & `"status"` RichPresence refresh |
 | | `FastModCompatSystem.cs` | **~5,916 lines, 48 `TryPatch*` methods** (13 vanilla/tML in `Load()`, 35 third-party/content patches in `PostSetupContent()`) targeting `Fargowiltas`, `FargowiltasSouls` (`v2.0.0.17+`), `SpiritReforged`, `CalValEX`, `HEROsMod`, `SummonersAssociation`, `PrismaAlchemy`, and vanilla/tML core hot loops (full index in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)) |
 | **UI, Diagnostics & Testing** | `AdamantineToggleUiSystem.cs` | Optional draggable `icon.png` HUD button for live ON/OFF A/B toggle |

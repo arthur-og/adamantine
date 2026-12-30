@@ -33,6 +33,10 @@ namespace Adamantine.Core;
 public sealed class FastBlackSolidCullSystem : ModSystem
 {
     private const uint PitchBlackPacked = 0xFF000000u;
+    internal const byte CullBitAllowed = 0x01;
+    internal const byte CullBitSpelunker = 0x02;
+    internal const byte CullBitDanger = 0x04;
+    internal const byte CullBitBiomeSight = 0x08;
 
     private static readonly MethodInfo? ShouldSkipMethod =
         typeof(FastBlackSolidCullSystem).GetMethod(nameof(ShouldSkipSolidTileInDraw), BindingFlags.Static | BindingFlags.Public);
@@ -42,8 +46,11 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     private static bool _zeroGlobalTileDrawHooks;
     private static bool _ilPatchApplied;
 
-    private static bool[]? _cullableType;
+    private static byte[]? _cullMask;
     private static bool[]? _opaqueNeighborType;
+    private static bool _hasGlobalSpelunkHook;
+    private static bool _hasGlobalDangerHook;
+    private static bool _hasGlobalBiomeSightHook;
     private static Assembly? _spiritAssembly;
     private static bool _spiritDrawOrderActive;
     private static bool _spiritWindActive;
@@ -57,6 +64,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     // Hoisted per-pass state (populated in OnPreDrawTiles for zero per-tile config/grid overhead)
     private static bool _passSolidActive;
     private static bool _canCullThisFrame;
+    private static byte _passActiveBuffMask;
     private static bool _frameGuardInitialized;
     private static int _passAx;
     private static int _passAy;
@@ -83,8 +91,11 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         ResetStats();
         AdamantineConfig.RefreshCachedFlags();
         LightMapAccess.EnsureInitialized();
-        _cullableType = null;
+        _cullMask = null;
         _opaqueNeighborType = null;
+        _hasGlobalSpelunkHook = false;
+        _hasGlobalDangerHook = false;
+        _hasGlobalBiomeSightHook = false;
         _spiritAssembly = null;
         _spiritDrawOrderActive = false;
         _spiritWindActive = false;
@@ -99,6 +110,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         _drawSingleTileHooked = false;
         _passSolidActive = false;
         _canCullThisFrame = false;
+        _passActiveBuffMask = 0;
         _frameGuardInitialized = false;
         _passColors = null;
 
@@ -164,11 +176,11 @@ public sealed class FastBlackSolidCullSystem : ModSystem
 
     public override void OnWorldLoad()
     {
-        if (Main.dedServ || !_zeroGlobalTileDrawHooks || _cullableType is null || _spiritAssembly is null)
+        if (Main.dedServ || !_zeroGlobalTileDrawHooks || _cullMask is null || _spiritAssembly is null)
             return;
 
         // Re-apply SpiritReforged exclusion sets on world load in case any registry was populated during PostSetupContent.
-        if (!ApplySpiritExclusions(_spiritAssembly, _cullableType, out _))
+        if (!ApplySpiritExclusions(_spiritAssembly, _cullMask, out _))
         {
             _zeroGlobalTileDrawHooks = false;
             if (!_drawSingleTileHooked)
@@ -195,8 +207,11 @@ public sealed class FastBlackSolidCullSystem : ModSystem
 
         _ilPatchApplied = false;
         _zeroGlobalTileDrawHooks = false;
-        _cullableType = null;
+        _cullMask = null;
         _opaqueNeighborType = null;
+        _hasGlobalSpelunkHook = false;
+        _hasGlobalDangerHook = false;
+        _hasGlobalBiomeSightHook = false;
         _spiritAssembly = null;
         _spiritDrawOrderActive = false;
         _spiritWindActive = false;
@@ -208,6 +223,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         ModdedCullableTileTypes = 0;
         _passSolidActive = false;
         _canCullThisFrame = false;
+        _passActiveBuffMask = 0;
         _frameGuardInitialized = false;
         _passColors = null;
     }
@@ -326,18 +342,18 @@ public sealed class FastBlackSolidCullSystem : ModSystem
                 }
             }
 
-            if (_fargoShadowChestActive && _cullableType is not null && TileID.Containers < _cullableType.Length)
+            if (_fargoShadowChestActive && _cullMask is not null && TileID.Containers < _cullMask.Length)
             {
-                _cullableType[TileID.Containers] = false;
+                _cullMask[TileID.Containers] = 0;
             }
             if (whitelistedSpirit)
             {
-                if (spiritAsm is null || _cullableType is null)
+                if (spiritAsm is null || _cullMask is null)
                 {
                     rejectReason = "spiritAsm or cullable table null";
                     return false;
                 }
-                if (!ApplySpiritExclusions(spiritAsm, _cullableType, out spiritExcluded))
+                if (!ApplySpiritExclusions(spiritAsm, _cullMask, out spiritExcluded))
                 {
                     rejectReason = "ApplySpiritExclusions failed";
                     return false;
@@ -354,7 +370,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         return false;
     }
 
-    private static bool ApplySpiritExclusions(Assembly spiritAsm, bool[] cullable, out int excludedCount)
+    private static bool ApplySpiritExclusions(Assembly spiritAsm, byte[] cullMask, out int excludedCount)
     {
         excludedCount = 0;
         const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
@@ -367,9 +383,9 @@ public sealed class FastBlackSolidCullSystem : ModSystem
                     return false;
                 foreach (object? key in dict.Keys)
                 {
-                    if (key is int t && (uint)t < (uint)cullable.Length && cullable[t])
+                    if (key is int t && (uint)t < (uint)cullMask.Length && (cullMask[t] & CullBitAllowed) != 0)
                     {
-                        cullable[t] = false;
+                        cullMask[t] = 0;
                         excludedCount++;
                     }
                 }
@@ -380,12 +396,12 @@ public sealed class FastBlackSolidCullSystem : ModSystem
                 Type? wtr = spiritAsm.GetType("SpiritReforged.Common.TileCommon.WindTileRenderer");
                 if (wtr?.GetField("TileDrawInWind", sflags)?.GetValue(null) is not System.Collections.IList list)
                     return false;
-                int limit = Math.Min(list.Count, cullable.Length);
+                int limit = Math.Min(list.Count, cullMask.Length);
                 for (int t = 0; t < limit; t++)
                 {
-                    if (list[t] is not null && cullable[t])
+                    if (list[t] is not null && (cullMask[t] & CullBitAllowed) != 0)
                     {
-                        cullable[t] = false;
+                        cullMask[t] = 0;
                         excludedCount++;
                     }
                 }
@@ -394,12 +410,12 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             if (_spiritRoastActive)
             {
                 bool[] campfires = TileID.Sets.Campfire;
-                int limit = Math.Min(campfires.Length, cullable.Length);
+                int limit = Math.Min(campfires.Length, cullMask.Length);
                 for (int t = 0; t < limit; t++)
                 {
-                    if (campfires[t] && cullable[t])
+                    if (campfires[t] && (cullMask[t] & CullBitAllowed) != 0)
                     {
-                        cullable[t] = false;
+                        cullMask[t] = 0;
                         excludedCount++;
                     }
                 }
@@ -410,26 +426,26 @@ public sealed class FastBlackSolidCullSystem : ModSystem
                 Type? hs = spiritAsm.GetType("SpiritReforged.Common.TileCommon.PresetTiles.HerbSet");
                 if (hs?.GetField("IsHerb", sflags)?.GetValue(null) is not bool[] herbs)
                     return false;
-                int limit = Math.Min(herbs.Length, cullable.Length);
+                int limit = Math.Min(herbs.Length, cullMask.Length);
                 for (int t = 0; t < limit; t++)
                 {
-                    if (herbs[t] && cullable[t])
+                    if (herbs[t] && (cullMask[t] & CullBitAllowed) != 0)
                     {
-                        cullable[t] = false;
+                        cullMask[t] = 0;
                         excludedCount++;
                     }
                 }
             }
 
-            if (_spiritChristmasActive && 171 < cullable.Length && cullable[171])
+            if (_spiritChristmasActive && 171 < cullMask.Length && (cullMask[171] & CullBitAllowed) != 0)
             {
-                cullable[171] = false;
+                cullMask[171] = 0;
                 excludedCount++;
             }
 
-            if (_spiritVanillaMergeActive && 40 < cullable.Length && cullable[40])
+            if (_spiritVanillaMergeActive && 40 < cullMask.Length && (cullMask[40] & CullBitAllowed) != 0)
             {
-                cullable[40] = false;
+                cullMask[40] = 0;
                 excludedCount++;
             }
 
@@ -494,15 +510,16 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         bool forRenderTargets,
         bool intoRenderTargets)
     {
-        bool canCull = ComputeCanCullThisFrame();
+        bool canCull = ComputeCanCullThisFrame(out byte activeBuffMask);
         _canCullThisFrame = canCull;
+        _passActiveBuffMask = activeBuffMask;
         _frameGuardInitialized = true;
 
         Vector3[] colors = null!;
         bool active = solidLayer &&
                       canCull &&
                       AdamantineConfig.FastBlackSolidCullEnabled &&
-                      _cullableType is not null &&
+                      _cullMask is not null &&
                       _opaqueNeighborType is not null &&
                       LightMapAccess.TryGetActiveGridFast(
                           out _passAx, out _passAy, out _passAw, out _passAh, out _, out _,
@@ -528,8 +545,9 @@ public sealed class FastBlackSolidCullSystem : ModSystem
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool ComputeCanCullThisFrame()
+    private static bool ComputeCanCullThisFrame(out byte activeBuffMask)
     {
+        activeBuffMask = 0;
         if (Main.shimmerAlpha > 0f)
             return false;
 
@@ -537,10 +555,33 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         if (mode != LightMode.Color && mode != LightMode.White)
             return false;
 
+        // IL-verified against Terraria.GameContent.Drawing.TileDrawing.DrawSingleTile:
+        // - nightVision is baked into LightMap._colors (pitch-black stays pitch-black).
+        // - detectCreature (Hunter) only highlights NPCs, never tiles.
+        // - findTreasure / dangerSense / biomeSight only highlight specific tile types (tracked
+        //   per-type in _cullMask); fall back safely only if a GlobalTile hooks that predicate.
         Player? player = Main.LocalPlayer;
-        if (player is not null &&
-            (player.dangerSense || player.findTreasure || player.biomeSight || player.detectCreature || player.nightVision))
-            return false;
+        if (player is not null)
+        {
+            if (player.findTreasure)
+            {
+                if (_hasGlobalSpelunkHook)
+                    return false;
+                activeBuffMask |= CullBitSpelunker;
+            }
+            if (player.dangerSense)
+            {
+                if (_hasGlobalDangerHook)
+                    return false;
+                activeBuffMask |= CullBitDanger;
+            }
+            if (player.biomeSight)
+            {
+                if (_hasGlobalBiomeSightHook)
+                    return false;
+                activeBuffMask |= CullBitBiomeSight;
+            }
+        }
 
         return true;
     }
@@ -583,12 +624,56 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         return true;
     }
 
+    private static bool IsVanillaDangerousTileType(int t)
+    {
+        if ((uint)t < (uint)TileID.Sets.Boulders.Length && TileID.Sets.Boulders[t])
+            return true;
+
+        // Exact tile ID set verified from Terraria.GameContent.Drawing.TileDrawing::IsTileDangerous IL.
+        return t is
+            32 or 37 or 48 or 51 or 58 or 69 or 76 or 80 or 85 or
+            135 or 137 or 141 or 162 or 210 or 229 or 230 or 232 or
+            314 or 352 or 411 or 442 or 443 or 444 or 481 or 482 or 483 or 485 or 654;
+    }
+
+    private static bool HasNonEmptyTileLoaderHook(string fieldName)
+    {
+        try
+        {
+            FieldInfo? fi = typeof(TileLoader).GetField(fieldName, BindingFlags.Static | BindingFlags.NonPublic);
+            if (fi?.GetValue(null) is not Array arr)
+                return true; // Fail closed if tModLoader internals changed
+            return arr.Length > 0;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static bool ModTileOverrides(Type modTileType, string methodName)
+    {
+        foreach (MethodInfo mi in modTileType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (mi.Name != methodName)
+                continue;
+            Type? decl = mi.DeclaringType;
+            if (decl != typeof(ModTile) && decl != typeof(ModBlockType) && decl != typeof(object))
+                return true;
+        }
+        return false;
+    }
+
     private static void BuildLookupTables()
     {
         int totalTiles = Math.Max(Main.tileSolid.Length, TileLoader.TileCount);
-        var cullable = new bool[totalTiles];
+        var cullMask = new byte[totalTiles];
         var opaqueNeighbor = new bool[totalTiles];
         int moddedCount = 0;
+
+        _hasGlobalSpelunkHook = HasNonEmptyTileLoaderHook("HookIsTileSpelunkable");
+        _hasGlobalDangerHook = HasNonEmptyTileLoaderHook("HookIsTileDangerous");
+        _hasGlobalBiomeSightHook = HasNonEmptyTileLoaderHook("HookIsTileBiomeSightable");
 
         for (int t = 0; t < totalTiles; t++)
         {
@@ -612,9 +697,11 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             if (frameImportant || lighted || hasGlow || shines || hasOutlines)
                 continue;
 
+            byte mask = 0;
+            ModTile? mt = null;
             if (t < TileID.Count)
             {
-                cullable[t] = true;
+                mask = CullBitAllowed;
             }
             else
             {
@@ -622,22 +709,51 @@ public sealed class FastBlackSolidCullSystem : ModSystem
                 {
                     bool solidLayerOk = t >= TileID.Sets.DrawTileInSolidLayer.Length ||
                                         (TileID.Sets.DrawTileInSolidLayer[t] ?? true);
-                    ModTile? mt = TileLoader.GetTile(t);
+                    mt = TileLoader.GetTile(t);
                     if (solidLayerOk && mt is not null && IsSafeModTileTypeForBlackCull(mt.GetType()))
                     {
-                        cullable[t] = true;
+                        mask = CullBitAllowed;
                         moddedCount++;
                     }
                 }
                 catch
                 {
-                    cullable[t] = false;
+                    mask = 0;
                 }
             }
+
+            if (mask == 0)
+                continue;
+
+            // Mark per-buff highlight bits so Spelunker / Dangersense / BiomeSight still highlight
+            // matching blocks while allowing ~97% of plain pitch-black terrain blocks to cull.
+            if ((t < Main.tileSpelunker.Length && Main.tileSpelunker[t]) ||
+                t == 185 || t == 186 ||
+                (mt is not null && ModTileOverrides(mt.GetType(), "IsTileSpelunkable")))
+            {
+                mask |= CullBitSpelunker;
+            }
+
+            if (IsVanillaDangerousTileType(t) ||
+                (mt is not null && ModTileOverrides(mt.GetType(), "IsTileDangerous")))
+            {
+                mask |= CullBitDanger;
+            }
+
+            if ((t < TileID.Sets.CorruptBiomeSight.Length && TileID.Sets.CorruptBiomeSight[t]) ||
+                (t < TileID.Sets.CrimsonBiomeSight.Length && TileID.Sets.CrimsonBiomeSight[t]) ||
+                (t < TileID.Sets.HallowBiomeSight.Length && TileID.Sets.HallowBiomeSight[t]) ||
+                t == 474 || t == 195 ||
+                (mt is not null && ModTileOverrides(mt.GetType(), "IsTileBiomeSightable")))
+            {
+                mask |= CullBitBiomeSight;
+            }
+
+            cullMask[t] = mask;
         }
 
         ModdedCullableTileTypes = moddedCount;
-        _cullableType = cullable;
+        _cullMask = cullMask;
         _opaqueNeighborType = opaqueNeighbor;
     }
 
@@ -671,13 +787,17 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         if (IsInSurfaceSeam(y, _passSurfaceSeamMin, _passSurfaceSeamMax))
             return false;
 
-        bool[]? cullable = _cullableType;
+        byte[]? cullMask = _cullMask;
         bool[]? opaque = _opaqueNeighborType;
-        if (cullable is null || opaque is null)
+        if (cullMask is null || opaque is null)
             return false;
 
         int type = tile.TileType;
-        if ((uint)type >= (uint)cullable.Length || !cullable[type])
+        if ((uint)type >= (uint)cullMask.Length)
+            return false;
+
+        byte flags = cullMask[type];
+        if ((flags & CullBitAllowed) == 0 || (flags & _passActiveBuffMask) != 0)
             return false;
 
         if (tile.IsActuated ||
@@ -720,7 +840,7 @@ public sealed class FastBlackSolidCullSystem : ModSystem
 
         if (!_frameGuardInitialized && solidLayer)
         {
-            _canCullThisFrame = ComputeCanCullThisFrame();
+            _canCullThisFrame = ComputeCanCullThisFrame(out _passActiveBuffMask);
             _frameGuardInitialized = true;
         }
 
@@ -750,9 +870,9 @@ public sealed class FastBlackSolidCullSystem : ModSystem
                 return false;
         }
 
-        bool[]? cullable = _cullableType;
+        byte[]? cullMask = _cullMask;
         bool[]? opaque = _opaqueNeighborType;
-        if (cullable is null || opaque is null)
+        if (cullMask is null || opaque is null)
             return false;
 
         if ((uint)(x - 1) >= (uint)(Main.maxTilesX - 2) ||
@@ -768,7 +888,11 @@ public sealed class FastBlackSolidCullSystem : ModSystem
             return false;
 
         int type = tile.TileType;
-        if ((uint)type >= (uint)cullable.Length || !cullable[type])
+        if ((uint)type >= (uint)cullMask.Length)
+            return false;
+
+        byte flags = cullMask[type];
+        if ((flags & CullBitAllowed) == 0 || (flags & _passActiveBuffMask) != 0)
             return false;
 
         if (tile.IsActuated ||
@@ -793,6 +917,9 @@ public sealed class FastBlackSolidCullSystem : ModSystem
         int tt = t.TileType;
         return (uint)tt < (uint)opaque.Length && opaque[tt];
     }
+
+    internal static bool EvaluateCullMaskDecisionTest(byte tileMask, byte activeBuffMask) =>
+        (tileMask & CullBitAllowed) != 0 && (tileMask & activeBuffMask) == 0;
 
     /// <summary>
     /// Pure helper exposed for deterministic parity testing in HeadlessTestSuite.

@@ -237,8 +237,8 @@ fn ffi_lifecycle_and_error_guards() {
     assert!(!st.is_null());
 
     let decays = default_decays();
-    let mut colors = vec![Vec3::default(); 16];
-    let mask = vec![0u8; 16];
+    let mut colors = [Vec3::default(); 16];
+    let mask = [0u8; 16];
 
     unsafe {
         // Null checks

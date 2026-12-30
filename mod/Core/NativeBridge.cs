@@ -31,7 +31,8 @@ internal struct AdmDustSample
 }
 
 /// <summary>
-/// Zero-overhead unmanaged Cdecl function-pointer bridge to libadamantine.so / adamantine.dll.
+/// Zero-overhead unmanaged Cdecl function-pointer bridge to libadamantine.so / adamantine.dll /
+/// libadamantine.dylib (macOS Universal2 arm64 + x86_64).
 /// Uses NativeLibrary.GetExport + C# unmanaged function pointers so it compiles cleanly
 /// both under dotnet SDK and tModLoader's built-in Roslyn compiler without source generators.
 /// </summary>
@@ -147,6 +148,21 @@ internal static unsafe class NativeBridge
                 try
                 {
                     File.WriteAllBytes(tmpPath, payload);
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        try
+                        {
+                            File.SetUnixFileMode(
+                                tmpPath,
+                                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                        }
+                        catch
+                        {
+                            // Best-effort: some filesystems do not support chmod.
+                        }
+                    }
                     File.Move(tmpPath, outPath, overwrite: false);
                 }
                 catch (IOException) when (File.Exists(outPath))
@@ -177,7 +193,7 @@ internal static unsafe class NativeBridge
         {
             if (!NativeLibrary.TryLoad(libraryPath, out _libHandle))
             {
-                error = $"NativeLibrary.TryLoad failed for '{libraryPath}'.";
+                error = $"NativeLibrary.TryLoad failed for '{libraryPath}' (arch={RuntimeInformation.ProcessArchitecture}).";
                 LastStatus = error;
                 return false;
             }

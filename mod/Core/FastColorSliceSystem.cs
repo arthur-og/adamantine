@@ -28,9 +28,12 @@ public sealed class FastColorSliceSystem : ModSystem
     private const uint BlackPacked = 0xFF000000u;
 
     private delegate void SpiritModifyWaterColorsDelegate(int x, int y, ref VertexColors colors, bool partial);
+    private delegate bool SpiritOnWaterColorInvoker(int x, int y, ref VertexColors colors, bool partial);
     private static Func<bool>? _getSpiritWaterAlphaIsLiquid;
     private static SpiritModifyWaterColorsDelegate? _spiritWaterAlphaModifyColors;
-    internal static bool SpiritWaterAlphaBound => _getSpiritWaterAlphaIsLiquid is not null && _spiritWaterAlphaModifyColors is not null;
+    private static SpiritOnWaterColorInvoker? _invokeSpiritOnWaterColor;
+    private static bool _spiritWaterAlphaInlined;
+    internal static bool SpiritWaterAlphaBound => _getSpiritWaterAlphaIsLiquid is not null && (_spiritWaterAlphaInlined || _spiritWaterAlphaModifyColors is not null);
 
     internal static long Slice4Calls { get; private set; }
     internal static long Slice9Calls { get; private set; }
@@ -65,12 +68,15 @@ public sealed class FastColorSliceSystem : ModSystem
 
         _getSpiritWaterAlphaIsLiquid = null;
         _spiritWaterAlphaModifyColors = null;
+        _invokeSpiritOnWaterColor = null;
+        _spiritWaterAlphaInlined = false;
         try
         {
             if (ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) && spirit.Code is not null)
             {
                 Type? waType = spirit.Code.GetType("SpiritReforged.Common.Visuals.WaterAlpha");
                 FieldInfo? fIsLiquid = waType?.GetField("IsLiquid", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                FieldInfo? fOnWaterColor = waType?.GetField("OnWaterColor", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                 MethodInfo? mModify = waType?.GetMethod(
                     "ModifyColors",
                     BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
@@ -83,7 +89,35 @@ public sealed class FastColorSliceSystem : ModSystem
                         System.Linq.Expressions.Expression.Field(null, fIsLiquid)).Compile();
                     _spiritWaterAlphaModifyColors = (SpiritModifyWaterColorsDelegate)Delegate.CreateDelegate(
                         typeof(SpiritModifyWaterColorsDelegate), mModify);
-                    Mod.Logger.Info("[Adamantine] FastColorSlice: bound SpiritReforged WaterAlpha.ModifyColors (zero-trampoline ocean sunbeams preserved).");
+
+                    // Compile zero-trampoline WaterAlpha.OnWaterColor invoker so we can inline ModifyColors +
+                    // WaterAlphaColorClamp4Fast directly without attaching a MonoMod SyncProxy to ColorClamp.
+                    if (fOnWaterColor is not null)
+                    {
+                        MethodInfo? inv = fOnWaterColor.FieldType.GetMethod("Invoke");
+                        if (inv is not null && inv.ReturnType == typeof(bool) && inv.GetParameters().Length == 4)
+                        {
+                            var pX = System.Linq.Expressions.Expression.Parameter(typeof(int), "x");
+                            var pY = System.Linq.Expressions.Expression.Parameter(typeof(int), "y");
+                            var pC = System.Linq.Expressions.Expression.Parameter(typeof(VertexColors).MakeByRefType(), "c");
+                            var pP = System.Linq.Expressions.Expression.Parameter(typeof(bool), "p");
+                            var vDel = System.Linq.Expressions.Expression.Variable(fOnWaterColor.FieldType, "d");
+                            var body = System.Linq.Expressions.Expression.Block(
+                                new[] { vDel },
+                                System.Linq.Expressions.Expression.Assign(vDel, System.Linq.Expressions.Expression.Field(null, fOnWaterColor)),
+                                System.Linq.Expressions.Expression.Condition(
+                                    System.Linq.Expressions.Expression.Equal(vDel, System.Linq.Expressions.Expression.Constant(null, fOnWaterColor.FieldType)),
+                                    System.Linq.Expressions.Expression.Constant(true),
+                                    System.Linq.Expressions.Expression.Call(vDel, inv, pX, pY, pC, pP)));
+                            _invokeSpiritOnWaterColor = System.Linq.Expressions.Expression.Lambda<SpiritOnWaterColorInvoker>(body, pX, pY, pC, pP).Compile();
+                            _spiritWaterAlphaInlined = true;
+                        }
+                    }
+
+                    Mod.Logger.Info(
+                        _spiritWaterAlphaInlined
+                            ? "[Adamantine] FastColorSlice: inlined SpiritReforged WaterAlpha.ModifyColors + ColorClamp (zero SyncProxy, ocean sunbeams & MossAmbience preserved)."
+                            : "[Adamantine] FastColorSlice: bound SpiritReforged WaterAlpha.ModifyColors (zero-trampoline ocean sunbeams preserved).");
                 }
             }
         }
@@ -91,6 +125,8 @@ public sealed class FastColorSliceSystem : ModSystem
         {
             _getSpiritWaterAlphaIsLiquid = null;
             _spiritWaterAlphaModifyColors = null;
+            _invokeSpiritOnWaterColor = null;
+            _spiritWaterAlphaInlined = false;
             Mod.Logger.Debug($"[Adamantine] SpiritReforged WaterAlpha binding skipped: {ex.Message}");
         }
     }
@@ -102,6 +138,8 @@ public sealed class FastColorSliceSystem : ModSystem
 
         _getSpiritWaterAlphaIsLiquid = null;
         _spiritWaterAlphaModifyColors = null;
+        _invokeSpiritOnWaterColor = null;
+        _spiritWaterAlphaInlined = false;
 
         On_Lighting.GetColor4Slice_int_int_refColorArray -= OnGetColor4SliceColor;
         On_Lighting.GetColor4Slice_int_int_refVector3Array -= OnGetColor4SliceVector;
@@ -152,9 +190,27 @@ public sealed class FastColorSliceSystem : ModSystem
             return;
         }
 
-        FillCornerColorsFlat(centerX, centerY, out vertices, scale, ax, ay, aw, ah, awM2, ahM2, colors, height, Lighting.GlobalBrightness);
-        if (_getSpiritWaterAlphaIsLiquid is not null && _spiritWaterAlphaModifyColors is not null && _getSpiritWaterAlphaIsLiquid())
-            _spiritWaterAlphaModifyColors(centerX, centerY, ref vertices, false);
+        float gb = Lighting.GlobalBrightness;
+        FillCornerColorsFlat(centerX, centerY, out vertices, scale, ax, ay, aw, ah, awM2, ahM2, colors, height, gb);
+        if (_getSpiritWaterAlphaIsLiquid is not null && _getSpiritWaterAlphaIsLiquid())
+        {
+            if (_spiritWaterAlphaInlined)
+            {
+                if (_invokeSpiritOnWaterColor is null || _invokeSpiritOnWaterColor(centerX, centerY, ref vertices, false))
+                {
+                    float strength = Main.LocalPlayer.ZoneBeach ? 1f : 0.75f;
+                    float totalStrength = 0.72f * strength;
+                    float waveStrength = 0.35f * strength;
+                    FastModCompatSystem.WaterAlphaColorClamp4Fast(
+                        ref vertices, centerX, centerY, totalStrength, waveStrength,
+                        ax, ay, aw, ah, colors, height, gb);
+                }
+            }
+            else if (_spiritWaterAlphaModifyColors is not null)
+            {
+                _spiritWaterAlphaModifyColors(centerX, centerY, ref vertices, false);
+            }
+        }
         CornerCalls++;
     }
 

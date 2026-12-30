@@ -2158,6 +2158,21 @@ internal static unsafe class HeadlessTestSuite
                 return false;
             }
 
+            // 17b. macOS XNU QoS P-core planning (never passes UNSPECIFIED=0 to pthread_set_qos_class_self_np)
+            var macUnspec = PCoreAffinitySystem.ComputeMacOsQosPlan(PCoreAffinitySystem.QosClassUnspecified, -20);
+            var macDefault = PCoreAffinitySystem.ComputeMacOsQosPlan(PCoreAffinitySystem.QosClassDefault, -4);
+            var macInteractive = PCoreAffinitySystem.ComputeMacOsQosPlan(PCoreAffinitySystem.QosClassUserInteractive, 0);
+            if (macUnspec.RestoreQos != PCoreAffinitySystem.QosClassDefault || macUnspec.RestoreRel != 0 ||
+                macUnspec.WorkerQos != PCoreAffinitySystem.QosClassUserInitiated ||
+                macDefault.RestoreQos != PCoreAffinitySystem.QosClassDefault || macDefault.RestoreRel != -4 ||
+                macDefault.WorkerQos != PCoreAffinitySystem.QosClassDefault ||
+                macInteractive.RestoreQos != PCoreAffinitySystem.QosClassUserInteractive ||
+                macInteractive.WorkerQos != PCoreAffinitySystem.QosClassUserInitiated)
+            {
+                Console.WriteLine("  FAIL: ComputeMacOsQosPlan mismatch");
+                return false;
+            }
+
             // 18. Boss Auto-Boost effective dust cap (4 cases)
             if (FastDustSystem.ComputeEffectiveDustCap(2400, 800, false, true) != 2400 ||
                 FastDustSystem.ComputeEffectiveDustCap(2400, 800, true, false) != 2400 ||
@@ -2339,13 +2354,53 @@ internal static unsafe class HeadlessTestSuite
                 Console.WriteLine($"  FAIL: Round 14 checks failed (kb={kbIlOk}, idName={idNameIlOk}, idAct={idActIlOk}, sq={sqOk})");
                 return false;
             }
+
+            // 24. Round 15 real-CLR checks: per-buff solid cull bitmask, 3-slot WaveMask ring-buffer hit/invalidation,
+            //     and WorldGen.UpdateWorld_Inner overground open-sky operand swap.
+            const byte allBuffs = FastBlackSolidCullSystem.CullBitSpelunker | FastBlackSolidCullSystem.CullBitDanger | FastBlackSolidCullSystem.CullBitBiomeSight;
+            bool buffMaskOk =
+                FastBlackSolidCullSystem.EvaluateCullMaskDecisionTest(FastBlackSolidCullSystem.CullBitAllowed, allBuffs) &&
+                !FastBlackSolidCullSystem.EvaluateCullMaskDecisionTest(FastBlackSolidCullSystem.CullBitAllowed | FastBlackSolidCullSystem.CullBitSpelunker, FastBlackSolidCullSystem.CullBitSpelunker) &&
+                FastBlackSolidCullSystem.EvaluateCullMaskDecisionTest(FastBlackSolidCullSystem.CullBitAllowed | FastBlackSolidCullSystem.CullBitSpelunker, FastBlackSolidCullSystem.CullBitDanger) &&
+                !FastBlackSolidCullSystem.EvaluateCullMaskDecisionTest(FastBlackSolidCullSystem.CullBitAllowed | FastBlackSolidCullSystem.CullBitDanger, FastBlackSolidCullSystem.CullBitDanger) &&
+                !FastBlackSolidCullSystem.EvaluateCullMaskDecisionTest(FastBlackSolidCullSystem.CullBitAllowed | FastBlackSolidCullSystem.CullBitBiomeSight, FastBlackSolidCullSystem.CullBitBiomeSight) &&
+                !FastBlackSolidCullSystem.EvaluateCullMaskDecisionTest(0, 0);
+
+            var wmObjs = new object?[4];
+            var wmGens = new int[4];
+            var wmW = new int[4];
+            var wmH = new int[4];
+            int wmCur = 0;
+            object wmTex0 = new(), wmTex1 = new(), wmTex2 = new();
+            bool wmRingOk =
+                !FastLiquidSystem.TryCheckWaveMaskSlotHit(wmTex0, 1, 100, 100, wmObjs, wmGens, wmW, wmH, ref wmCur) &&
+                !FastLiquidSystem.TryCheckWaveMaskSlotHit(wmTex1, 1, 100, 100, wmObjs, wmGens, wmW, wmH, ref wmCur) &&
+                !FastLiquidSystem.TryCheckWaveMaskSlotHit(wmTex2, 1, 100, 100, wmObjs, wmGens, wmW, wmH, ref wmCur) &&
+                FastLiquidSystem.TryCheckWaveMaskSlotHit(wmTex0, 1, 100, 100, wmObjs, wmGens, wmW, wmH, ref wmCur) &&
+                FastLiquidSystem.TryCheckWaveMaskSlotHit(wmTex1, 1, 100, 100, wmObjs, wmGens, wmW, wmH, ref wmCur) &&
+                FastLiquidSystem.TryCheckWaveMaskSlotHit(wmTex2, 1, 100, 100, wmObjs, wmGens, wmW, wmH, ref wmCur) &&
+                !FastLiquidSystem.TryCheckWaveMaskSlotHit(wmTex0, 2, 100, 100, wmObjs, wmGens, wmW, wmH, ref wmCur) &&
+                FastLiquidSystem.TryCheckWaveMaskSlotHit(wmTex0, 2, 100, 100, wmObjs, wmGens, wmW, wmH, ref wmCur);
+
+            int wgOverSwapped = 0;
+            var wgInnerM = typeof(WorldGen).GetMethod("UpdateWorld_Inner", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null, Type.EmptyTypes, null);
+            var wgOverFast = typeof(FastModCompatSystem).GetMethod(nameof(FastModCompatSystem.UpdateWorldOvergroundTileFast), BindingFlags.Static | BindingFlags.Public);
+            if (wgInnerM is not null && wgOverFast is not null)
+            {
+                using var wgh = new MonoMod.RuntimeDetour.ILHook(wgInnerM, il => wgOverSwapped = FastModCompatSystem.PatchWorldUpdateOvergroundSkip(il, wgOverFast));
+            }
+            if (!buffMaskOk || !wmRingOk || wgOverSwapped < 1)
+            {
+                Console.WriteLine($"  FAIL: Round 15 checks failed (buffMask={buffMaskOk}, wmRing={wmRingOk}, wgOverSwapped={wgOverSwapped})");
+                return false;
+            }
         }
 
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + GlobalTileWhitelist 14/14 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + ChatSnippetsIL+Split 8/8 + SlopeReuse OK + WallOutline 5/5 + WaterScan 8/8 + " +
             "HerosWallWL 7/7 + NearbyDispatch 14/14 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + " +
-            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct/nd)+Pylon OK + ProjDmgIL(tzcnt) OK + Round3(ek/npc/sav)+R7(rv/dwtIL)+R14(kb/id/sq) OK exact.");
+            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct/nd)+Pylon OK + ProjDmgIL(tzcnt) OK + Round3(ek/npc/sav)+R7(rv/dwtIL)+R14(kb/id/sq)+R15(bm/wm3/wg) OK exact.");
         return true;
     }
 

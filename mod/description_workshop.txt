@@ -7,14 +7,14 @@ Client-side [b]Rust + SIMD + C#[/b] performance accelerator for tModLoader (.NET
 [*][b]Up to 2.0–3.1× faster frame work[/b] and [b]74–89% fewer GC allocations[/b] (0 GC collections across 8/8 28-modpack benchmarks)
 [*][b]60+ FPS with zero frame spikes[/b] across heavy modded biomes, boss fights, and projectile barrages
 [*][b]Live ON/OFF toggle[/b] (zero reload) via Mod Config, [code]/adamantine toggle[/code], or optional HUD button
-[*][b]Hybrid CPU P/E-core isolation[/b] (Linux & Windows) + Steam co-op presence fix
+[*][b]Hybrid CPU P/E-core isolation[/b] (Linux 3-tier, Windows P-core, macOS XNU QoS) + Steam co-op presence fix
 [*][b]Automatic vanilla fallback[/b] if a native binary is unavailable or incompatible
 [/list]
 
 [h2]Platform & Compatibility[/h2]
 [list]
 [*][b]side = Client[/b] — only your machine needs it installed for multiplayer/co-op.
-[*][b]Linux & Windows x86-64[/b] — portable native libraries bundled (runtime AVX2 dispatch). [b]macOS[/b] runs all pure-C# optimizations cleanly.
+[*][b]Linux x86-64, Windows x86-64 & macOS Universal2 (arm64 + x86_64)[/b] — portable native libraries bundled (runtime AVX2 dispatch + SSE2/NEON).
 [*]Do [b]not[/b] install [i]Not Quite Nitrate[/i] alongside Adamantine.
 [*]Forks: please rename the internal mod name before publishing to the Workshop.
 [/list]

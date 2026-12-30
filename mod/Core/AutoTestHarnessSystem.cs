@@ -70,6 +70,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
         public bool CycleLightingModes { get; init; }
         public bool StaticVisualParity { get; init; }
         public bool ModpackBosses { get; init; }
+        public bool KeepBuffs { get; init; }
         public int ExtraMobTarget { get; init; }
         public int ExtraDustPerTick { get; init; }
     }
@@ -248,6 +249,9 @@ public sealed class AutoTestHarnessSystem : ModSystem
     private static string _outDir = "";
     private static string _worldSeed = "adamantine-bench-v1";
     private static string _worldSize = "small";
+    private static string _playerName = "AdamantineBench";
+    private static string _worldName = "AdamantineBench";
+    private static Point? _customCoord;
     private static string _passMode = "ab"; // ab | adm | van
     private static bool _captureVisualDiff = true;
 
@@ -300,6 +304,18 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _worldSeed = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_WORLD_SEED")
             ?? "adamantine-bench-v1";
         _worldSize = (Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_WORLD_SIZE") ?? "small").Trim().ToLowerInvariant();
+        string? playerOverride = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_PLAYER");
+        _playerName = string.IsNullOrWhiteSpace(playerOverride) ? "AdamantineBench" : playerOverride.Trim();
+        string? worldOverride = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_WORLD");
+        _worldName = string.IsNullOrWhiteSpace(worldOverride) ? "AdamantineBench" : worldOverride.Trim();
+        _customCoord = null;
+        string? coordOverride = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_COORD");
+        if (!string.IsNullOrWhiteSpace(coordOverride))
+        {
+            string[] parts = coordOverride.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2 && int.TryParse(parts[0], out int cx) && int.TryParse(parts[1], out int cy))
+                _customCoord = new Point(cx, cy);
+        }
         _passMode = (Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_PASS_MODE") ?? "ab").Trim().ToLowerInvariant();
         if (_passMode != "adm" && _passMode != "van")
             _passMode = "ab";
@@ -397,6 +413,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
         Add(new ScenarioSpec { Id = "squirrel_workshop", BiomeKey = "squirrel_workshop", StaticVisualParity = true });
         Add(new ScenarioSpec { Id = "cursed_coffin", BiomeKey = "cursed_coffin", StaticVisualParity = true });
         Add(new ScenarioSpec { Id = "fargo_boss", BiomeKey = "surface_forest", IsNight = true, ModpackBosses = true, ProjectileBarrage = true });
+        Add(new ScenarioSpec { Id = "custom_spot", BiomeKey = "custom_spot", IsNight = true, KeepBuffs = true });
         return d;
     }
 
@@ -597,7 +614,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
     {
         foreach (PlayerFileData p in Main.PlayerList)
         {
-            if (p?.Player is not null && p.Player.name == "AdamantineBench")
+            if (p?.Player is not null && string.Equals(p.Player.name, _playerName, StringComparison.OrdinalIgnoreCase))
                 return p;
         }
         return null;
@@ -607,7 +624,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
     {
         foreach (WorldFileData w in Main.WorldList)
         {
-            if (w is not null && w.Name == "AdamantineBench")
+            if (w is not null && string.Equals(w.Name, _worldName, StringComparison.OrdinalIgnoreCase))
                 return w;
         }
         return null;
@@ -622,6 +639,9 @@ public sealed class AutoTestHarnessSystem : ModSystem
 
         Point spawn = new(Main.spawnTileX, Math.Max(60, Main.spawnTileY - 3));
         _biomeCoords["surface_forest"] = spawn;
+        _biomeCoords["custom_spot"] = _customCoord.HasValue
+            ? new Point(Math.Clamp(_customCoord.Value.X, 45, w - 45), Math.Clamp(_customCoord.Value.Y, 45, h - 180))
+            : spawn;
         _biomeCoords["space_sky"] = new Point(Main.spawnTileX, 45);
         _biomeCoords["cave_dark"] = new Point(Main.spawnTileX, Math.Clamp(rock + 90, rock + 30, h - 250));
         _biomeCoords["underworld"] = new Point(Main.spawnTileX, h - 120);
@@ -927,10 +947,13 @@ public sealed class AutoTestHarnessSystem : ModSystem
         plr.immuneTime = 600;
         plr.lavaImmune = true;
         plr.creativeGodMode = true;
-        for (int b = 0; b < Player.MaxBuffs; b++)
+        if (!spec.KeepBuffs)
         {
-            plr.buffType[b] = 0;
-            plr.buffTime[b] = 0;
+            for (int b = 0; b < Player.MaxBuffs; b++)
+            {
+                plr.buffType[b] = 0;
+                plr.buffTime[b] = 0;
+            }
         }
 
         // Lock time, weather, events

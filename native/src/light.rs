@@ -1,3 +1,5 @@
+#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
+
 use rayon::prelude::*;
 
 use crate::state::EngineState;

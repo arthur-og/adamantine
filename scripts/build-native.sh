@@ -53,4 +53,8 @@ case "$(uname -s)" in
 esac
 
 cp -f "$SRC" "$DST"
+if [[ "$(uname -s)" == Darwin* ]]; then
+  install_name_tool -id "@rpath/libadamantine.dylib" "$DST"
+  codesign --force --sign - "$DST"
+fi
 echo "[adamantine] Installed native library -> $DST ($(du -h "$DST" | cut -f1))"

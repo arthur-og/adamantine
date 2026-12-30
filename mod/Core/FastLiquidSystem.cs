@@ -44,11 +44,25 @@ public sealed class FastLiquidSystem : ModSystem
     private static Rectangle _lastPrepDrawArea;
     private static bool _lastPrepDrawToScreen;
     private static bool _waveMaskDirty = true;
-    private static Microsoft.Xna.Framework.Graphics.Texture2D? _lastWaveMaskTex;
     private static Color[]? _lastWaveMaskSnapshot;
     private static int _lastWaveMaskLen;
     private static int _lastWaveMaskTexW;
     private static int _lastWaveMaskTexH;
+    private static int _waveMaskGen;
+
+    // WaterShaderData._viscosityMaskChain rotates across a 3-Texture2D ring buffer every frame.
+    // Tracking per-texture uploaded generation ensures 100% cache hit rate across all ring slots
+    // while guaranteeing byte-exact GPU parity whenever _waveMask changes.
+    private struct WaveMaskTexSlot
+    {
+        public Microsoft.Xna.Framework.Graphics.Texture2D? Texture;
+        public int UploadedGen;
+        public int TexW;
+        public int TexH;
+    }
+
+    private static readonly WaveMaskTexSlot[] WaveMaskSlots = new WaveMaskTexSlot[4];
+    private static int _waveMaskSlotCursor;
 
     internal static bool DrawNormalLiquidsPatched { get; private set; }
     internal static bool SetWaveMaskHooked { get; private set; }
@@ -174,11 +188,36 @@ public sealed class FastLiquidSystem : ModSystem
         _lastPrepDrawArea = default;
         _lastPrepDrawToScreen = false;
         _waveMaskDirty = true;
-        _lastWaveMaskTex = null;
         _lastWaveMaskSnapshot = null;
         _lastWaveMaskLen = 0;
         _lastWaveMaskTexW = 0;
         _lastWaveMaskTexH = 0;
+        _waveMaskGen = 0;
+        Array.Clear(WaveMaskSlots);
+        _waveMaskSlotCursor = 0;
+    }
+
+    internal static bool TryCheckWaveMaskSlotHit(object? texObj, int gen, int texW, int texH, object?[] slotObjs, int[] slotGens, int[] slotW, int[] slotH, ref int cursor)
+    {
+        for (int i = 0; i < slotObjs.Length; i++)
+        {
+            if (ReferenceEquals(slotObjs[i], texObj))
+            {
+                if (slotGens[i] == gen && slotW[i] == texW && slotH[i] == texH)
+                    return true;
+                slotGens[i] = gen;
+                slotW[i] = texW;
+                slotH[i] = texH;
+                return false;
+            }
+        }
+        int dst = cursor & (slotObjs.Length - 1);
+        cursor++;
+        slotObjs[dst] = texObj;
+        slotGens[dst] = gen;
+        slotW[dst] = texW;
+        slotH[dst] = texH;
+        return false;
     }
 
     private static void OnSetWaveMaskData(
@@ -188,57 +227,92 @@ public sealed class FastLiquidSystem : ModSystem
     {
         if (AdamantineConfig.FastLiquidEnabled &&
             texture is not null &&
-            !texture.IsDisposed)
+            !texture.IsDisposed &&
+            _getWaveMask is not null &&
+            _getDrawArea is not null)
         {
-            if (!_waveMaskDirty &&
-                ReferenceEquals(self, _lastPrepRenderer) &&
-                ReferenceEquals(texture, _lastWaveMaskTex))
+            Color[]? waveMask = _getWaveMask(self);
+            Rectangle area = _getDrawArea(self);
+            int pixelCount = area.Width * area.Height;
+            if (waveMask is not null && pixelCount > 0 && pixelCount <= waveMask.Length &&
+                area.Height > 0 && area.Width > 0 &&
+                texture.Width >= area.Height && texture.Height >= area.Width)
             {
-                WaveMaskSkipped++;
-                return;
-            }
-
-            if (_getWaveMask is not null && _getDrawArea is not null)
-            {
-                Color[]? waveMask = _getWaveMask(self);
-                Rectangle area = _getDrawArea(self);
-                int pixelCount = area.Width * area.Height;
-                if (waveMask is not null && pixelCount > 0 && pixelCount <= waveMask.Length &&
-                    area.Height > 0 && area.Width > 0 &&
-                    texture.Width >= area.Height && texture.Height >= area.Width)
+                // Update canonical _waveMask snapshot & generation only when PrepareDraw ran or dimensions changed.
+                if (_waveMaskDirty ||
+                    _waveMaskGen == 0 ||
+                    _lastWaveMaskSnapshot is null ||
+                    _lastWaveMaskLen != pixelCount ||
+                    _lastWaveMaskTexW != area.Height ||
+                    _lastWaveMaskTexH != area.Width)
                 {
-                    if (ReferenceEquals(texture, _lastWaveMaskTex) &&
+                    bool bytesSame =
+                        _waveMaskGen > 0 &&
                         _lastWaveMaskSnapshot is not null &&
                         _lastWaveMaskLen == pixelCount &&
                         _lastWaveMaskTexW == area.Height &&
                         _lastWaveMaskTexH == area.Width &&
                         MemoryMarshal.Cast<Color, uint>(waveMask.AsSpan(0, pixelCount))
-                            .SequenceEqual(MemoryMarshal.Cast<Color, uint>(_lastWaveMaskSnapshot.AsSpan(0, pixelCount))))
-                    {
-                        _waveMaskDirty = false;
-                        WaveMaskSkipped++;
-                        return;
-                    }
+                            .SequenceEqual(MemoryMarshal.Cast<Color, uint>(_lastWaveMaskSnapshot.AsSpan(0, pixelCount)));
 
-                    orig(self, ref texture);
-                    if (_lastWaveMaskSnapshot is null || _lastWaveMaskSnapshot.Length < pixelCount)
-                        _lastWaveMaskSnapshot = new Color[pixelCount];
-                    Array.Copy(waveMask, 0, _lastWaveMaskSnapshot, 0, pixelCount);
-                    _lastWaveMaskLen = pixelCount;
-                    _lastWaveMaskTexW = area.Height;
-                    _lastWaveMaskTexH = area.Width;
+                    if (!bytesSame)
+                    {
+                        if (_lastWaveMaskSnapshot is null || _lastWaveMaskSnapshot.Length < pixelCount)
+                            _lastWaveMaskSnapshot = new Color[pixelCount];
+                        Array.Copy(waveMask, 0, _lastWaveMaskSnapshot, 0, pixelCount);
+                        _lastWaveMaskLen = pixelCount;
+                        _lastWaveMaskTexW = area.Height;
+                        _lastWaveMaskTexH = area.Width;
+                        _waveMaskGen = unchecked(_waveMaskGen + 1);
+                        if (_waveMaskGen == 0)
+                            _waveMaskGen = 1;
+                    }
                     _waveMaskDirty = false;
-                    _lastWaveMaskTex = texture;
-                    WaveMaskUploads++;
-                    return;
                 }
+
+                // Check if this specific Texture2D in _viscosityMaskChain already holds _waveMaskGen.
+                int matchIdx = -1;
+                for (int i = 0; i < WaveMaskSlots.Length; i++)
+                {
+                    if (ReferenceEquals(WaveMaskSlots[i].Texture, texture))
+                    {
+                        matchIdx = i;
+                        if (WaveMaskSlots[i].UploadedGen == _waveMaskGen &&
+                            WaveMaskSlots[i].TexW == area.Height &&
+                            WaveMaskSlots[i].TexH == area.Width)
+                        {
+                            WaveMaskSkipped++;
+                            return;
+                        }
+                        break;
+                    }
+                }
+
+                orig(self, ref texture);
+                if (matchIdx < 0)
+                {
+                    matchIdx = _waveMaskSlotCursor & (WaveMaskSlots.Length - 1);
+                    _waveMaskSlotCursor++;
+                }
+                WaveMaskSlots[matchIdx] = new WaveMaskTexSlot
+                {
+                    Texture = texture,
+                    UploadedGen = _waveMaskGen,
+                    TexW = area.Height,
+                    TexH = area.Width,
+                };
+                WaveMaskUploads++;
+                return;
             }
         }
 
         orig(self, ref texture);
         _waveMaskDirty = false;
+        _waveMaskGen = unchecked(_waveMaskGen + 1);
+        if (_waveMaskGen == 0)
+            _waveMaskGen = 1;
         _lastWaveMaskLen = 0;
-        _lastWaveMaskTex = texture;
+        Array.Clear(WaveMaskSlots);
         WaveMaskUploads++;
     }
 

@@ -6,7 +6,7 @@
 
 - Current `ADM_ABI_VERSION`: `1`
 - Calling convention: `extern "C"` (`CallConvCdecl`)
-- Platform targets: `x86_64-unknown-linux-gnu` (`libadamantine.so`), `x86_64-pc-windows-gnu` / `msvc` (`adamantine.dll`), `aarch64-apple-darwin` (`libadamantine.dylib`).
+- Platform targets: `x86_64-unknown-linux-gnu` (`libadamantine.so`), `x86_64-pc-windows-gnu` / `msvc` (`adamantine.dll`), macOS Universal2 `aarch64-apple-darwin` + `x86_64-apple-darwin` (`libadamantine.dylib`, `@rpath` + ad-hoc signed).
 
 ## Status Codes (`i32`)
 

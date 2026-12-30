@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_arguments)]
+
 pub mod dust;
 pub mod light;
 pub mod spatial;

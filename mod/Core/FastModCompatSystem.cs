@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Adamantine.Config;
 using Microsoft.Xna.Framework;
@@ -17,6 +18,7 @@ using ReLogic.Utilities;
 using Terraria;
 using Terraria.Audio;
 using Terraria.Graphics.Renderers;
+using Terraria.ID;
 using Terraria.Localization;
 using Terraria.ModLoader;
 using Terraria.UI;
@@ -107,9 +109,30 @@ public sealed class FastModCompatSystem : ModSystem
     public static int[]? CachedFargoIllegalLootNpcs;
     public static int CachedMinionTargetType = -1;
 
+    private delegate void OrigFargoApplyCooler(Player player);
+    private delegate void HookFargoApplyCooler(OrigFargoApplyCooler orig, Player player);
+    private delegate void OrigCoinLossCheckRespawns(Terraria.GameContent.CoinLossRevengeSystem self);
+    private delegate void HookCoinLossCheckRespawns(OrigCoinLossCheckRespawns orig, Terraria.GameContent.CoinLossRevengeSystem self);
+
+    private struct FargoPotionMeta
+    {
+        public byte State; // 0=uncached, 1=valid, 2=ineligible
+        public int BuffType;
+        public int BuffTime;
+        public bool IsFlask;
+    }
+
+    private struct RevengePlayerRect
+    {
+        public int PlayerIndex;
+        public Rectangle Inner;
+        public Rectangle Outer;
+    }
+
     private static Hook? _calValExTexturesActiveHook;
     private static Hook? _fargoWorldPostUpdateHook;
     private static Hook? _fargoPotionBagHook;
+    private static Hook? _fargoApplyCoolerHook;
     private static Hook? _fargoSearchForNpcHook;
     private static Hook? _fargoGetModNpcHook;
     private static Hook? _fargoUiModifyLayersHook;
@@ -128,7 +151,6 @@ public sealed class FastModCompatSystem : ModSystem
     private static uint _lastVisItemCloneTick;
     private static ILHook? _triggersCompareDiffsIlHook;
     private static ILHook? _spiritExtraDrawResetIlHook;
-    private static ILHook? _spiritWaterColorClampIlHook;
     private static ILHook? _spiritPersistentNpcPreUpdateIlHook;
     private static ILHook? _spiritPersistentNpcActiveRegionIlHook;
     private static Hook? _spiritUiModifyLayersHook;
@@ -138,6 +160,11 @@ public sealed class FastModCompatSystem : ModSystem
     private delegate void OrigUpdateMech();
     private delegate void HookUpdateMech(OrigUpdateMech orig);
     private static Hook? _worldUpdateBossHook;
+    private static ILHook? _worldUpdateOvergroundIlHook;
+    private static Action<int, int, bool, int>? _origUpdateWorldOvergroundTile;
+    private static bool _wallRandomUpdateEmpty;
+    private static Hook? _coinLossCheckRespawnsHook;
+    private static bool _chestUpdateFramesHooked;
 
     private sealed class Point16EqualityComparer : IEqualityComparer<Terraria.DataStructures.Point16>
     {
@@ -329,6 +356,52 @@ public sealed class FastModCompatSystem : ModSystem
     private static MethodInfo? _prismaBuffBoxDrawMethod;
     private static readonly Dictionary<object, LegacyGameInterfaceLayer> PrismaBuffBoxLayerCache = new();
 
+    // Round 15 hooks & caches (PotionBag zero-alloc, CoinLossRevenge zero-alloc, Chest fast-skip, WorldGen sky-skip, PrismaIntro)
+    private static FargoPotionMeta[]? _fargoPotionMetaCache;
+    private static readonly Dictionary<Terraria.ModLoader.Config.ItemDefinition, int> FargoPotionDefTypeCache = new();
+    private static Func<Dictionary<Terraria.ModLoader.Config.ItemDefinition, int>?>? _getFargoPotionBagDict;
+    private static Func<bool>? _getFargoPotionCoolerEnabled;
+    private static Func<int>? _getFargoUnlimitedBuffsMode;
+    private static Func<bool>? _fargoAnyBossAlive;
+    private static uint _fargoAnyBossTick;
+    private static bool _fargoAnyBossCached;
+    private static Func<Item, bool>? _fargoCannotGoInCooler;
+    private static Func<Player, object?>? _getFargoMutantPlayer;
+    private static Func<object, HashSet<int>?>? _getFargoActivePotions;
+    private static Func<object, int>? _getFargoActiveFlask;
+    private static Action<object, int>? _setFargoActiveFlask;
+    private static Func<object, int, int, bool>? _checkFargoPotionToggleEnabled;
+    private static Action<Player, HashSet<int>>? _syncFargoLoadedToggles;
+    private static bool _fargoPotionFullFastReady;
+
+    private static Func<Terraria.GameContent.CoinLossRevengeSystem, object?>? _getRevengeLock;
+    private static Func<Terraria.GameContent.CoinLossRevengeSystem, System.Collections.IList?>? _getRevengeMarkers;
+    private static Func<Terraria.GameContent.CoinLossRevengeSystem, int>? _getRevengeGameTime;
+    private static Func<Vector2>? _getRevengeInnerSize;
+    private static Func<Vector2>? _getRevengeOuterSize;
+    private static Func<object, int, bool>? _revengeIsExpired;
+    private static Func<object, bool>? _revengeIsInvalid;
+    private static Func<object, Rectangle, Rectangle, bool>? _revengeIntersects;
+    private static Func<object, bool>? _revengeGetLocked;
+    private static Action<object, bool>? _revengeSetLocked;
+    private static Func<object, Player, bool>? _revengeWouldDiscourage;
+    private static Action<object>? _revengeSetToExpire;
+    private static Action<object>? _revengeSpawnEnemy;
+    private static Func<object, int>? _revengeGetUniqueId;
+    private static readonly RevengePlayerRect[] ReusableRevengePlayers = new RevengePlayerRect[256];
+    private static readonly int[] ReusableOpenChests = new int[256];
+
+    private static Hook? _prismaIntroLayersHook;
+    private static MethodInfo? _prismaIntroDrawMethod;
+    private static readonly Dictionary<object, LegacyGameInterfaceLayer> PrismaIntroLayerCache = new();
+
+    internal static long WorldOvergroundAirSkips { get; private set; }
+    internal static long CoinLossZeroAllocTicks { get; private set; }
+    internal static long ChestIdleFramesSkipped { get; private set; }
+    internal static bool WorldOvergroundAirSkipActive => _worldUpdateOvergroundIlHook is not null;
+    internal static bool CoinLossZeroAllocActive => _coinLossCheckRespawnsHook is not null;
+    internal static bool ChestFastUpdateActive => _chestUpdateFramesHooked;
+
     internal static bool CalValExCacheActive => _calValExTexturesActiveHook is not null;
     internal static bool SceneEffectReuseActive => _sceneEffectIlHook is not null;
     internal static bool FargoWorldFastActive => _fargoWorldPostUpdateHook is not null;
@@ -384,12 +457,24 @@ public sealed class FastModCompatSystem : ModSystem
         TryPatchTriggersPackCompareDiffs();
         TryPatchModKeybindFullNameCache();
         TryPatchInfoDisplayLoaderAndName();
+        TryPatchCoinLossRevengeSystem();
+        TryPatchChestUpdateFrames();
     }
 
     public override void PostSetupContent()
     {
         if (Main.dedServ)
             return;
+
+        // Check if any GlobalWall hooks WallLoader.RandomUpdate (fail-closed for overground sky skip).
+        _wallRandomUpdateEmpty = false;
+        try
+        {
+            FieldInfo? fWallRand = typeof(WallLoader).GetField("HookRandomUpdate", BindingFlags.Static | BindingFlags.NonPublic);
+            if (fWallRand?.GetValue(null) is Array wArr)
+                _wallRandomUpdateEmpty = wArr.Length == 0;
+        }
+        catch { _wallRandomUpdateEmpty = false; }
 
         // Resolve mod content IDs first, then install third-party mod compat patches once all
         // target mods have finished Load()/SetStaticDefaults() (eliminates alphabetical load-order races).
@@ -420,7 +505,6 @@ public sealed class FastModCompatSystem : ModSystem
         TryPatchSpiritNpcEmptyGuards();
         TryPatchSpiritInstancedOffset();
         TryPatchSpiritExtraDrawReset();
-        TryPatchSpiritWaterColorClamp();
         TryPatchSpiritUiSystem();
         TryPatchSpiritCompositeRenderer();
         TryPatchSpiritPersistentNpc();
@@ -438,6 +522,7 @@ public sealed class FastModCompatSystem : ModSystem
         TryPatchSpiritChainObjectPostDraw();
         TryPatchSpiritSquarePrimitiveBuffers();
         TryPatchPrismaAlchemyBuffBox();
+        TryPatchPrismaAlchemyIntroMessage();
         _equipCacheReady = true;
     }
 
@@ -471,6 +556,9 @@ public sealed class FastModCompatSystem : ModSystem
         _sinisterIconTick = 0;
         _sinisterIconAnyAlive = false;
         PrismaBuffBoxLayerCache.Clear();
+        PrismaIntroLayerCache.Clear();
+        _fargoAnyBossTick = 0;
+        _fargoAnyBossCached = false;
         EnsureHydrothermalComparer();
     }
 
@@ -481,6 +569,9 @@ public sealed class FastModCompatSystem : ModSystem
         FargoWorldCallsAvoided = 0;
         FargoPotionBagSkips = 0;
         SpiritAmbientSkips = 0;
+        WorldOvergroundAirSkips = 0;
+        CoinLossZeroAllocTicks = 0;
+        ChestIdleFramesSkipped = 0;
     }
 
     public override void Unload()
@@ -491,6 +582,22 @@ public sealed class FastModCompatSystem : ModSystem
         _fargoWorldPostUpdateHook = null;
         _fargoPotionBagHook?.Dispose();
         _fargoPotionBagHook = null;
+        _fargoApplyCoolerHook?.Dispose();
+        _fargoApplyCoolerHook = null;
+        _fargoPotionFullFastReady = false;
+        _fargoPotionMetaCache = null;
+        FargoPotionDefTypeCache.Clear();
+        _getFargoPotionBagDict = null;
+        _getFargoPotionCoolerEnabled = null;
+        _getFargoUnlimitedBuffsMode = null;
+        _fargoAnyBossAlive = null;
+        _fargoCannotGoInCooler = null;
+        _getFargoMutantPlayer = null;
+        _getFargoActivePotions = null;
+        _getFargoActiveFlask = null;
+        _setFargoActiveFlask = null;
+        _checkFargoPotionToggleEnabled = null;
+        _syncFargoLoadedToggles = null;
         _fargoSearchForNpcHook?.Dispose();
         _fargoSearchForNpcHook = null;
         _fargoGetModNpcHook?.Dispose();
@@ -521,6 +628,31 @@ public sealed class FastModCompatSystem : ModSystem
         _projSwitchTilesIlHook = null;
         _worldUpdateBossHook?.Dispose();
         _worldUpdateBossHook = null;
+        _worldUpdateOvergroundIlHook?.Dispose();
+        _worldUpdateOvergroundIlHook = null;
+        _origUpdateWorldOvergroundTile = null;
+        _wallRandomUpdateEmpty = false;
+        _coinLossCheckRespawnsHook?.Dispose();
+        _coinLossCheckRespawnsHook = null;
+        _getRevengeLock = null;
+        _getRevengeMarkers = null;
+        _getRevengeGameTime = null;
+        _getRevengeInnerSize = null;
+        _getRevengeOuterSize = null;
+        _revengeIsExpired = null;
+        _revengeIsInvalid = null;
+        _revengeIntersects = null;
+        _revengeGetLocked = null;
+        _revengeSetLocked = null;
+        _revengeWouldDiscourage = null;
+        _revengeSetToExpire = null;
+        _revengeSpawnEnemy = null;
+        _revengeGetUniqueId = null;
+        if (_chestUpdateFramesHooked)
+        {
+            On_Chest.UpdateChestFrames -= OnUpdateChestFrames;
+            _chestUpdateFramesHooked = false;
+        }
         _tileIsSwitchTrigger = null;
         _switchTilesFastReady = false;
         _lastVisItemCloneTick = 0;
@@ -528,8 +660,6 @@ public sealed class FastModCompatSystem : ModSystem
         _triggersCompareDiffsIlHook = null;
         _spiritExtraDrawResetIlHook?.Dispose();
         _spiritExtraDrawResetIlHook = null;
-        _spiritWaterColorClampIlHook?.Dispose();
-        _spiritWaterColorClampIlHook = null;
         _spiritPersistentNpcPreUpdateIlHook?.Dispose();
         _spiritPersistentNpcPreUpdateIlHook = null;
         _spiritPersistentNpcActiveRegionIlHook?.Dispose();
@@ -593,6 +723,10 @@ public sealed class FastModCompatSystem : ModSystem
         _prismaBuffBoxLayersHook = null;
         _prismaBuffBoxDrawMethod = null;
         PrismaBuffBoxLayerCache.Clear();
+        _prismaIntroLayersHook?.Dispose();
+        _prismaIntroLayersHook = null;
+        _prismaIntroDrawMethod = null;
+        PrismaIntroLayerCache.Clear();
         _fargoPhantasmalVanillaAiDelegate = null;
         _fargoGolemVanillaAiDelegate = null;
         _fargoPhantasmalNewDustDelegate = null;
@@ -1455,8 +1589,10 @@ public sealed class FastModCompatSystem : ModSystem
             if (!ModLoader.TryGetMod("Fargowiltas", out Mod? fargo) || fargo.Code is null)
                 return;
 
+            Assembly asm = fargo.Code;
             const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-            Type? pbsType = fargo.Code.GetType("Fargowiltas.Common.Systems.PotionBagSystem");
+            const BindingFlags iflags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            Type? pbsType = asm.GetType("Fargowiltas.Common.Systems.PotionBagSystem");
             MethodInfo? tryApply3 = pbsType?.GetMethod(
                 "TryApplyBuff",
                 sflags,
@@ -1468,16 +1604,309 @@ public sealed class FastModCompatSystem : ModSystem
                 return;
 
             _getFargoMaxPotions = (Func<int>)Delegate.CreateDelegate(typeof(Func<int>), getMaxPotions);
+            _fargoPotionFullFastReady = false;
+
+            // Bind full zero-alloc path (eliminates per-tick new Item() + GlobalType.Clone + ItemDefinition + LINQ/closure).
+            try
+            {
+                Type? cfgType = asm.GetType("Fargowiltas.Common.Configs.FargoServerConfig");
+                Type? utilsType = asm.GetType("Fargowiltas.FargoUtils");
+                Type? coolerType = asm.GetType("Fargowiltas.Content.Items.Misc.PotionCooler");
+                Type? fargoPlayerType = asm.GetType("Fargowiltas.FargoPlayer");
+                Type? toggleBackendType = asm.GetType("Fargowiltas.Common.Systems.PotionToggleBackend");
+                Type? toggleType = asm.GetType("Fargowiltas.Common.Systems.PotionToggle");
+                Type? toggleLoaderType = asm.GetType("Fargowiltas.Common.Systems.PotionToggleLoader");
+
+                FieldInfo? fCfgInst = cfgType?.GetField("Instance", sflags);
+                FieldInfo? fCfgCooler = cfgType?.GetField("PotionCooler", iflags);
+                FieldInfo? fCfgUnlim = cfgType?.GetField("UnlimitedPotionBuffs", iflags);
+                MethodInfo? mAnyBoss = utilsType?.GetMethod("AnyBossAlive", sflags, null, Type.EmptyTypes, null);
+                MethodInfo? mFargoMutant = utilsType?.GetMethod("FargoMutant", sflags, null, new[] { typeof(Player) }, null);
+                MethodInfo? mCannotGo = coolerType?.GetMethod("CannotGoInPotionCooler", sflags, null, new[] { typeof(Item) }, null);
+                FieldInfo? fActivePotions = fargoPlayerType?.GetField("ActivePotions", iflags);
+                FieldInfo? fActiveFlask = fargoPlayerType?.GetField("ActiveFlask", iflags);
+                FieldInfo? fPotionToggler = fargoPlayerType?.GetField("PotionToggler", iflags);
+                FieldInfo? fToggles = toggleBackendType?.GetField("Toggles", iflags);
+                FieldInfo? fToggleBuffId = toggleType?.GetField("BuffID", iflags);
+                FieldInfo? fToggleBool = toggleType?.GetField("ToggleBool", iflags);
+                PropertyInfo? pPotions = pbsType?.GetProperty("Potions", sflags);
+                PropertyInfo? pLoadedToggles = toggleLoaderType?.GetProperty("LoadedToggles", sflags);
+                MethodInfo? mApplyCooler = pbsType?.GetMethod("ApplyCoolerBuffs", sflags, null, new[] { typeof(Player) }, null);
+
+                if (cfgType is not null && fCfgInst is not null && fCfgCooler is not null && fCfgUnlim is not null &&
+                    mAnyBoss is not null && mFargoMutant is not null && mCannotGo is not null &&
+                    fargoPlayerType is not null && fActivePotions is not null && fActiveFlask is not null &&
+                    fPotionToggler is not null && fToggles is not null &&
+                    toggleType is not null && fToggleBuffId is not null && fToggleBool is not null &&
+                    pPotions?.GetMethod is not null && pLoadedToggles?.GetMethod is not null)
+                {
+                    var vCfg = Expression.Variable(cfgType, "cfg");
+                    _getFargoPotionCoolerEnabled = Expression.Lambda<Func<bool>>(
+                        Expression.Block(
+                            new[] { vCfg },
+                            Expression.Assign(vCfg, Expression.Field(null, fCfgInst)),
+                            Expression.Condition(
+                                Expression.Equal(vCfg, Expression.Constant(null, cfgType)),
+                                Expression.Constant(false),
+                                Expression.Field(vCfg, fCfgCooler)))).Compile();
+
+                    _getFargoUnlimitedBuffsMode = Expression.Lambda<Func<int>>(
+                        Expression.Block(
+                            new[] { vCfg },
+                            Expression.Assign(vCfg, Expression.Field(null, fCfgInst)),
+                            Expression.Condition(
+                                Expression.Equal(vCfg, Expression.Constant(null, cfgType)),
+                                Expression.Constant(0),
+                                Expression.Convert(Expression.Field(vCfg, fCfgUnlim), typeof(int))))).Compile();
+
+                    _fargoAnyBossAlive = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), mAnyBoss);
+                    _fargoCannotGoInCooler = (Func<Item, bool>)Delegate.CreateDelegate(typeof(Func<Item, bool>), mCannotGo);
+                    _getFargoPotionBagDict = (Func<Dictionary<Terraria.ModLoader.Config.ItemDefinition, int>?>)
+                        Delegate.CreateDelegate(typeof(Func<Dictionary<Terraria.ModLoader.Config.ItemDefinition, int>?>), pPotions.GetMethod);
+
+                    var pPlr = Expression.Parameter(typeof(Player), "p");
+                    _getFargoMutantPlayer = Expression.Lambda<Func<Player, object?>>(
+                        Expression.Convert(Expression.Call(null, mFargoMutant, pPlr), typeof(object)), pPlr).Compile();
+
+                    var pFp = Expression.Parameter(typeof(object), "fp");
+                    var pVal = Expression.Parameter(typeof(int), "v");
+                    var fpCast = Expression.Convert(pFp, fargoPlayerType);
+                    _getFargoActivePotions = Expression.Lambda<Func<object, HashSet<int>?>>(
+                        Expression.Field(fpCast, fActivePotions), pFp).Compile();
+                    _getFargoActiveFlask = Expression.Lambda<Func<object, int>>(
+                        Expression.Field(fpCast, fActiveFlask), pFp).Compile();
+                    _setFargoActiveFlask = Expression.Lambda<Action<object, int>>(
+                        Expression.Assign(Expression.Field(fpCast, fActiveFlask), pVal), pFp, pVal).Compile();
+
+                    // Compile strongly-typed zero-alloc Dictionary<int, PotionToggle> lookup & sync helpers.
+                    MethodInfo? mBuildToggleCheck = typeof(FastModCompatSystem)
+                        .GetMethod(nameof(BuildFargoToggleHelpers), BindingFlags.Static | BindingFlags.NonPublic)
+                        ?.MakeGenericMethod(toggleType);
+                    if (mBuildToggleCheck is not null)
+                    {
+                        mBuildToggleCheck.Invoke(null, new object[]
+                        {
+                            fargoPlayerType, fPotionToggler, fToggles, fToggleBuffId, fToggleBool, pLoadedToggles.GetMethod
+                        });
+                    }
+
+                    if (_checkFargoPotionToggleEnabled is not null && _syncFargoLoadedToggles is not null)
+                    {
+                        _fargoPotionMetaCache = new FargoPotionMeta[Math.Max(ItemLoader.ItemCount, 6000)];
+                        _fargoPotionFullFastReady = true;
+                        if (mApplyCooler is not null)
+                            _fargoApplyCoolerHook = new Hook(mApplyCooler, (HookFargoApplyCooler)OnFargoApplyCoolerBuffs);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Adamantine.Instance?.Logger.Debug($"[Adamantine] Fargo PotionBag full zero-alloc bind fallback: {ex.Message}");
+                _fargoPotionFullFastReady = false;
+            }
+
             _fargoPotionBagHook = new Hook(tryApply3, (HookPotionBagTryApply)OnFargoPotionBagTryApply);
             Adamantine.Instance?.Logger.Info(
-                "[Adamantine] FastModCompat: guarded Fargowiltas PotionBagSystem.TryApplyBuff against air/under-threshold new Item() allocations.");
+                _fargoPotionFullFastReady
+                    ? "[Adamantine] FastModCompat: Fargowiltas PotionBagSystem full zero-alloc cache active (ApplyCoolerBuffs + TryApplyBuff, 0 new Item()/ItemDefinition/LINQ)."
+                    : "[Adamantine] FastModCompat: guarded Fargowiltas PotionBagSystem.TryApplyBuff against air/under-threshold new Item() allocations.");
         }
         catch (Exception ex)
         {
             Adamantine.Instance?.Logger.Debug($"[Adamantine] Fargo PotionBagSystem hook skipped: {ex.Message}");
             _fargoPotionBagHook?.Dispose();
             _fargoPotionBagHook = null;
+            _fargoApplyCoolerHook?.Dispose();
+            _fargoApplyCoolerHook = null;
+            _fargoPotionFullFastReady = false;
         }
+    }
+
+    private static void BuildFargoToggleHelpers<TToggle>(
+        Type fargoPlayerType,
+        FieldInfo fPotionToggler,
+        FieldInfo fToggles,
+        FieldInfo fBuffId,
+        FieldInfo fToggleBool,
+        MethodInfo getLoadedToggles)
+        where TToggle : class
+    {
+        var pFp = Expression.Parameter(typeof(object), "fp");
+        var vToggler = Expression.Variable(fPotionToggler.FieldType, "tb");
+        var getDict = Expression.Lambda<Func<object, Dictionary<int, TToggle>?>>(
+            Expression.Block(
+                new[] { vToggler },
+                Expression.Assign(vToggler, Expression.Field(Expression.Convert(pFp, fargoPlayerType), fPotionToggler)),
+                Expression.Condition(
+                    Expression.Equal(vToggler, Expression.Constant(null, fPotionToggler.FieldType)),
+                    Expression.Constant(null, typeof(Dictionary<int, TToggle>)),
+                    Expression.Field(vToggler, fToggles))),
+            pFp).Compile();
+
+        var pTok = Expression.Parameter(typeof(TToggle), "t");
+        var getBuffId = Expression.Lambda<Func<TToggle, int>>(Expression.Field(pTok, fBuffId), pTok).Compile();
+        var getToggleBool = Expression.Lambda<Func<TToggle, bool>>(Expression.Field(pTok, fToggleBool), pTok).Compile();
+        var getLoaded = (Func<Dictionary<int, TToggle>?>)Delegate.CreateDelegate(typeof(Func<Dictionary<int, TToggle>?>), getLoadedToggles);
+
+        _checkFargoPotionToggleEnabled = (fp, itemType, buffType) =>
+        {
+            Dictionary<int, TToggle>? dict = getDict(fp);
+            if (dict is null || dict.Count == 0)
+                return false;
+
+            // O(1) fast path by itemType or buffType; fall back to zero-alloc foreach for alternate items sharing BuffID.
+            if (dict.TryGetValue(itemType, out TToggle? direct) && direct is not null &&
+                getBuffId(direct) == buffType && getToggleBool(direct))
+                return true;
+            if (dict.TryGetValue(buffType, out TToggle? byBuff) && byBuff is not null &&
+                getBuffId(byBuff) == buffType && getToggleBool(byBuff))
+                return true;
+
+            foreach (KeyValuePair<int, TToggle> kv in dict)
+            {
+                TToggle? t = kv.Value;
+                if (t is not null && getBuffId(t) == buffType && getToggleBool(t))
+                    return true;
+            }
+            return false;
+        };
+
+        _syncFargoLoadedToggles = (player, activePotions) =>
+        {
+            Dictionary<int, TToggle>? loaded = getLoaded();
+            if (loaded is null)
+                return;
+            bool[] immune = player.buffImmune;
+            foreach (TToggle? t in loaded.Values)
+            {
+                if (t is null)
+                    continue;
+                int bid = getBuffId(t);
+                if (player.HasBuff(bid))
+                    activePotions.Add(bid);
+                else if ((uint)bid < (uint)immune.Length && immune[bid])
+                    activePotions.Remove(bid);
+            }
+        };
+    }
+
+    private static void OnFargoApplyCoolerBuffs(OrigFargoApplyCooler orig, Player player)
+    {
+        if (!AdamantineConfig.MasterEnabled || !_fargoPotionFullFastReady ||
+            player is null || _getFargoMutantPlayer is null || _setFargoActiveFlask is null ||
+            _getFargoPotionBagDict is null || _getFargoActivePotions is null || _syncFargoLoadedToggles is null)
+        {
+            orig(player!);
+            return;
+        }
+
+        object? fp = _getFargoMutantPlayer(player);
+        if (fp is null)
+        {
+            orig(player);
+            return;
+        }
+
+        _setFargoActiveFlask(fp, -1);
+
+        Dictionary<Terraria.ModLoader.Config.ItemDefinition, int>? potions = _getFargoPotionBagDict();
+        if (potions is not null && potions.Count > 0)
+        {
+            int maxPotions = _getFargoMaxPotions is not null ? _getFargoMaxPotions() : 30;
+            bool coolerOn = _getFargoPotionCoolerEnabled is not null && _getFargoPotionCoolerEnabled();
+            if (coolerOn)
+            {
+                int unlimMode = _getFargoUnlimitedBuffsMode is not null ? _getFargoUnlimitedBuffsMode() : 0;
+                bool bossOk = unlimMode != 1 || IsFargoBossAliveThisTick();
+                if (bossOk)
+                {
+                    foreach (KeyValuePair<Terraria.ModLoader.Config.ItemDefinition, int> kv in potions)
+                    {
+                        int count = kv.Value;
+                        if (count < maxPotions || count <= 0)
+                        {
+                            FargoPotionBagSkips++;
+                            continue;
+                        }
+                        Terraria.ModLoader.Config.ItemDefinition def = kv.Key;
+                        if (def is null)
+                            continue;
+                        if (!FargoPotionDefTypeCache.TryGetValue(def, out int itemType))
+                        {
+                            itemType = def.Type;
+                            FargoPotionDefTypeCache[def] = itemType;
+                        }
+                        if (itemType > 0)
+                            TryApplyFargoPotionFastCore(itemType, player, fp);
+                    }
+                }
+            }
+        }
+
+        HashSet<int>? activePotions = _getFargoActivePotions(fp);
+        if (activePotions is not null)
+            _syncFargoLoadedToggles(player, activePotions);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsFargoBossAliveThisTick()
+    {
+        uint tick = Main.GameUpdateCount;
+        if (_fargoAnyBossTick != tick)
+        {
+            _fargoAnyBossTick = tick;
+            _fargoAnyBossCached = _fargoAnyBossAlive is not null && _fargoAnyBossAlive();
+        }
+        return _fargoAnyBossCached;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void TryApplyFargoPotionFastCore(int itemType, Player player, object fp)
+    {
+        FargoPotionMeta[]? cache = _fargoPotionMetaCache;
+        if (cache is null || (uint)itemType >= (uint)cache.Length)
+        {
+            int newLen = Math.Max(itemType + 64, ItemLoader.ItemCount);
+            Array.Resize(ref _fargoPotionMetaCache, newLen);
+            cache = _fargoPotionMetaCache!;
+        }
+
+        ref FargoPotionMeta meta = ref cache[itemType];
+        if (meta.State == 0)
+        {
+            var probe = new Item(itemType, 1, 0);
+            if (probe.IsAir || (_fargoCannotGoInCooler is not null && _fargoCannotGoInCooler(probe)))
+            {
+                meta.State = 2;
+                return;
+            }
+            int bt = probe.buffType;
+            meta.BuffType = bt;
+            meta.BuffTime = probe.buffTime;
+            meta.IsFlask = (uint)bt < (uint)BuffID.Sets.IsAFlaskBuff.Length && BuffID.Sets.IsAFlaskBuff[bt];
+            meta.State = 1;
+        }
+        else if (meta.State != 1)
+        {
+            FargoPotionBagSkips++;
+            return;
+        }
+
+        HashSet<int>? activePotions = _getFargoActivePotions!(fp);
+        activePotions?.Add(meta.BuffType);
+
+        if (!_checkFargoPotionToggleEnabled!(fp, itemType, meta.BuffType))
+            return;
+
+        if (meta.IsFlask)
+        {
+            if (_getFargoActiveFlask!(fp) != -1)
+                return;
+            _setFargoActiveFlask!(fp, itemType);
+        }
+
+        int duration = meta.BuffType == 257 ? meta.BuffTime : 2;
+        player.AddBuff(meta.BuffType, duration, quiet: true, foodHack: false);
     }
 
     private static void OnFargoPotionBagTryApply(OrigPotionBagTryApply orig, int itemType, Player player, int count)
@@ -1489,9 +1918,23 @@ public sealed class FastModCompatSystem : ModSystem
                 FargoPotionBagSkips++;
                 return;
             }
+
+            if (_fargoPotionFullFastReady && player is not null && _getFargoMutantPlayer is not null)
+            {
+                if (_getFargoPotionCoolerEnabled is not null && !_getFargoPotionCoolerEnabled())
+                    return;
+                if (_getFargoUnlimitedBuffsMode is not null && _getFargoUnlimitedBuffsMode() == 1 && !IsFargoBossAliveThisTick())
+                    return;
+                object? fp = _getFargoMutantPlayer(player);
+                if (fp is not null)
+                {
+                    TryApplyFargoPotionFastCore(itemType, player, fp);
+                    return;
+                }
+            }
         }
 
-        orig(itemType, player, count);
+        orig(itemType, player!, count);
     }
 
     private static void TryPatchFargoSoulsHotspots()
@@ -2655,14 +3098,86 @@ public sealed class FastModCompatSystem : ModSystem
                 return;
 
             _worldUpdateBossHook = new Hook(mUpdate, (HookUpdateMech)OnWorldUpdateInner);
-            Adamantine.Instance?.Logger.Info("[Adamantine] FastModCompat: throttling WorldGen.UpdateWorld_Inner to 15 Hz during active boss combat.");
+
+            // In-place Operand swap of WorldGen.UpdateWorld_OvergroundTile inside UpdateWorld_Inner:
+            // skips untouched open-sky air tiles BEFORE Daybreak's IL_WorldGen SyncProxy trampoline.
+            MethodInfo? mOverground = typeof(WorldGen).GetMethod(
+                "UpdateWorld_OvergroundTile",
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public,
+                null,
+                new[] { typeof(int), typeof(int), typeof(bool), typeof(int) },
+                null);
+            MethodInfo? fastOverground = typeof(FastModCompatSystem).GetMethod(
+                nameof(UpdateWorldOvergroundTileFast),
+                BindingFlags.Static | BindingFlags.Public);
+            if (mOverground is not null && fastOverground is not null)
+            {
+                _origUpdateWorldOvergroundTile = (Action<int, int, bool, int>)Delegate.CreateDelegate(
+                    typeof(Action<int, int, bool, int>), mOverground);
+                int swapped = 0;
+                _worldUpdateOvergroundIlHook = new ILHook(mUpdate, il =>
+                {
+                    swapped = PatchWorldUpdateOvergroundSkip(il, fastOverground);
+                });
+                if (swapped == 0)
+                {
+                    _worldUpdateOvergroundIlHook.Dispose();
+                    _worldUpdateOvergroundIlHook = null;
+                    _origUpdateWorldOvergroundTile = null;
+                }
+            }
+
+            Adamantine.Instance?.Logger.Info(
+                _worldUpdateOvergroundIlHook is not null
+                    ? "[Adamantine] FastModCompat: WorldGen.UpdateWorld_Inner 15 Hz boss throttle + open-sky air skip active."
+                    : "[Adamantine] FastModCompat: throttling WorldGen.UpdateWorld_Inner to 15 Hz during active boss combat.");
         }
         catch (Exception ex)
         {
             Adamantine.Instance?.Logger.Debug($"[Adamantine] WorldGen.UpdateWorld_Inner boss throttle skipped: {ex.Message}");
             _worldUpdateBossHook?.Dispose();
             _worldUpdateBossHook = null;
+            _worldUpdateOvergroundIlHook?.Dispose();
+            _worldUpdateOvergroundIlHook = null;
         }
+    }
+
+    internal static int PatchWorldUpdateOvergroundSkip(ILContext il, MethodInfo fastOverground)
+    {
+        int count = 0;
+        for (int i = 0; i < il.Instrs.Count; i++)
+        {
+            Instruction ins = il.Instrs[i];
+            if (ins.OpCode == OpCodes.Call &&
+                ins.Operand is MethodReference mr &&
+                mr.Name == "UpdateWorld_OvergroundTile" &&
+                mr.DeclaringType.FullName == "Terraria.WorldGen")
+            {
+                ins.Operand = il.Import(fastOverground);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void UpdateWorldOvergroundTileFast(int x, int y, bool checkNPCSpawns, int wallDist)
+    {
+        if (AdamantineConfig.MasterEnabled &&
+            _wallRandomUpdateEmpty &&
+            !checkNPCSpawns &&
+            !Main.raining &&
+            x >= WorldGen.beachDistance &&
+            x <= Main.maxTilesX - WorldGen.beachDistance)
+        {
+            Tile t = Main.tile[x, y];
+            if (!t.HasTile && t.TileType == 0 && t.WallType == 0 && t.LiquidAmount == 0)
+            {
+                WorldOvergroundAirSkips++;
+                return;
+            }
+        }
+        _origUpdateWorldOvergroundTile?.Invoke(x, y, checkNPCSpawns, wallDist);
     }
 
     private static void OnWorldUpdateInner(OrigUpdateMech orig)
@@ -2799,64 +3314,11 @@ public sealed class FastModCompatSystem : ModSystem
         }
     }
 
-    private static void TryPatchSpiritWaterColorClamp()
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ClampWaterVertex(
+        ref Color color, int x, int y, float totalStrength, float waveStrength,
+        double time, int ax, int ay, int aw, int ah, ref Vector3 colorBase, int mapH, float gb)
     {
-        try
-        {
-            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
-                return;
-
-            MethodInfo? m = spirit.Code.GetType("SpiritReforged.Common.Visuals.WaterAlpha")
-                ?.GetMethod("ColorClamp", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-            MethodInfo? helper = typeof(FastModCompatSystem).GetMethod(nameof(WaterAlphaColorClampFast), BindingFlags.Static | BindingFlags.Public);
-            if (m is null || helper is null)
-                return;
-
-            Array.Fill(WaterSinKeys, int.MinValue);
-            bool ok = false;
-            _spiritWaterColorClampIlHook = new ILHook(m, il =>
-            {
-                if (il.Instrs.Count < 10)
-                    return;
-                il.Body.Instructions.Clear();
-                il.Body.ExceptionHandlers.Clear();
-                il.Body.Variables.Clear();
-                var p = il.Body.GetILProcessor();
-                p.Emit(OpCodes.Ldarg_0);
-                p.Emit(OpCodes.Ldarg_1);
-                p.Emit(OpCodes.Ldarg_2);
-                p.Emit(OpCodes.Ldarg_3);
-                p.Emit(OpCodes.Ldarg_S, il.Body.Method.Parameters[4]);
-                p.Emit(OpCodes.Call, il.Import(helper));
-                p.Emit(OpCodes.Ret);
-                ok = true;
-            });
-            if (!ok)
-            {
-                _spiritWaterColorClampIlHook.Dispose();
-                _spiritWaterColorClampIlHook = null;
-                return;
-            }
-            Adamantine.Instance?.Logger.Info(
-                "[Adamantine] FastModCompat: accelerated SpiritReforged WaterAlpha.ColorClamp (per-frame Sin LUT + direct LightMap brightness).");
-        }
-        catch (Exception ex)
-        {
-            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged WaterAlpha.ColorClamp patch skipped: {ex.Message}");
-            _spiritWaterColorClampIlHook?.Dispose();
-            _spiritWaterColorClampIlHook = null;
-        }
-    }
-
-    public static void WaterAlphaColorClampFast(ref Color color, int x, int y, float totalStrength, float waveStrength)
-    {
-        double time = Main.timeForVisualEffects;
-        if (time != _waterSinTime)
-        {
-            _waterSinTime = time;
-            Array.Fill(WaterSinKeys, int.MinValue);
-        }
-
         int key = (x + y) / 3;
         int slot = key & 255;
         float wave;
@@ -2871,32 +3333,39 @@ public sealed class FastModCompatSystem : ModSystem
             WaterSinVals[slot] = wave;
         }
 
-        float brightness;
-        if (LightMapAccess.TryGetActiveGridFast(
-                out int ax, out int ay, out int aw, out int ah, out _, out _,
-                out Vector3[] colors, out int mapH))
+        int lx = x - ax;
+        int ly = y - ay;
+        float brightness = 0f;
+        if ((uint)lx < (uint)aw && (uint)ly < (uint)ah)
         {
-            int lx = x - ax;
-            int ly = y - ay;
-            if ((uint)lx < (uint)aw && (uint)ly < (uint)ah)
-            {
-                Vector3 c = Unsafe.Add(ref colors[0], lx * mapH + ly);
-                brightness = Lighting.GlobalBrightness * (c.X + c.Y + c.Z) * (1f / 3f);
-            }
-            else
-            {
-                brightness = 0f;
-            }
-        }
-        else
-        {
-            brightness = Lighting.Brightness(x, y);
+            Vector3 c = Unsafe.Add(ref colorBase, lx * mapH + ly);
+            brightness = gb * (c.X + c.Y + c.Z) * (1f / 3f);
         }
 
         float factor = MathHelper.Clamp(brightness * (1f - wave * waveStrength) - (1f - totalStrength), 0f, 1f);
         byte alpha = (byte)((1f - factor) * 255f);
         if (alpha < color.A)
             color.A = alpha;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void WaterAlphaColorClamp4Fast(
+        ref Terraria.Graphics.VertexColors vertices,
+        int x, int y, float totalStrength, float waveStrength,
+        int ax, int ay, int aw, int ah, Vector3[] colors, int mapH, float gb)
+    {
+        double time = Main.timeForVisualEffects;
+        if (time != _waterSinTime)
+        {
+            _waterSinTime = time;
+            Array.Fill(WaterSinKeys, int.MinValue);
+        }
+
+        ref Vector3 colorBase = ref MemoryMarshal.GetArrayDataReference(colors);
+        ClampWaterVertex(ref vertices.TopLeftColor, x, y, totalStrength, waveStrength, time, ax, ay, aw, ah, ref colorBase, mapH, gb);
+        ClampWaterVertex(ref vertices.TopRightColor, x + 1, y, totalStrength, waveStrength, time, ax, ay, aw, ah, ref colorBase, mapH, gb);
+        ClampWaterVertex(ref vertices.BottomLeftColor, x, y + 1, totalStrength, waveStrength, time, ax, ay, aw, ah, ref colorBase, mapH, gb);
+        ClampWaterVertex(ref vertices.BottomRightColor, x + 1, y + 1, totalStrength, waveStrength, time, ax, ay, aw, ah, ref colorBase, mapH, gb);
     }
 
     private static void TryPatchSpiritUiSystem()
@@ -5951,5 +6420,387 @@ public sealed class FastModCompatSystem : ModSystem
             PrismaBuffBoxLayerCache[self] = layer;
         }
         layers.Insert(mouseTextIdx, layer);
+    }
+
+    private static void TryPatchPrismaAlchemyIntroMessage()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("PrismaAlchemy", out Mod? prisma) || prisma.Code is null)
+                return;
+
+            Type? sysType = prisma.Code.GetType("PrismaAlchemy.Common.UI.IntroMessage.IntroMessageSystem");
+            if (sysType is null)
+                return;
+
+            MethodInfo? modLayers = sysType.GetMethod(
+                "ModifyInterfaceLayers",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(List<GameInterfaceLayer>) },
+                null);
+            if (modLayers is null)
+                return;
+
+            MethodInfo? drawCallback = null;
+            foreach (MethodInfo m in sysType.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+            {
+                if (m.Name.StartsWith("<ModifyInterfaceLayers>b__", StringComparison.Ordinal) &&
+                    m.ReturnType == typeof(bool) &&
+                    m.GetParameters().Length == 0)
+                {
+                    drawCallback = m;
+                    break;
+                }
+            }
+            if (drawCallback is null)
+                return;
+
+            _prismaIntroDrawMethod = drawCallback;
+            _prismaIntroLayersHook = new Hook(modLayers, (HookModifyInterfaceLayersSelf)OnPrismaIntroModifyInterfaceLayers);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: PrismaAlchemy IntroMessageSystem.ModifyInterfaceLayers cached layer hook active.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] PrismaAlchemy IntroMessageSystem patch skipped: {ex.Message}");
+            _prismaIntroLayersHook?.Dispose();
+            _prismaIntroLayersHook = null;
+            _prismaIntroDrawMethod = null;
+        }
+    }
+
+    private static void OnPrismaIntroModifyInterfaceLayers(
+        OrigModifyInterfaceLayersSelf orig,
+        object self,
+        List<GameInterfaceLayer> layers)
+    {
+        if (!AdamantineConfig.MasterEnabled || _prismaIntroDrawMethod is null || layers is null)
+        {
+            orig(self, layers!);
+            return;
+        }
+
+        int mouseTextIdx = -1;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            if (layers[i].Name == "Vanilla: Mouse Text")
+            {
+                mouseTextIdx = i;
+                break;
+            }
+        }
+        if (mouseTextIdx == -1)
+            return;
+
+        if (!PrismaIntroLayerCache.TryGetValue(self, out LegacyGameInterfaceLayer? layer))
+        {
+            var cb = (GameInterfaceDrawMethod)Delegate.CreateDelegate(typeof(GameInterfaceDrawMethod), self, _prismaIntroDrawMethod);
+            layer = new LegacyGameInterfaceLayer("PrismaAlchemy: IntroMessage", cb, InterfaceScaleType.UI);
+            PrismaIntroLayerCache[self] = layer;
+        }
+        layers.Insert(mouseTextIdx, layer);
+    }
+
+    private static void TryPatchCoinLossRevengeSystem()
+    {
+        try
+        {
+            const BindingFlags iflags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            Type sysType = typeof(Terraria.GameContent.CoinLossRevengeSystem);
+            MethodInfo? mCheck = sysType.GetMethod("CheckRespawns", iflags, null, Type.EmptyTypes, null);
+            FieldInfo? fLock = sysType.GetField("_markersLock", iflags);
+            FieldInfo? fMarkers = sysType.GetField("_markers", iflags);
+            FieldInfo? fGameTime = sysType.GetField("_gameTime", iflags);
+            FieldInfo? fInner = sysType.GetField("_playerBoxSizeInner", sflags);
+            FieldInfo? fOuter = sysType.GetField("_playerBoxSizeOuter", sflags);
+            Type? rmType = sysType.GetNestedType("RevengeMarker", BindingFlags.Public | BindingFlags.NonPublic);
+            if (mCheck is null || fLock is null || fMarkers is null || fGameTime is null ||
+                fInner is null || fOuter is null || rmType is null)
+                return;
+
+            MethodInfo? mIsExp = rmType.GetMethod("IsExpired", iflags, null, new[] { typeof(int) }, null);
+            MethodInfo? mIsInv = rmType.GetMethod("IsInvalid", iflags, null, Type.EmptyTypes, null);
+            MethodInfo? mInter = rmType.GetMethod("Intersects", iflags, null, new[] { typeof(Rectangle), typeof(Rectangle) }, null);
+            MethodInfo? mGetLock = rmType.GetProperty("RespawnAttemptLocked", iflags)?.GetMethod;
+            MethodInfo? mSetLock = rmType.GetMethod("SetRespawnAttemptLock", iflags, null, new[] { typeof(bool) }, null);
+            MethodInfo? mDisc = rmType.GetMethod("WouldNPCBeDiscouraged", iflags, null, new[] { typeof(Player) }, null);
+            MethodInfo? mExpire = rmType.GetMethod("SetToExpire", iflags, null, Type.EmptyTypes, null);
+            MethodInfo? mSpawn = rmType.GetMethod("SpawnEnemy", iflags, null, Type.EmptyTypes, null);
+            MethodInfo? mUid = rmType.GetProperty("UniqueID", iflags)?.GetMethod;
+            if (mIsExp is null || mIsInv is null || mInter is null || mGetLock is null ||
+                mSetLock is null || mDisc is null || mExpire is null || mSpawn is null || mUid is null)
+                return;
+
+            var pSys = Expression.Parameter(sysType, "s");
+            _getRevengeLock = Expression.Lambda<Func<Terraria.GameContent.CoinLossRevengeSystem, object?>>(Expression.Field(pSys, fLock), pSys).Compile();
+            _getRevengeMarkers = Expression.Lambda<Func<Terraria.GameContent.CoinLossRevengeSystem, System.Collections.IList?>>(Expression.Field(pSys, fMarkers), pSys).Compile();
+            _getRevengeGameTime = Expression.Lambda<Func<Terraria.GameContent.CoinLossRevengeSystem, int>>(Expression.Field(pSys, fGameTime), pSys).Compile();
+            _getRevengeInnerSize = Expression.Lambda<Func<Vector2>>(Expression.Field(null, fInner)).Compile();
+            _getRevengeOuterSize = Expression.Lambda<Func<Vector2>>(Expression.Field(null, fOuter)).Compile();
+
+            var pRm = Expression.Parameter(typeof(object), "m");
+            var rmCast = Expression.Convert(pRm, rmType);
+            var pGt = Expression.Parameter(typeof(int), "gt");
+            var pR1 = Expression.Parameter(typeof(Rectangle), "r1");
+            var pR2 = Expression.Parameter(typeof(Rectangle), "r2");
+            var pB = Expression.Parameter(typeof(bool), "b");
+            var pPlr = Expression.Parameter(typeof(Player), "p");
+
+            _revengeIsExpired = Expression.Lambda<Func<object, int, bool>>(Expression.Call(rmCast, mIsExp, pGt), pRm, pGt).Compile();
+            _revengeIsInvalid = Expression.Lambda<Func<object, bool>>(Expression.Call(rmCast, mIsInv), pRm).Compile();
+            _revengeIntersects = Expression.Lambda<Func<object, Rectangle, Rectangle, bool>>(Expression.Call(rmCast, mInter, pR1, pR2), pRm, pR1, pR2).Compile();
+            _revengeGetLocked = Expression.Lambda<Func<object, bool>>(Expression.Call(rmCast, mGetLock), pRm).Compile();
+            _revengeSetLocked = Expression.Lambda<Action<object, bool>>(Expression.Call(rmCast, mSetLock, pB), pRm, pB).Compile();
+            _revengeWouldDiscourage = Expression.Lambda<Func<object, Player, bool>>(Expression.Call(rmCast, mDisc, pPlr), pRm, pPlr).Compile();
+            _revengeSetToExpire = Expression.Lambda<Action<object>>(Expression.Call(rmCast, mExpire), pRm).Compile();
+            _revengeSpawnEnemy = Expression.Lambda<Action<object>>(Expression.Call(rmCast, mSpawn), pRm).Compile();
+            _revengeGetUniqueId = Expression.Lambda<Func<object, int>>(Expression.Call(rmCast, mUid), pRm).Compile();
+
+            _coinLossCheckRespawnsHook = new Hook(mCheck, (HookCoinLossCheckRespawns)OnCoinLossCheckRespawns);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: CoinLossRevengeSystem.CheckRespawns zero-alloc hook active (0 LINQ/List/Tuple allocs).");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] CoinLossRevengeSystem patch skipped: {ex.Message}");
+            _coinLossCheckRespawnsHook?.Dispose();
+            _coinLossCheckRespawnsHook = null;
+        }
+    }
+
+    private static void OnCoinLossCheckRespawns(OrigCoinLossCheckRespawns orig, Terraria.GameContent.CoinLossRevengeSystem self)
+    {
+        if (!AdamantineConfig.MasterEnabled ||
+            _getRevengeLock is null || _getRevengeMarkers is null || _getRevengeGameTime is null ||
+            _getRevengeInnerSize is null || _getRevengeOuterSize is null)
+        {
+            orig(self);
+            return;
+        }
+
+        object? markersLock = _getRevengeLock(self);
+        System.Collections.IList? markers = _getRevengeMarkers(self);
+        if (markersLock is null || markers is null)
+        {
+            orig(self);
+            return;
+        }
+
+        lock (markersLock)
+        {
+            if (markers.Count == 0)
+                return;
+        }
+
+        // Gather active living players into static struct array (0 heap allocations).
+        Vector2 innerSize = _getRevengeInnerSize();
+        Vector2 outerSize = _getRevengeOuterSize();
+        int activeCount = 0;
+        Player[] players = Main.player;
+        int limit = Math.Min(255, players.Length);
+        for (int i = 0; i < limit; i++)
+        {
+            Player p = players[i];
+            if (p is { active: true, dead: false })
+            {
+                Vector2 center = p.Center;
+                ReusableRevengePlayers[activeCount++] = new RevengePlayerRect
+                {
+                    PlayerIndex = i,
+                    Inner = Utils.CenteredRectangle(center, innerSize),
+                    Outer = Utils.CenteredRectangle(center, outerSize),
+                };
+            }
+        }
+
+        if (activeCount == 0)
+            return;
+
+        CoinLossZeroAllocTicks++;
+
+        lock (markersLock)
+        {
+            // Step 1: In-place removal of expired/invalid markers (exact parity with RemoveExpiredOrInvalidMarkers, 0 B alloc).
+            int gameTime = _getRevengeGameTime(self);
+            for (int i = markers.Count - 1; i >= 0; i--)
+            {
+                object? m = markers[i];
+                if (m is null)
+                {
+                    markers.RemoveAt(i);
+                    continue;
+                }
+                if (_revengeIsInvalid!(m) || _revengeIsExpired!(m, gameTime))
+                {
+                    if (Main.dedServ)
+                        NetMessage.SendData(127, -1, -1, null, _revengeGetUniqueId!(m));
+                    markers.RemoveAt(i);
+                }
+            }
+
+            // Step 2: Check respawns & remove spawned markers in-place (replaces _markers.Except(toRemove).ToList()).
+            int count = markers.Count;
+            for (int i = 0; i < count; )
+            {
+                object? marker = markers[i];
+                if (marker is null)
+                {
+                    markers.RemoveAt(i);
+                    count--;
+                    continue;
+                }
+
+                int matchedPlayer = -1;
+                for (int p = 0; p < activeCount; p++)
+                {
+                    ref RevengePlayerRect pr = ref ReusableRevengePlayers[p];
+                    if (_revengeIntersects!(marker, pr.Inner, pr.Outer))
+                    {
+                        matchedPlayer = pr.PlayerIndex;
+                        break;
+                    }
+                }
+
+                if (matchedPlayer < 0)
+                {
+                    _revengeSetLocked!(marker, false);
+                    i++;
+                    continue;
+                }
+
+                if (_revengeGetLocked!(marker))
+                {
+                    i++;
+                    continue;
+                }
+
+                _revengeSetLocked!(marker, true);
+                if (_revengeWouldDiscourage!(marker, players[matchedPlayer]))
+                {
+                    _revengeSetToExpire!(marker);
+                    i++;
+                    continue;
+                }
+
+                _revengeSpawnEnemy!(marker);
+                if (Main.dedServ)
+                    NetMessage.SendData(127, -1, -1, null, _revengeGetUniqueId!(marker));
+                markers.RemoveAt(i);
+                count--;
+            }
+        }
+    }
+
+    private static void TryPatchChestUpdateFrames()
+    {
+        try
+        {
+            On_Chest.UpdateChestFrames += OnUpdateChestFrames;
+            _chestUpdateFramesHooked = true;
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: Chest.UpdateChestFrames read-only idle fast-skip active.");
+        }
+        catch (Exception ex)
+        {
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Chest.UpdateChestFrames patch skipped: {ex.Message}");
+            _chestUpdateFramesHooked = false;
+        }
+    }
+
+    private static void OnUpdateChestFrames(On_Chest.orig_UpdateChestFrames orig)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            orig();
+            return;
+        }
+
+        Chest[] chests = Main.chest;
+        int maxChests = Math.Min(8000, chests.Length);
+        int openCount = 0;
+
+        if (Main.netMode == NetmodeID.SinglePlayer)
+        {
+            Player lp = Main.player[Main.myPlayer];
+            if (lp is { active: true } && (uint)lp.chest < (uint)maxChests)
+                ReusableOpenChests[openCount++] = lp.chest;
+        }
+        else
+        {
+            Player[] players = Main.player;
+            int pLimit = Math.Min(255, players.Length);
+            for (int i = 0; i < pLimit; i++)
+            {
+                Player p = players[i];
+                if (p is { active: true } && (uint)p.chest < (uint)maxChests)
+                    ReusableOpenChests[openCount++] = p.chest;
+            }
+        }
+
+        ref Chest chestBase = ref MemoryMarshal.GetArrayDataReference(chests);
+        int firstOpen = openCount == 1 ? ReusableOpenChests[0] : -1;
+
+        for (int i = 0; i < maxChests; i++)
+        {
+            Chest? c = Unsafe.Add(ref chestBase, i);
+            if (c is null)
+                continue;
+
+            bool inUse;
+            if (openCount == 0)
+            {
+                inUse = false;
+            }
+            else if (openCount == 1)
+            {
+                inUse = i == firstOpen;
+            }
+            else
+            {
+                inUse = false;
+                for (int k = 0; k < openCount; k++)
+                {
+                    if (ReusableOpenChests[k] == i)
+                    {
+                        inUse = true;
+                        break;
+                    }
+                }
+            }
+
+            // Read-only fast-path: skip idle closed chests with zero cache-line dirtying and zero HashSet lookups.
+            if (!inUse && c.frameCounter == 0 && c.eatingAnimationTime == 0 && c.frame == 0)
+            {
+                ChestIdleFramesSkipped++;
+                continue;
+            }
+
+            if (inUse)
+                c.frameCounter++;
+            else
+                c.frameCounter--;
+
+            if (c.eatingAnimationTime == 9 && c.frame == 1)
+                Terraria.Audio.SoundEngine.PlaySound(SoundID.Grab, new Vector2(c.x * 16 + 16, c.y * 16 + 16));
+
+            if (c.eatingAnimationTime > 0)
+                c.eatingAnimationTime--;
+
+            if (c.frameCounter < c.eatingAnimationTime)
+                c.frameCounter = c.eatingAnimationTime;
+            if (c.frameCounter < 0)
+                c.frameCounter = 0;
+            if (c.frameCounter > 10)
+                c.frameCounter = 10;
+
+            if (c.frameCounter == 0)
+                c.frame = 0;
+            else if (c.frameCounter == 10)
+                c.frame = 2;
+            else
+                c.frame = 1;
+        }
     }
 }

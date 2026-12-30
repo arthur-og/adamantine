@@ -11,7 +11,13 @@ jobs:
   native-linux:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout (SHA-256 git)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHECKOUT_REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          git clone --depth=1 --branch "$CHECKOUT_REF" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -26,7 +32,13 @@ jobs:
   native-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout (SHA-256 git)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHECKOUT_REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          git clone --depth=1 --branch "$CHECKOUT_REF" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --manifest-path native/Cargo.toml
       - name: Build portable Windows DLL (runtime AVX2 dispatch, static CRT)
@@ -42,13 +54,24 @@ jobs:
           path: mod/Native/adamantine.dll
 
   native-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout (SHA-256 git)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHECKOUT_REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          git clone --depth=1 --branch "$CHECKOUT_REF" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          components: clippy
+      - run: cargo clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path native/Cargo.toml
-      - run: ./scripts/build-native.sh --portable
+      - name: Build Universal2 macOS dylib (arm64 + x86_64, ad-hoc signed)
+        run: ./scripts/build-macos.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: libadamantine-macos-arm64
+          name: libadamantine-macos-universal
           path: mod/Native/libadamantine.dylib

@@ -11,11 +11,12 @@ using Terraria.ModLoader;
 namespace Adamantine.Core;
 
 /// <summary>
-/// On Linux hybrid CPUs (e.g. Intel Core Ultra P-cores + E-cores + LP-E cores):
-/// - Pins ONLY the Terraria Main Thread to the highest-frequency P-cores (e.g. 0-3 @ 4.3 GHz).
-/// - Moves sibling/worker threads (.NET TP Worker, GL, Rayon) onto fast E-cores (e.g. 4-11 @ 3.6 GHz),
-///   excluding BOTH P-cores (prevents Main Thread preemption on cpu0) and slow LP-E cores
-///   (e.g. 12-13 @ 2.1 GHz, prevents FastParallel.For CountdownEvent straggler stalls).
+/// Hybrid-CPU P-core scheduler integration for Linux, Windows, and macOS:
+/// - Linux (e.g. Intel Core Ultra P-cores + E-cores + LP-E cores): pins ONLY the Terraria Main Thread
+///   to P-cores and moves sibling/worker threads onto fast E-cores (excluding slow LP-E stragglers).
+/// - Windows (Intel 12th+ gen hybrid): pins Main Thread to max EfficiencyClass P-cores via Win32 mask.
+/// - macOS (Apple Silicon M1–M4 + Intel): elevates Main Thread to XNU QOS_CLASS_USER_INTERACTIVE
+///   (P-core cluster) and drops to QOS_CLASS_USER_INITIATED when spawning background Rayon workers.
 /// Works cleanly in balanced power mode with zero extra heat.
 /// </summary>
 public sealed class PCoreAffinitySystem : ModSystem
@@ -39,13 +40,18 @@ public sealed class PCoreAffinitySystem : ModSystem
     private static byte[]? _reclaimProbeMask;
     private static uint _winMainTid;
     private static nuint _winOriginalMask;
+    private static bool _macHasOriginalQos;
+    private static uint _macOriginalQos;
+    private static int _macOriginalRelPriority;
+    private static uint _macWorkerQos = QosClassUserInitiated;
     private static string _status = "Not checked";
 
     internal static string Status => _status;
     internal static bool IsPinned => _pinned;
     internal static long ReleasedWorkers { get; private set; }
 
-    private static bool IsSupportedOs => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
+    private static bool IsSupportedOs =>
+        OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
     /// <summary>
     /// Temporarily applies the fast worker affinity mask (or original mask on 2-tier/homogeneous CPUs)
@@ -57,6 +63,21 @@ public sealed class PCoreAffinitySystem : ModSystem
         if (!_pinned)
         {
             action();
+            return;
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            uint workerQos = _macWorkerQos;
+            _ = pthread_set_qos_class_self_np(workerQos, 0);
+            try
+            {
+                action();
+            }
+            finally
+            {
+                _ = pthread_set_qos_class_self_np(QosClassUserInteractive, 0);
+            }
             return;
         }
 
@@ -143,6 +164,23 @@ public sealed class PCoreAffinitySystem : ModSystem
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nuint SetThreadAffinityMask(IntPtr hThread, nuint dwThreadAffinityMask);
 
+    // macOS XNU QoS classes (<pthread/qos.h> in libSystem.B.dylib)
+    internal const uint QosClassUserInteractive = 0x21;
+    internal const uint QosClassUserInitiated = 0x19;
+    internal const uint QosClassDefault = 0x15;
+    internal const uint QosClassUtility = 0x11;
+    internal const uint QosClassBackground = 0x09;
+    internal const uint QosClassUnspecified = 0x00;
+
+    [DllImport("/usr/lib/libSystem.B.dylib")]
+    private static extern IntPtr pthread_self();
+
+    [DllImport("/usr/lib/libSystem.B.dylib")]
+    private static extern int pthread_get_qos_class_np(IntPtr pthread, out uint qosClass, out int relativePriority);
+
+    [DllImport("/usr/lib/libSystem.B.dylib")]
+    private static extern int pthread_set_qos_class_self_np(uint qosClass, int relativePriority);
+
     public override void Load()
     {
         _loaded = true;
@@ -151,6 +189,10 @@ public sealed class PCoreAffinitySystem : ModSystem
         _mainTid = 0;
         _winMainTid = 0;
         _winOriginalMask = 0;
+        _macHasOriginalQos = false;
+        _macOriginalQos = 0;
+        _macOriginalRelPriority = 0;
+        _macWorkerQos = QosClassUserInitiated;
         _reclaimCountdown = 0;
         _reclaimBackoffTicks = ReclaimBaseTicks;
         _reclaimRunning = 0;
@@ -204,6 +246,15 @@ public sealed class PCoreAffinitySystem : ModSystem
                             finally { _ = CloseHandle(hMain); }
                         }
                     }
+                    else if (OperatingSystem.IsMacOS() && _macHasOriginalQos)
+                    {
+                        var (restoreQos, restoreRel, _) = ComputeMacOsQosPlan(_macOriginalQos, _macOriginalRelPriority);
+                        Main.QueueMainThreadAction(() =>
+                        {
+                            try { _ = pthread_set_qos_class_self_np(restoreQos, restoreRel); }
+                            catch { /* ignore teardown errors */ }
+                        });
+                    }
                 }
                 catch
                 {
@@ -215,6 +266,10 @@ public sealed class PCoreAffinitySystem : ModSystem
             _mainTid = 0;
             _winMainTid = 0;
             _winOriginalMask = 0;
+            _macHasOriginalQos = false;
+            _macOriginalQos = 0;
+            _macOriginalRelPriority = 0;
+            _macWorkerQos = QosClassUserInitiated;
             _originalMask = null;
             _pCoreMask = null;
             _workerMask = null;
@@ -259,6 +314,11 @@ public sealed class PCoreAffinitySystem : ModSystem
                     {
                         _ = SetThreadAffinityMask(GetCurrentThread(), _winOriginalMask);
                     }
+                    else if (OperatingSystem.IsMacOS() && _macHasOriginalQos)
+                    {
+                        var (restoreQos, restoreRel, _) = ComputeMacOsQosPlan(_macOriginalQos, _macOriginalRelPriority);
+                        _ = pthread_set_qos_class_self_np(restoreQos, restoreRel);
+                    }
                 }
                 catch
                 {
@@ -293,6 +353,12 @@ public sealed class PCoreAffinitySystem : ModSystem
             if (OperatingSystem.IsWindows())
             {
                 TryPinCurrentThreadToPCoresWindows();
+                return;
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                TrySetMacOsMainThreadQos();
                 return;
             }
 
@@ -754,6 +820,69 @@ public sealed class PCoreAffinitySystem : ModSystem
         catch (Exception ex)
         {
             _status = $"Win32 affinity error: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Pure helper for macOS XNU QoS restore &amp; worker class planning (unit-tested on all OSes).
+    /// Avoids passing QOS_CLASS_UNSPECIFIED (0) to pthread_set_qos_class_self_np, which returns EINVAL.
+    /// </summary>
+    internal static (uint RestoreQos, int RestoreRel, uint WorkerQos) ComputeMacOsQosPlan(
+        uint originalQos,
+        int originalRel)
+    {
+        uint restoreQos = originalQos == QosClassUnspecified ? QosClassDefault : originalQos;
+        int restoreRel = originalQos == QosClassUnspecified ? 0 : Math.Clamp(originalRel, -15, 0);
+        uint workerQos = originalQos is QosClassUserInteractive or QosClassUnspecified
+            ? QosClassUserInitiated
+            : originalQos;
+        return (restoreQos, restoreRel, workerQos);
+    }
+
+    private static string FormatMacQos(uint qos) => qos switch
+    {
+        QosClassUserInteractive => "USER_INTERACTIVE",
+        QosClassUserInitiated => "USER_INITIATED",
+        QosClassDefault => "DEFAULT",
+        QosClassUtility => "UTILITY",
+        QosClassBackground => "BACKGROUND",
+        QosClassUnspecified => "UNSPECIFIED",
+        _ => $"0x{qos:X2}",
+    };
+
+    private static void TrySetMacOsMainThreadQos()
+    {
+        try
+        {
+            uint origQos = QosClassUnspecified;
+            int origRel = 0;
+            bool gotOrig = pthread_get_qos_class_np(pthread_self(), out origQos, out origRel) == 0;
+            int rc = pthread_set_qos_class_self_np(QosClassUserInteractive, 0);
+            if (rc == 0)
+            {
+                lock (AffinityLock)
+                {
+                    if (!_macHasOriginalQos)
+                    {
+                        _macOriginalQos = gotOrig ? origQos : QosClassDefault;
+                        _macOriginalRelPriority = gotOrig ? origRel : 0;
+                        _macHasOriginalQos = true;
+                    }
+                    var (_, _, workerQos) = ComputeMacOsQosPlan(_macOriginalQos, _macOriginalRelPriority);
+                    _macWorkerQos = workerQos;
+                    _pinned = true;
+                }
+                _status = $"macOS Main=P-core QoS(USER_INTERACTIVE, prev={FormatMacQos(_macOriginalQos)})";
+                Adamantine.Instance?.Logger.Info($"[Adamantine] {_status}");
+            }
+            else
+            {
+                _status = $"macOS pthread_set_qos_class_self_np err={rc}";
+            }
+        }
+        catch (Exception ex)
+        {
+            _status = $"macOS QoS error: {ex.Message}";
         }
     }
 }
