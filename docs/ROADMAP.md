@@ -333,7 +333,16 @@
   - **`normal` (`10` scenarios):** alloc **`21.3 → 19.8 KB/f (-7.0%)`**, GC **`2/2/0 → 1/0/0`**, spikes `>25/>33ms` **`6/6 → 2/1 (-67%/-83%)`**, P99 **`-6.5%`**, 1% Low FPS **`+9.8%`**.
   - **Live A/B parity (`autotest-20261231-141534`, 4 scenarios):** `surface_forest 3.68× (15 KB/f)`, `savanna 3.20× (10 KB/f)`, `squirrel_workshop 1.89×`, `inventory_open 3.94× (14 KB/f)` — **4/4 `gc=0/0/0`**, **4/4 `0` spikes**, clean live `OFF ↔ ON` detour restore.
 
-## Next High-Value Levers (Post-`v0.2.1` / Future)
+### Phase 4.3 (`v0.2.2` — Round 19: Vanilla + Modpack Zero-Alloc GC Sweep) ✅
+- Driven by `gc-verbose` allocation profiles (`FastModCompatSystem.cs` → **73 `TryPatch*` methods**: `24` in `Load()` + `49` in `PostSetupContent()`):
+  1. **`ScreenShaderData.Apply()` (`2.11%` GC — Vanilla + all modpacks):** 0-delta in-place `ILHook` replacing `"uImageSize" + i.ToString()` with cached static strings (`0 B/frame`).
+  2. **`FancyClassic` / `HorizontalBars` `ResourceDrawSettings.TextureGetter` (`0.72%+` GC — Vanilla + all modpacks):** 0-delta in-place `ILHook` across `DrawLifeBar`/`DrawManaBar`/`Draw` (`10` sites, `8` drawers) caching per-instance `TextureGetter` delegates (`0 B/frame`).
+  3. **`MusicLoader.GetMusicSlot(Mod, string)` (`0.73%+` GC — all `ModSceneEffect` mods):** zero-boxing `MusicSlotKey` dictionary cache eliminating per-tick `String.Concat(mod.Name, "/", path)` (`0 B/tick`).
+  4. **`FargowiltasSouls.FargoSoulsPlayer.ModifyScreenPosition()` (`2.92%` GC + 1,001-projectile LINQ scan/frame):** zero-alloc `for` loop with cached `CoffinPlayerSoul` projectile ID (`0 B/frame`).
+  5. **`SpiritReforged.PersistentNPCSystem.ActiveRegion` (`1.62%` GC):** zero-alloc `ILHook` replacing per-tick `<>c__DisplayClass` + `PlayerCheck` delegate allocation with direct `Main.player` distance check (`0 B/tick`, exact `CooldownCounter %= 60` parity).
+- **Verified in `ZBenchHarness` (`profiles/registry-20261231-192701-v0.2.2`, 28 mods, `1920×1200`):** all 5/5 Round 19 patches active with zero warnings/exceptions, `normal` allocations dropped to **`19.4 KB/f`** (`savanna 11.9 KB/f`, **`0/0/0` GC across all 10/10 scenarios**), `journey` **`1/0/0` GC** across `3,600` frames, Peak RSS down to **`2,053 MB` (`normal`) / `1,986 MB` (`journey`)**.
+
+## Next High-Value Levers (Post-`v0.2.2` / Future)
 
 1. **Calamity + Infernum / Wrath of the Gods Benchmark & Profile Pack**:
    - Add a `calamity` pack preset to `scripts/bench-competitors.sh` (exercising `tOptimization`'s Calamity/Infernum/Noxus integrations head-to-head against Adamantine) and profile Calamity-specific hot loops for `v0.2.1`.

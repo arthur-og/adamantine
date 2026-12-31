@@ -42271,9 +42271,9 @@
           "Census@0.5.2.8",
           "Daybreak@2.4.1",
           "FargoSeeds@1.0.2.1",
-          "Fargowiltas@3.4.0.8",
+          "Fargowiltas@3.4.0.10",
           "FargowiltasMusic@0.1.8",
-          "FargowiltasSouls@2.0.0.17",
+          "FargowiltasSouls@2.0.0.19",
           "MagicBuilder@1.4.4.12",
           "MagicStorage@0.7.0.11",
           "MBStats@0.4.10",
@@ -42297,7 +42297,7 @@
         "powerProfile": "balanced (battery)",
         "packMode": "modpack-battery"
       },
-      "updatedAt": "2026-12-31T14:15:02.7371954-03:00",
+      "updatedAt": "2026-12-31T19:29:24.5148286-03:00",
       "targets": {
         "v0.2.0": {
           "label": "v0.2.0",
@@ -52846,6 +52846,5280 @@
           },
           "timestamp": "2026-12-31T14:15:02.7371954-03:00",
           "runDir": "home/arthur/Documents/Projects/adamantine/profiles/registry-20261231-141246-v0.2.1"
+        },
+        "v0.2.2": {
+          "label": "v0.2.2",
+          "adamantineInstalled": true,
+          "adamantineVersion": "99.0.99",
+          "gitCommit": "460531f+wip",
+          "suites": {
+            "normal": {
+              "timestamp": "2026-12-31T19:29:24.5148286-03:00",
+              "scenarios": [
+                {
+                  "id": "surface_forest",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 13.493,
+                    "fps": 74.11,
+                    "fps1Low": 21.38,
+                    "fps01Low": 21.38,
+                    "p50Ms": 14.157,
+                    "p90Ms": 19.109,
+                    "p95Ms": 20.038,
+                    "p99Ms": 23.396,
+                    "p999Ms": 46.767,
+                    "maxMs": 46.767,
+                    "jitterMs": 8.524,
+                    "spikes16": 52,
+                    "spikes20": 8,
+                    "spikes25": 1,
+                    "spikes33": 1,
+                    "spikes50": 0,
+                    "histogram": [
+                      29,
+                      35,
+                      34,
+                      44,
+                      7,
+                      0,
+                      1
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 9.963,
+                    "updAvgMs": 3.021,
+                    "updMaxMs": 33.462,
+                    "drawAvgMs": 6.943,
+                    "drawMaxMs": 18.288
+                  },
+                  "updatePhases": {
+                    "world": [
+                      2.548,
+                      32.824
+                    ],
+                    "worldGen": [
+                      0.839,
+                      5.878
+                    ],
+                    "players": [
+                      1.034,
+                      2.309
+                    ],
+                    "npcs": [
+                      0.094,
+                      0.209
+                    ],
+                    "gores": [
+                      0.033,
+                      0.057
+                    ],
+                    "projs": [
+                      0.078,
+                      0.14
+                    ],
+                    "items": [
+                      0.013,
+                      0.032
+                    ],
+                    "dusts": [
+                      0.255,
+                      30.053
+                    ],
+                    "other": 0.675
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.12,
+                      0.65,
+                      38
+                    ],
+                    "lightScan": [
+                      0.18,
+                      0.887,
+                      37
+                    ],
+                    "sceneMetrics": [
+                      0.394,
+                      2.146,
+                      37
+                    ],
+                    "renderTiles": [
+                      1.704,
+                      8.517,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.474,
+                      2.656,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.182,
+                      1.094,
+                      37
+                    ],
+                    "renderBg": [
+                      0.048,
+                      0.276,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.131,
+                      0.74,
+                      37
+                    ],
+                    "renderWater": [
+                      0.105,
+                      0.545,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.124,
+                      0.716,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.07,
+                      0.367,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.009,
+                      0.014
+                    ],
+                    "drawProjs": [
+                      0.077,
+                      0.176
+                    ],
+                    "drawDust": [
+                      0.055,
+                      0.146
+                    ],
+                    "drawGore": [
+                      0.005,
+                      0.01
+                    ],
+                    "drawItems": [
+                      0.025,
+                      0.04
+                    ],
+                    "drawUi": [
+                      1.292,
+                      5.252
+                    ],
+                    "drawMap": [
+                      0.067,
+                      0.228
+                    ],
+                    "other": 2.078,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 16.85,
+                    "allocMaxKb": 103.5,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 921.2,
+                    "heapEndMb": 932.6,
+                    "rssMb": 1991.4,
+                    "peakRssMb": 2053.0
+                  },
+                  "entities": {
+                    "avgNpcs": 0.0,
+                    "maxNpcs": 0,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 0.3,
+                    "maxDust": 1,
+                    "avgGore": 0.0,
+                    "maxGore": 0,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "9A4AFE52B1E91E57",
+                  "topSpikes": [
+                    {
+                      "f": 131,
+                      "sec": 2,
+                      "dt": 46.77,
+                      "upd": 33.46,
+                      "draw": 5.56,
+                      "allocKb": 24.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 4,
+                      "top": "U:Dusts",
+                      "topMs": 30.05
+                    },
+                    {
+                      "f": 87,
+                      "sec": 1,
+                      "dt": 23.4,
+                      "upd": 3.94,
+                      "draw": 8.03,
+                      "allocKb": 15.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 4,
+                      "top": "U:Players",
+                      "topMs": 1.45
+                    },
+                    {
+                      "f": 91,
+                      "sec": 1,
+                      "dt": 21.49,
+                      "upd": 3.89,
+                      "draw": 5.74,
+                      "allocKb": 80.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 4,
+                      "top": "D:DrawUI",
+                      "topMs": 2.43
+                    },
+                    {
+                      "f": 95,
+                      "sec": 1,
+                      "dt": 21.14,
+                      "upd": 3.81,
+                      "draw": 5.19,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 4,
+                      "top": "U:Players",
+                      "topMs": 1.48
+                    },
+                    {
+                      "f": 74,
+                      "sec": 1,
+                      "dt": 20.39,
+                      "upd": 3.87,
+                      "draw": 12.9,
+                      "allocKb": 24.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.56
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 12.94,
+                      "max": 19.98,
+                      "upd": 2.68,
+                      "draw": 6.78,
+                      "spk25": 0,
+                      "spk16": 23,
+                      "alloc": 16.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 8.27
+                    },
+                    {
+                      "s": 1,
+                      "dt": 14.6,
+                      "max": 23.4,
+                      "upd": 3.16,
+                      "draw": 7.44,
+                      "spk25": 0,
+                      "spk16": 25,
+                      "alloc": 18.5,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 8.52
+                    },
+                    {
+                      "s": 2,
+                      "dt": 12.38,
+                      "max": 46.77,
+                      "upd": 3.42,
+                      "draw": 6.29,
+                      "spk25": 1,
+                      "spk16": 4,
+                      "alloc": 14.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 45,
+                      "top": "U:Dusts",
+                      "topMs": 30.05
+                    }
+                  ]
+                },
+                {
+                  "id": "cave_dark",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 13.693,
+                    "fps": 73.03,
+                    "fps1Low": 47.46,
+                    "fps01Low": 47.46,
+                    "p50Ms": 14.381,
+                    "p90Ms": 17.452,
+                    "p95Ms": 17.852,
+                    "p99Ms": 20.441,
+                    "p999Ms": 21.068,
+                    "maxMs": 21.068,
+                    "jitterMs": 4.569,
+                    "spikes16": 25,
+                    "spikes20": 2,
+                    "spikes25": 0,
+                    "spikes33": 0,
+                    "spikes50": 0,
+                    "histogram": [
+                      6,
+                      39,
+                      80,
+                      23,
+                      2,
+                      0,
+                      0
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 11.797,
+                    "updAvgMs": 2.544,
+                    "updMaxMs": 8.245,
+                    "drawAvgMs": 9.253,
+                    "drawMaxMs": 16.253
+                  },
+                  "updatePhases": {
+                    "world": [
+                      2.071,
+                      7.793
+                    ],
+                    "worldGen": [
+                      0.684,
+                      6.601
+                    ],
+                    "players": [
+                      0.808,
+                      1.518
+                    ],
+                    "npcs": [
+                      0.227,
+                      3.984
+                    ],
+                    "gores": [
+                      0.013,
+                      0.03
+                    ],
+                    "projs": [
+                      0.079,
+                      0.155
+                    ],
+                    "items": [
+                      0.008,
+                      0.024
+                    ],
+                    "dusts": [
+                      0.088,
+                      0.212
+                    ],
+                    "other": 0.638
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.113,
+                      0.567,
+                      37
+                    ],
+                    "lightScan": [
+                      0.086,
+                      0.705,
+                      38
+                    ],
+                    "sceneMetrics": [
+                      0.514,
+                      2.492,
+                      38
+                    ],
+                    "renderTiles": [
+                      1.833,
+                      9.073,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.344,
+                      1.71,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.404,
+                      3.349,
+                      37
+                    ],
+                    "renderBg": [
+                      1.006,
+                      6.434,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.004,
+                      0.028,
+                      37
+                    ],
+                    "renderWater": [
+                      0.873,
+                      5.12,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.002,
+                      0.018,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.631,
+                      3.253,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.011,
+                      0.022
+                    ],
+                    "drawProjs": [
+                      0.028,
+                      0.047
+                    ],
+                    "drawDust": [
+                      0.095,
+                      0.224
+                    ],
+                    "drawGore": [
+                      0.006,
+                      0.017
+                    ],
+                    "drawItems": [
+                      0.012,
+                      0.026
+                    ],
+                    "drawUi": [
+                      1.404,
+                      4.881
+                    ],
+                    "drawMap": [
+                      0.064,
+                      0.24
+                    ],
+                    "other": 2.456,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 27.1,
+                    "allocMaxKb": 1337.3,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 950.0,
+                    "heapEndMb": 962.9,
+                    "rssMb": 1901.5,
+                    "peakRssMb": 1901.5
+                  },
+                  "entities": {
+                    "avgNpcs": 1.0,
+                    "maxNpcs": 1,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 53.1,
+                    "maxDust": 74,
+                    "avgGore": 2.3,
+                    "maxGore": 3,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "FC216C9F6F7EEE87",
+                  "topSpikes": [
+                    {
+                      "f": 63,
+                      "sec": 1,
+                      "dt": 21.07,
+                      "upd": 3.68,
+                      "draw": 7.09,
+                      "allocKb": 15.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 754,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 3.35
+                    },
+                    {
+                      "f": 122,
+                      "sec": 2,
+                      "dt": 20.44,
+                      "upd": 8.24,
+                      "draw": 11.52,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 754,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 7.1
+                    },
+                    {
+                      "f": 37,
+                      "sec": 0,
+                      "dt": 19.88,
+                      "upd": 4.35,
+                      "draw": 8.96,
+                      "allocKb": 84.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 754,
+                      "rt": 10,
+                      "top": "D:RenderBg",
+                      "topMs": 3.89
+                    },
+                    {
+                      "f": 27,
+                      "sec": 0,
+                      "dt": 19.15,
+                      "upd": 3.73,
+                      "draw": 5.56,
+                      "allocKb": 24.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 754,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 2.1
+                    },
+                    {
+                      "f": 71,
+                      "sec": 1,
+                      "dt": 18.59,
+                      "upd": 5.44,
+                      "draw": 6.27,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 754,
+                      "rt": 4,
+                      "top": "U:WorldGen",
+                      "topMs": 2.72
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 14.09,
+                      "max": 19.88,
+                      "upd": 2.69,
+                      "draw": 9.6,
+                      "spk25": 0,
+                      "spk16": 12,
+                      "alloc": 43.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 754,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 8.64
+                    },
+                    {
+                      "s": 1,
+                      "dt": 13.73,
+                      "max": 21.07,
+                      "upd": 2.51,
+                      "draw": 9.21,
+                      "spk25": 0,
+                      "spk16": 11,
+                      "alloc": 16.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 754,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 9.07
+                    },
+                    {
+                      "s": 2,
+                      "dt": 12.82,
+                      "max": 20.44,
+                      "upd": 2.33,
+                      "draw": 8.63,
+                      "spk25": 0,
+                      "spk16": 2,
+                      "alloc": 14.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 754,
+                      "rt": 45,
+                      "top": "D:RenderTiles",
+                      "topMs": 7.77
+                    }
+                  ]
+                },
+                {
+                  "id": "underworld",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 11.813,
+                    "fps": 84.66,
+                    "fps1Low": 51.27,
+                    "fps01Low": 51.27,
+                    "p50Ms": 10.671,
+                    "p90Ms": 18.048,
+                    "p95Ms": 18.94,
+                    "p99Ms": 19.426,
+                    "p999Ms": 19.506,
+                    "maxMs": 19.506,
+                    "jitterMs": 7.339,
+                    "spikes16": 37,
+                    "spikes20": 0,
+                    "spikes25": 0,
+                    "spikes33": 0,
+                    "spikes50": 0,
+                    "histogram": [
+                      38,
+                      52,
+                      23,
+                      37,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 6.805,
+                    "updAvgMs": 1.688,
+                    "updMaxMs": 3.561,
+                    "drawAvgMs": 5.117,
+                    "drawMaxMs": 15.369
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.322,
+                      3.157
+                    ],
+                    "worldGen": [
+                      0.509,
+                      2.201
+                    ],
+                    "players": [
+                      0.532,
+                      1.138
+                    ],
+                    "npcs": [
+                      0.064,
+                      0.142
+                    ],
+                    "gores": [
+                      0.006,
+                      0.016
+                    ],
+                    "projs": [
+                      0.071,
+                      0.152
+                    ],
+                    "items": [
+                      0.007,
+                      0.021
+                    ],
+                    "dusts": [
+                      0.032,
+                      0.115
+                    ],
+                    "other": 0.467
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.138,
+                      0.698,
+                      38
+                    ],
+                    "lightScan": [
+                      0.104,
+                      0.741,
+                      37
+                    ],
+                    "sceneMetrics": [
+                      0.558,
+                      3.233,
+                      37
+                    ],
+                    "renderTiles": [
+                      1.09,
+                      6.388,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.331,
+                      1.573,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.032,
+                      0.186,
+                      37
+                    ],
+                    "renderBg": [
+                      0.077,
+                      0.493,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.227,
+                      2.873,
+                      37
+                    ],
+                    "renderWater": [
+                      0.109,
+                      0.585,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.183,
+                      0.986,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.08,
+                      0.424,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.009,
+                      0.021
+                    ],
+                    "drawProjs": [
+                      0.025,
+                      0.049
+                    ],
+                    "drawDust": [
+                      0.049,
+                      0.097
+                    ],
+                    "drawGore": [
+                      0.005,
+                      0.017
+                    ],
+                    "drawItems": [
+                      0.01,
+                      0.017
+                    ],
+                    "drawUi": [
+                      1.097,
+                      1.784
+                    ],
+                    "drawMap": [
+                      0.045,
+                      0.18
+                    ],
+                    "other": 1.212,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 12.92,
+                    "allocMaxKb": 88.0,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 989.1,
+                    "heapEndMb": 1000.0,
+                    "rssMb": 1902.6,
+                    "peakRssMb": 1902.6
+                  },
+                  "entities": {
+                    "avgNpcs": 0.0,
+                    "maxNpcs": 0,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 0.0,
+                    "maxDust": 0,
+                    "avgGore": 0.0,
+                    "maxGore": 0,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "30D66FA89B5617D4",
+                  "topSpikes": [
+                    {
+                      "f": 5,
+                      "sec": 0,
+                      "dt": 19.51,
+                      "upd": 2.8,
+                      "draw": 4.41,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1681,
+                      "rt": 10,
+                      "top": "D:RenderTiles2",
+                      "topMs": 1.41
+                    },
+                    {
+                      "f": 147,
+                      "sec": 2,
+                      "dt": 19.43,
+                      "upd": 2.84,
+                      "draw": 3.68,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1681,
+                      "rt": 4,
+                      "top": "D:DrawUI",
+                      "topMs": 1.13
+                    },
+                    {
+                      "f": 24,
+                      "sec": 0,
+                      "dt": 19.36,
+                      "upd": 2.85,
+                      "draw": 4.29,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1681,
+                      "rt": 32,
+                      "top": "D:DrawUI",
+                      "topMs": 1.3
+                    },
+                    {
+                      "f": 65,
+                      "sec": 1,
+                      "dt": 19.33,
+                      "upd": 2.57,
+                      "draw": 5.04,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1681,
+                      "rt": 10,
+                      "top": "D:RenderTiles2",
+                      "topMs": 1.34
+                    },
+                    {
+                      "f": 13,
+                      "sec": 0,
+                      "dt": 19.16,
+                      "upd": 2.48,
+                      "draw": 4.37,
+                      "allocKb": 23.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1681,
+                      "rt": 10,
+                      "top": "D:RenderTiles2",
+                      "topMs": 1.33
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 12.48,
+                      "max": 19.51,
+                      "upd": 1.89,
+                      "draw": 5.43,
+                      "spk25": 0,
+                      "spk16": 18,
+                      "alloc": 14.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1681,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.39
+                    },
+                    {
+                      "s": 1,
+                      "dt": 11.67,
+                      "max": 19.33,
+                      "upd": 1.61,
+                      "draw": 4.97,
+                      "spk25": 0,
+                      "spk16": 13,
+                      "alloc": 11.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1681,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.92
+                    },
+                    {
+                      "s": 2,
+                      "dt": 10.75,
+                      "max": 19.43,
+                      "upd": 1.45,
+                      "draw": 4.78,
+                      "spk25": 0,
+                      "spk16": 6,
+                      "alloc": 11.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1681,
+                      "rt": 45,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.51
+                    }
+                  ]
+                },
+                {
+                  "id": "savanna",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 10.766,
+                    "fps": 92.88,
+                    "fps1Low": 51.08,
+                    "fps01Low": 51.08,
+                    "p50Ms": 10.58,
+                    "p90Ms": 16.578,
+                    "p95Ms": 18.947,
+                    "p99Ms": 19.534,
+                    "p999Ms": 19.576,
+                    "maxMs": 19.576,
+                    "jitterMs": 5.814,
+                    "spikes16": 14,
+                    "spikes20": 0,
+                    "spikes25": 0,
+                    "spikes33": 0,
+                    "spikes50": 0,
+                    "histogram": [
+                      39,
+                      71,
+                      26,
+                      14,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 6.422,
+                    "updAvgMs": 1.51,
+                    "updMaxMs": 3.957,
+                    "drawAvgMs": 4.912,
+                    "drawMaxMs": 11.039
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.193,
+                      3.621
+                    ],
+                    "worldGen": [
+                      0.477,
+                      2.707
+                    ],
+                    "players": [
+                      0.456,
+                      1.015
+                    ],
+                    "npcs": [
+                      0.058,
+                      0.146
+                    ],
+                    "gores": [
+                      0.005,
+                      0.02
+                    ],
+                    "projs": [
+                      0.061,
+                      0.12
+                    ],
+                    "items": [
+                      0.006,
+                      0.015
+                    ],
+                    "dusts": [
+                      0.026,
+                      0.092
+                    ],
+                    "other": 0.421
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.118,
+                      0.571,
+                      37
+                    ],
+                    "lightScan": [
+                      0.129,
+                      0.733,
+                      38
+                    ],
+                    "sceneMetrics": [
+                      0.457,
+                      2.142,
+                      38
+                    ],
+                    "renderTiles": [
+                      1.446,
+                      6.93,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.158,
+                      0.808,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.23,
+                      1.452,
+                      37
+                    ],
+                    "renderBg": [
+                      0.043,
+                      0.233,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.158,
+                      0.825,
+                      37
+                    ],
+                    "renderWater": [
+                      0.108,
+                      0.618,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.127,
+                      0.668,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.08,
+                      0.436,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.008,
+                      0.014
+                    ],
+                    "drawProjs": [
+                      0.022,
+                      0.035
+                    ],
+                    "drawDust": [
+                      0.043,
+                      0.097
+                    ],
+                    "drawGore": [
+                      0.004,
+                      0.013
+                    ],
+                    "drawItems": [
+                      0.008,
+                      0.018
+                    ],
+                    "drawUi": [
+                      1.009,
+                      2.205
+                    ],
+                    "drawMap": [
+                      0.041,
+                      0.182
+                    ],
+                    "other": 0.929,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 11.91,
+                    "allocMaxKb": 64.1,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1013.3,
+                    "heapEndMb": 1023.9,
+                    "rssMb": 1889.2,
+                    "peakRssMb": 1889.4
+                  },
+                  "entities": {
+                    "avgNpcs": 0.0,
+                    "maxNpcs": 0,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 0.0,
+                    "maxDust": 0,
+                    "avgGore": 0.0,
+                    "maxGore": 0,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "C15ADC673BDEE794",
+                  "topSpikes": [
+                    {
+                      "f": 34,
+                      "sec": 0,
+                      "dt": 19.58,
+                      "upd": 3.05,
+                      "draw": 10.16,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4068,
+                      "y": 420,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.89
+                    },
+                    {
+                      "f": 10,
+                      "sec": 0,
+                      "dt": 19.53,
+                      "upd": 2.97,
+                      "draw": 9.95,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4068,
+                      "y": 420,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.57
+                    },
+                    {
+                      "f": 22,
+                      "sec": 0,
+                      "dt": 19.1,
+                      "upd": 2.48,
+                      "draw": 11.04,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4068,
+                      "y": 420,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.93
+                    },
+                    {
+                      "f": 82,
+                      "sec": 1,
+                      "dt": 19.09,
+                      "upd": 2.62,
+                      "draw": 9.37,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4068,
+                      "y": 420,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.42
+                    },
+                    {
+                      "f": 130,
+                      "sec": 2,
+                      "dt": 19.07,
+                      "upd": 2.64,
+                      "draw": 9.43,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4068,
+                      "y": 420,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.45
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 10.81,
+                      "max": 19.58,
+                      "upd": 1.55,
+                      "draw": 5.04,
+                      "spk25": 0,
+                      "spk16": 4,
+                      "alloc": 12.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4068,
+                      "y": 420,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.93
+                    },
+                    {
+                      "s": 1,
+                      "dt": 11.0,
+                      "max": 19.09,
+                      "upd": 1.54,
+                      "draw": 4.91,
+                      "spk25": 0,
+                      "spk16": 7,
+                      "alloc": 11.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4068,
+                      "y": 420,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.73
+                    },
+                    {
+                      "s": 2,
+                      "dt": 10.22,
+                      "max": 19.07,
+                      "upd": 1.37,
+                      "draw": 4.67,
+                      "spk25": 0,
+                      "spk16": 3,
+                      "alloc": 11.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4068,
+                      "y": 420,
+                      "rt": 45,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.45
+                    }
+                  ]
+                },
+                {
+                  "id": "spirit_ocean",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 10.494,
+                    "fps": 95.29,
+                    "fps1Low": 51.08,
+                    "fps01Low": 51.08,
+                    "p50Ms": 10.736,
+                    "p90Ms": 15.505,
+                    "p95Ms": 16.368,
+                    "p99Ms": 18.33,
+                    "p999Ms": 19.575,
+                    "maxMs": 19.575,
+                    "jitterMs": 5.11,
+                    "spikes16": 6,
+                    "spikes20": 0,
+                    "spikes25": 0,
+                    "spikes33": 0,
+                    "spikes50": 0,
+                    "histogram": [
+                      39,
+                      70,
+                      35,
+                      6,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 6.811,
+                    "updAvgMs": 1.681,
+                    "updMaxMs": 8.788,
+                    "drawAvgMs": 5.13,
+                    "drawMaxMs": 10.321
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.348,
+                      8.23
+                    ],
+                    "worldGen": [
+                      0.571,
+                      6.841
+                    ],
+                    "players": [
+                      0.491,
+                      4.881
+                    ],
+                    "npcs": [
+                      0.06,
+                      0.179
+                    ],
+                    "gores": [
+                      0.006,
+                      0.02
+                    ],
+                    "projs": [
+                      0.064,
+                      0.159
+                    ],
+                    "items": [
+                      0.006,
+                      0.02
+                    ],
+                    "dusts": [
+                      0.03,
+                      0.098
+                    ],
+                    "other": 0.453
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.124,
+                      0.744,
+                      38
+                    ],
+                    "lightScan": [
+                      0.164,
+                      0.868,
+                      37
+                    ],
+                    "sceneMetrics": [
+                      0.129,
+                      0.893,
+                      37
+                    ],
+                    "renderTiles": [
+                      0.257,
+                      3.122,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.072,
+                      1.118,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.033,
+                      0.215,
+                      37
+                    ],
+                    "renderBg": [
+                      0.883,
+                      4.569,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.086,
+                      0.497,
+                      37
+                    ],
+                    "renderWater": [
+                      1.411,
+                      7.051,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.083,
+                      0.479,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.546,
+                      3.321,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.009,
+                      0.014
+                    ],
+                    "drawProjs": [
+                      0.128,
+                      0.228
+                    ],
+                    "drawDust": [
+                      0.05,
+                      0.112
+                    ],
+                    "drawGore": [
+                      0.005,
+                      0.008
+                    ],
+                    "drawItems": [
+                      0.009,
+                      0.016
+                    ],
+                    "drawUi": [
+                      0.652,
+                      1.982
+                    ],
+                    "drawMap": [
+                      0.042,
+                      0.138
+                    ],
+                    "other": 1.078,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 13.28,
+                    "allocMaxKb": 64.1,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1027.2,
+                    "heapEndMb": 1038.0,
+                    "rssMb": 1889.9,
+                    "peakRssMb": 1889.9
+                  },
+                  "entities": {
+                    "avgNpcs": 0.0,
+                    "maxNpcs": 0,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 0.0,
+                    "maxDust": 0,
+                    "avgGore": 0.0,
+                    "maxGore": 0,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "5CA459578C944BCD",
+                  "topSpikes": [
+                    {
+                      "f": 49,
+                      "sec": 0,
+                      "dt": 19.58,
+                      "upd": 2.76,
+                      "draw": 9.36,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 6320,
+                      "y": 380,
+                      "rt": 10,
+                      "top": "D:RenderBg",
+                      "topMs": 4.57
+                    },
+                    {
+                      "f": 46,
+                      "sec": 0,
+                      "dt": 18.33,
+                      "upd": 3.81,
+                      "draw": 3.99,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 6320,
+                      "y": 380,
+                      "rt": 17,
+                      "top": "U:WorldGen",
+                      "topMs": 2.1
+                    },
+                    {
+                      "f": 50,
+                      "sec": 0,
+                      "dt": 18.3,
+                      "upd": 7.91,
+                      "draw": 3.76,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 6320,
+                      "y": 380,
+                      "rt": 17,
+                      "top": "U:Players",
+                      "topMs": 4.88
+                    },
+                    {
+                      "f": 121,
+                      "sec": 2,
+                      "dt": 18.17,
+                      "upd": 8.79,
+                      "draw": 5.61,
+                      "allocKb": 64.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 6320,
+                      "y": 380,
+                      "rt": 10,
+                      "top": "U:WorldGen",
+                      "topMs": 6.84
+                    },
+                    {
+                      "f": 34,
+                      "sec": 0,
+                      "dt": 17.85,
+                      "upd": 2.66,
+                      "draw": 3.37,
+                      "allocKb": 15.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 6320,
+                      "y": 380,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 0.97
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 10.28,
+                      "max": 19.58,
+                      "upd": 1.67,
+                      "draw": 5.05,
+                      "spk25": 0,
+                      "spk16": 5,
+                      "alloc": 13.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 6320,
+                      "y": 380,
+                      "rt": 90,
+                      "top": "D:RenderWater",
+                      "topMs": 6.43
+                    },
+                    {
+                      "s": 1,
+                      "dt": 10.69,
+                      "max": 16.57,
+                      "upd": 1.63,
+                      "draw": 5.13,
+                      "spk25": 0,
+                      "spk16": 0,
+                      "alloc": 13.3,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 6320,
+                      "y": 380,
+                      "rt": 90,
+                      "top": "D:RenderWater",
+                      "topMs": 7.05
+                    },
+                    {
+                      "s": 2,
+                      "dt": 10.53,
+                      "max": 18.17,
+                      "upd": 1.81,
+                      "draw": 5.3,
+                      "spk25": 0,
+                      "spk16": 1,
+                      "alloc": 13.3,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 6320,
+                      "y": 380,
+                      "rt": 45,
+                      "top": "U:WorldGen",
+                      "topMs": 6.84
+                    }
+                  ]
+                },
+                {
+                  "id": "cursed_coffin",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 10.051,
+                    "fps": 99.49,
+                    "fps1Low": 33.43,
+                    "fps01Low": 33.43,
+                    "p50Ms": 10.22,
+                    "p90Ms": 15.92,
+                    "p95Ms": 16.535,
+                    "p99Ms": 19.223,
+                    "p999Ms": 29.917,
+                    "maxMs": 29.917,
+                    "jitterMs": 5.695,
+                    "spikes16": 6,
+                    "spikes20": 1,
+                    "spikes25": 1,
+                    "spikes33": 0,
+                    "spikes50": 0,
+                    "histogram": [
+                      47,
+                      75,
+                      22,
+                      5,
+                      0,
+                      1,
+                      0
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 6.798,
+                    "updAvgMs": 1.53,
+                    "updMaxMs": 3.83,
+                    "drawAvgMs": 5.268,
+                    "drawMaxMs": 24.832
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.221,
+                      3.079
+                    ],
+                    "worldGen": [
+                      0.443,
+                      1.517
+                    ],
+                    "players": [
+                      0.439,
+                      1.075
+                    ],
+                    "npcs": [
+                      0.13,
+                      0.395
+                    ],
+                    "gores": [
+                      0.009,
+                      0.039
+                    ],
+                    "projs": [
+                      0.059,
+                      0.223
+                    ],
+                    "items": [
+                      0.006,
+                      0.019
+                    ],
+                    "dusts": [
+                      0.029,
+                      0.16
+                    ],
+                    "other": 0.415
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.118,
+                      0.573,
+                      37
+                    ],
+                    "lightScan": [
+                      0.117,
+                      0.722,
+                      38
+                    ],
+                    "sceneMetrics": [
+                      0.66,
+                      3.28,
+                      38
+                    ],
+                    "renderTiles": [
+                      1.07,
+                      6.084,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.247,
+                      1.643,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.538,
+                      2.966,
+                      37
+                    ],
+                    "renderBg": [
+                      0.417,
+                      2.157,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.08,
+                      0.609,
+                      37
+                    ],
+                    "renderWater": [
+                      0.115,
+                      0.682,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.076,
+                      0.578,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.087,
+                      0.499,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.033,
+                      0.064
+                    ],
+                    "drawProjs": [
+                      0.082,
+                      0.199
+                    ],
+                    "drawDust": [
+                      0.051,
+                      0.098
+                    ],
+                    "drawGore": [
+                      0.004,
+                      0.016
+                    ],
+                    "drawItems": [
+                      0.009,
+                      0.031
+                    ],
+                    "drawUi": [
+                      0.626,
+                      1.077
+                    ],
+                    "drawMap": [
+                      0.044,
+                      0.204
+                    ],
+                    "other": 1.059,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 13.57,
+                    "allocMaxKb": 128.9,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1049.4,
+                    "heapEndMb": 1060.3,
+                    "rssMb": 1894.8,
+                    "peakRssMb": 1938.6
+                  },
+                  "entities": {
+                    "avgNpcs": 1.0,
+                    "maxNpcs": 1,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 1.9,
+                    "maxDust": 3,
+                    "avgGore": 1.8,
+                    "maxGore": 3,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "47172D52E9B66E14",
+                  "topSpikes": [
+                    {
+                      "f": 23,
+                      "sec": 0,
+                      "dt": 29.92,
+                      "upd": 3.83,
+                      "draw": 4.92,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3892,
+                      "y": 500,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 2.79
+                    },
+                    {
+                      "f": 54,
+                      "sec": 0,
+                      "dt": 19.22,
+                      "upd": 3.13,
+                      "draw": 7.87,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3892,
+                      "y": 500,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.25
+                    },
+                    {
+                      "f": 27,
+                      "sec": 0,
+                      "dt": 18.92,
+                      "upd": 2.99,
+                      "draw": 4.62,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3892,
+                      "y": 500,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 2.51
+                    },
+                    {
+                      "f": 63,
+                      "sec": 1,
+                      "dt": 18.67,
+                      "upd": 2.8,
+                      "draw": 4.34,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3892,
+                      "y": 500,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 2.43
+                    },
+                    {
+                      "f": 31,
+                      "sec": 0,
+                      "dt": 18.05,
+                      "upd": 2.27,
+                      "draw": 4.6,
+                      "allocKb": 56.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3892,
+                      "y": 500,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 2.35
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 11.68,
+                      "max": 29.92,
+                      "upd": 1.91,
+                      "draw": 5.83,
+                      "spk25": 1,
+                      "spk16": 5,
+                      "alloc": 17.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3892,
+                      "y": 500,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.25
+                    },
+                    {
+                      "s": 1,
+                      "dt": 9.29,
+                      "max": 18.67,
+                      "upd": 1.33,
+                      "draw": 4.93,
+                      "spk25": 0,
+                      "spk16": 1,
+                      "alloc": 11.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3892,
+                      "y": 500,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.08
+                    },
+                    {
+                      "s": 2,
+                      "dt": 8.33,
+                      "max": 11.12,
+                      "upd": 1.16,
+                      "draw": 4.8,
+                      "spk25": 0,
+                      "spk16": 0,
+                      "alloc": 10.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3892,
+                      "y": 500,
+                      "rt": 45,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.65
+                    }
+                  ]
+                },
+                {
+                  "id": "squirrel_workshop",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 11.613,
+                    "fps": 86.11,
+                    "fps1Low": 49.7,
+                    "fps01Low": 49.7,
+                    "p50Ms": 10.833,
+                    "p90Ms": 17.698,
+                    "p95Ms": 18.526,
+                    "p99Ms": 19.324,
+                    "p999Ms": 20.119,
+                    "maxMs": 20.119,
+                    "jitterMs": 5.96,
+                    "spikes16": 25,
+                    "spikes20": 1,
+                    "spikes25": 0,
+                    "spikes33": 0,
+                    "spikes50": 0,
+                    "histogram": [
+                      35,
+                      59,
+                      31,
+                      24,
+                      1,
+                      0,
+                      0
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 9.246,
+                    "updAvgMs": 1.737,
+                    "updMaxMs": 3.926,
+                    "drawAvgMs": 7.509,
+                    "drawMaxMs": 16.507
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.38,
+                      3.294
+                    ],
+                    "worldGen": [
+                      0.514,
+                      1.769
+                    ],
+                    "players": [
+                      0.523,
+                      1.127
+                    ],
+                    "npcs": [
+                      0.128,
+                      0.667
+                    ],
+                    "gores": [
+                      0.013,
+                      0.057
+                    ],
+                    "projs": [
+                      0.066,
+                      0.162
+                    ],
+                    "items": [
+                      0.007,
+                      0.024
+                    ],
+                    "dusts": [
+                      0.03,
+                      0.162
+                    ],
+                    "other": 0.455
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.115,
+                      0.655,
+                      38
+                    ],
+                    "lightScan": [
+                      0.116,
+                      0.693,
+                      37
+                    ],
+                    "sceneMetrics": [
+                      0.474,
+                      2.913,
+                      37
+                    ],
+                    "renderTiles": [
+                      2.042,
+                      10.646,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.33,
+                      2.071,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.45,
+                      3.355,
+                      37
+                    ],
+                    "renderBg": [
+                      1.004,
+                      6.121,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.003,
+                      0.022,
+                      37
+                    ],
+                    "renderWater": [
+                      0.442,
+                      2.848,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.001,
+                      0.009,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.3,
+                      1.94,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.01,
+                      0.027
+                    ],
+                    "drawProjs": [
+                      0.026,
+                      0.062
+                    ],
+                    "drawDust": [
+                      0.052,
+                      0.109
+                    ],
+                    "drawGore": [
+                      0.007,
+                      0.017
+                    ],
+                    "drawItems": [
+                      0.01,
+                      0.045
+                    ],
+                    "drawUi": [
+                      0.742,
+                      1.225
+                    ],
+                    "drawMap": [
+                      0.049,
+                      0.204
+                    ],
+                    "other": 1.638,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 13.18,
+                    "allocMaxKb": 63.8,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1062.6,
+                    "heapEndMb": 1073.4,
+                    "rssMb": 1898.4,
+                    "peakRssMb": 1898.3
+                  },
+                  "entities": {
+                    "avgNpcs": 0.8,
+                    "maxNpcs": 1,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 0.5,
+                    "maxDust": 2,
+                    "avgGore": 1.0,
+                    "maxGore": 1,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "FEBBF81A67F625E2",
+                  "topSpikes": [
+                    {
+                      "f": 7,
+                      "sec": 0,
+                      "dt": 20.12,
+                      "upd": 2.73,
+                      "draw": 4.02,
+                      "allocKb": 15.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3144,
+                      "y": 718,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 1.77
+                    },
+                    {
+                      "f": 71,
+                      "sec": 1,
+                      "dt": 19.32,
+                      "upd": 3.19,
+                      "draw": 6.23,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3144,
+                      "y": 718,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 2.23
+                    },
+                    {
+                      "f": 116,
+                      "sec": 1,
+                      "dt": 19.15,
+                      "upd": 3.2,
+                      "draw": 7.2,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3144,
+                      "y": 718,
+                      "rt": 32,
+                      "top": "D:RenderWater",
+                      "topMs": 2.28
+                    },
+                    {
+                      "f": 123,
+                      "sec": 2,
+                      "dt": 19.0,
+                      "upd": 3.16,
+                      "draw": 4.31,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3144,
+                      "y": 718,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 1.78
+                    },
+                    {
+                      "f": 119,
+                      "sec": 1,
+                      "dt": 18.94,
+                      "upd": 2.99,
+                      "draw": 4.97,
+                      "allocKb": 15.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3144,
+                      "y": 718,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 2.18
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 10.98,
+                      "max": 20.12,
+                      "upd": 1.55,
+                      "draw": 7.14,
+                      "spk25": 0,
+                      "spk16": 8,
+                      "alloc": 13.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3144,
+                      "y": 718,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 10.65
+                    },
+                    {
+                      "s": 1,
+                      "dt": 12.0,
+                      "max": 19.32,
+                      "upd": 1.86,
+                      "draw": 7.82,
+                      "spk25": 0,
+                      "spk16": 10,
+                      "alloc": 12.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3144,
+                      "y": 718,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 9.75
+                    },
+                    {
+                      "s": 2,
+                      "dt": 12.12,
+                      "max": 19.0,
+                      "upd": 1.87,
+                      "draw": 7.64,
+                      "spk25": 0,
+                      "spk16": 7,
+                      "alloc": 13.3,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3144,
+                      "y": 718,
+                      "rt": 45,
+                      "top": "D:RenderTiles",
+                      "topMs": 9.48
+                    }
+                  ]
+                },
+                {
+                  "id": "inventory_open",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 11.486,
+                    "fps": 87.06,
+                    "fps1Low": 50.11,
+                    "fps01Low": 50.11,
+                    "p50Ms": 10.951,
+                    "p90Ms": 19.018,
+                    "p95Ms": 19.519,
+                    "p99Ms": 19.89,
+                    "p999Ms": 19.954,
+                    "maxMs": 19.954,
+                    "jitterMs": 7.216,
+                    "spikes16": 28,
+                    "spikes20": 0,
+                    "spikes25": 0,
+                    "spikes33": 0,
+                    "spikes50": 0,
+                    "histogram": [
+                      42,
+                      51,
+                      29,
+                      28,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 6.587,
+                    "updAvgMs": 1.741,
+                    "updMaxMs": 6.473,
+                    "drawAvgMs": 4.846,
+                    "drawMaxMs": 8.956
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.371,
+                      5.97
+                    ],
+                    "worldGen": [
+                      0.545,
+                      4.983
+                    ],
+                    "players": [
+                      0.533,
+                      1.119
+                    ],
+                    "npcs": [
+                      0.064,
+                      0.217
+                    ],
+                    "gores": [
+                      0.006,
+                      0.027
+                    ],
+                    "projs": [
+                      0.069,
+                      0.137
+                    ],
+                    "items": [
+                      0.007,
+                      0.045
+                    ],
+                    "dusts": [
+                      0.03,
+                      0.102
+                    ],
+                    "other": 0.488
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.128,
+                      0.697,
+                      37
+                    ],
+                    "lightScan": [
+                      0.116,
+                      0.705,
+                      38
+                    ],
+                    "sceneMetrics": [
+                      0.488,
+                      2.203,
+                      38
+                    ],
+                    "renderTiles": [
+                      1.028,
+                      4.922,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.231,
+                      1.323,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.204,
+                      1.19,
+                      37
+                    ],
+                    "renderBg": [
+                      0.042,
+                      0.248,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.134,
+                      0.716,
+                      37
+                    ],
+                    "renderWater": [
+                      0.103,
+                      0.512,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.128,
+                      0.689,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.076,
+                      0.361,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.008,
+                      0.016
+                    ],
+                    "drawProjs": [
+                      0.024,
+                      0.045
+                    ],
+                    "drawDust": [
+                      0.046,
+                      0.101
+                    ],
+                    "drawGore": [
+                      0.004,
+                      0.012
+                    ],
+                    "drawItems": [
+                      0.009,
+                      0.021
+                    ],
+                    "drawUi": [
+                      0.983,
+                      1.517
+                    ],
+                    "drawMap": [
+                      0.045,
+                      0.216
+                    ],
+                    "other": 1.253,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 16.58,
+                    "allocMaxKb": 63.8,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1077.0,
+                    "heapEndMb": 1079.5,
+                    "rssMb": 1913.1,
+                    "peakRssMb": 1913.1
+                  },
+                  "entities": {
+                    "avgNpcs": 0.0,
+                    "maxNpcs": 0,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 0.0,
+                    "maxDust": 0,
+                    "avgGore": 0.0,
+                    "maxGore": 0,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "0000000000000000",
+                  "topSpikes": [
+                    {
+                      "f": 38,
+                      "sec": 0,
+                      "dt": 19.95,
+                      "upd": 3.26,
+                      "draw": 8.84,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.92
+                    },
+                    {
+                      "f": 62,
+                      "sec": 1,
+                      "dt": 19.89,
+                      "upd": 3.22,
+                      "draw": 8.96,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.51
+                    },
+                    {
+                      "f": 34,
+                      "sec": 0,
+                      "dt": 19.77,
+                      "upd": 3.04,
+                      "draw": 8.5,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.42
+                    },
+                    {
+                      "f": 10,
+                      "sec": 0,
+                      "dt": 19.76,
+                      "upd": 3.09,
+                      "draw": 8.75,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.73
+                    },
+                    {
+                      "f": 58,
+                      "sec": 0,
+                      "dt": 19.6,
+                      "upd": 2.93,
+                      "draw": 8.12,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.58
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 12.29,
+                      "max": 19.95,
+                      "upd": 1.94,
+                      "draw": 5.18,
+                      "spk25": 0,
+                      "spk16": 14,
+                      "alloc": 17.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.92
+                    },
+                    {
+                      "s": 1,
+                      "dt": 11.31,
+                      "max": 19.89,
+                      "upd": 1.71,
+                      "draw": 4.78,
+                      "spk25": 0,
+                      "spk16": 9,
+                      "alloc": 16.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "U:WorldGen",
+                      "topMs": 4.98
+                    },
+                    {
+                      "s": 2,
+                      "dt": 10.23,
+                      "max": 19.17,
+                      "upd": 1.41,
+                      "draw": 4.32,
+                      "spk25": 0,
+                      "spk16": 5,
+                      "alloc": 15.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 45,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.14
+                    }
+                  ]
+                },
+                {
+                  "id": "proj_barrage",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 16.075,
+                    "fps": 62.21,
+                    "fps1Low": 17.65,
+                    "fps01Low": 17.65,
+                    "p50Ms": 15.606,
+                    "p90Ms": 20.317,
+                    "p95Ms": 22.587,
+                    "p99Ms": 37.649,
+                    "p999Ms": 56.643,
+                    "maxMs": 56.643,
+                    "jitterMs": 6.399,
+                    "spikes16": 51,
+                    "spikes20": 17,
+                    "spikes25": 2,
+                    "spikes33": 2,
+                    "spikes50": 1,
+                    "histogram": [
+                      8,
+                      4,
+                      87,
+                      34,
+                      15,
+                      0,
+                      2
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 14.063,
+                    "updAvgMs": 6.916,
+                    "updMaxMs": 10.278,
+                    "drawAvgMs": 7.147,
+                    "drawMaxMs": 46.218
+                  },
+                  "updatePhases": {
+                    "world": [
+                      6.382,
+                      9.524
+                    ],
+                    "worldGen": [
+                      0.168,
+                      1.118
+                    ],
+                    "players": [
+                      0.803,
+                      1.28
+                    ],
+                    "npcs": [
+                      0.348,
+                      1.29
+                    ],
+                    "gores": [
+                      0.016,
+                      0.04
+                    ],
+                    "projs": [
+                      4.691,
+                      7.364
+                    ],
+                    "items": [
+                      0.021,
+                      0.066
+                    ],
+                    "dusts": [
+                      0.112,
+                      0.177
+                    ],
+                    "other": 0.756
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.118,
+                      0.694,
+                      38
+                    ],
+                    "lightScan": [
+                      0.133,
+                      0.73,
+                      37
+                    ],
+                    "sceneMetrics": [
+                      0.113,
+                      1.898,
+                      37
+                    ],
+                    "renderTiles": [
+                      0.894,
+                      4.598,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.229,
+                      1.248,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.182,
+                      1.19,
+                      37
+                    ],
+                    "renderBg": [
+                      0.043,
+                      0.243,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.118,
+                      0.708,
+                      37
+                    ],
+                    "renderWater": [
+                      0.047,
+                      0.467,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.112,
+                      0.677,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.021,
+                      0.334,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.296,
+                      20.787
+                    ],
+                    "drawProjs": [
+                      1.502,
+                      2.823
+                    ],
+                    "drawDust": [
+                      0.274,
+                      0.586
+                    ],
+                    "drawGore": [
+                      0.274,
+                      39.73
+                    ],
+                    "drawItems": [
+                      0.02,
+                      0.047
+                    ],
+                    "drawUi": [
+                      0.798,
+                      1.621
+                    ],
+                    "drawMap": [
+                      0.072,
+                      0.235
+                    ],
+                    "other": 2.034,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 29.48,
+                    "allocMaxKb": 207.3,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1083.9,
+                    "heapEndMb": 1088.3,
+                    "rssMb": 1924.7,
+                    "peakRssMb": 1924.7
+                  },
+                  "entities": {
+                    "avgNpcs": 8.4,
+                    "maxNpcs": 10,
+                    "avgProjs": 369.3,
+                    "maxProjs": 420,
+                    "avgDust": 787.5,
+                    "maxDust": 808,
+                    "avgGore": 1.8,
+                    "maxGore": 3,
+                    "avgItems": 0.4,
+                    "maxItems": 1
+                  },
+                  "visualHash": "0000000000000000",
+                  "topSpikes": [
+                    {
+                      "f": 90,
+                      "sec": 1,
+                      "dt": 56.64,
+                      "upd": 8.88,
+                      "draw": 10.05,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 17,
+                      "top": "U:Projs",
+                      "topMs": 6.07
+                    },
+                    {
+                      "f": 89,
+                      "sec": 1,
+                      "dt": 37.65,
+                      "upd": 9.54,
+                      "draw": 46.22,
+                      "allocKb": 207.3,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 10,
+                      "top": "D:DrawGore",
+                      "topMs": 39.73
+                    },
+                    {
+                      "f": 128,
+                      "sec": 2,
+                      "dt": 23.98,
+                      "upd": 7.55,
+                      "draw": 5.92,
+                      "allocKb": 24.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 32,
+                      "top": "U:Projs",
+                      "topMs": 5.3
+                    },
+                    {
+                      "f": 110,
+                      "sec": 1,
+                      "dt": 23.87,
+                      "upd": 7.1,
+                      "draw": 8.17,
+                      "allocKb": 15.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 17,
+                      "top": "U:Projs",
+                      "topMs": 4.62
+                    },
+                    {
+                      "f": 67,
+                      "sec": 1,
+                      "dt": 23.82,
+                      "upd": 9.87,
+                      "draw": 6.59,
+                      "allocKb": 63.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 4,
+                      "top": "U:Projs",
+                      "topMs": 6.3
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 15.57,
+                      "max": 23.15,
+                      "upd": 6.94,
+                      "draw": 6.73,
+                      "spk25": 0,
+                      "spk16": 19,
+                      "alloc": 35.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 7.04
+                    },
+                    {
+                      "s": 1,
+                      "dt": 17.19,
+                      "max": 56.64,
+                      "upd": 7.3,
+                      "draw": 7.99,
+                      "spk25": 2,
+                      "spk16": 23,
+                      "alloc": 28.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "D:DrawGore",
+                      "topMs": 39.73
+                    },
+                    {
+                      "s": 2,
+                      "dt": 14.85,
+                      "max": 23.98,
+                      "upd": 6.1,
+                      "draw": 6.29,
+                      "spk25": 0,
+                      "spk16": 9,
+                      "alloc": 18.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 45,
+                      "top": "U:Projs",
+                      "topMs": 5.51
+                    }
+                  ]
+                },
+                {
+                  "id": "worm_boss_cluster",
+                  "suite": "normal",
+                  "warmupFrames": 30,
+                  "measureFrames": 150,
+                  "ticks": 150,
+                  "frametime": {
+                    "avgMs": 17.058,
+                    "fps": 58.62,
+                    "fps1Low": 23.75,
+                    "fps01Low": 23.75,
+                    "p50Ms": 16.17,
+                    "p90Ms": 19.922,
+                    "p95Ms": 22.129,
+                    "p99Ms": 40.357,
+                    "p999Ms": 42.097,
+                    "maxMs": 42.097,
+                    "jitterMs": 6.018,
+                    "spikes16": 65,
+                    "spikes20": 13,
+                    "spikes25": 3,
+                    "spikes33": 3,
+                    "spikes50": 0,
+                    "histogram": [
+                      1,
+                      1,
+                      83,
+                      52,
+                      10,
+                      0,
+                      3
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 15.542,
+                    "updAvgMs": 8.202,
+                    "updMaxMs": 10.715,
+                    "drawAvgMs": 7.34,
+                    "drawMaxMs": 30.752
+                  },
+                  "updatePhases": {
+                    "world": [
+                      7.443,
+                      9.881
+                    ],
+                    "worldGen": [
+                      0.18,
+                      2.326
+                    ],
+                    "players": [
+                      1.048,
+                      3.333
+                    ],
+                    "npcs": [
+                      0.851,
+                      1.505
+                    ],
+                    "gores": [
+                      0.082,
+                      0.129
+                    ],
+                    "projs": [
+                      4.887,
+                      7.194
+                    ],
+                    "items": [
+                      0.056,
+                      0.113
+                    ],
+                    "dusts": [
+                      0.113,
+                      0.208
+                    ],
+                    "other": 0.986
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.114,
+                      0.596,
+                      37
+                    ],
+                    "lightScan": [
+                      0.162,
+                      0.756,
+                      38
+                    ],
+                    "sceneMetrics": [
+                      0.107,
+                      2.073,
+                      38
+                    ],
+                    "renderTiles": [
+                      0.869,
+                      4.794,
+                      37
+                    ],
+                    "renderTiles2": [
+                      0.224,
+                      1.207,
+                      38
+                    ],
+                    "renderWalls": [
+                      0.181,
+                      1.131,
+                      37
+                    ],
+                    "renderBg": [
+                      0.04,
+                      0.288,
+                      38
+                    ],
+                    "renderBlack": [
+                      0.116,
+                      0.617,
+                      37
+                    ],
+                    "renderWater": [
+                      0.047,
+                      0.419,
+                      38
+                    ],
+                    "drawBlack": [
+                      0.11,
+                      0.569,
+                      37
+                    ],
+                    "liquidPrep": [
+                      0.021,
+                      0.299,
+                      38
+                    ],
+                    "drawNpcs": [
+                      0.396,
+                      0.653
+                    ],
+                    "drawProjs": [
+                      1.169,
+                      1.7
+                    ],
+                    "drawDust": [
+                      0.272,
+                      0.698
+                    ],
+                    "drawGore": [
+                      0.346,
+                      23.09
+                    ],
+                    "drawItems": [
+                      0.216,
+                      24.421
+                    ],
+                    "drawUi": [
+                      0.754,
+                      1.266
+                    ],
+                    "drawMap": [
+                      0.076,
+                      0.27
+                    ],
+                    "other": 2.25,
+                    "rtRebuilds": 225
+                  },
+                  "memory": {
+                    "allocKbF": 38.91,
+                    "allocMaxKb": 312.7,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1091.6,
+                    "heapEndMb": 1097.4,
+                    "rssMb": 1934.2,
+                    "peakRssMb": 1934.1
+                  },
+                  "entities": {
+                    "avgNpcs": 110.8,
+                    "maxNpcs": 119,
+                    "avgProjs": 369.0,
+                    "maxProjs": 415,
+                    "avgDust": 783.5,
+                    "maxDust": 802,
+                    "avgGore": 204.3,
+                    "maxGore": 259,
+                    "avgItems": 26.5,
+                    "maxItems": 43
+                  },
+                  "visualHash": "0000000000000000",
+                  "topSpikes": [
+                    {
+                      "f": 148,
+                      "sec": 2,
+                      "dt": 42.1,
+                      "upd": 9.87,
+                      "draw": 5.47,
+                      "allocKb": 36.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 32,
+                      "top": "U:Projs",
+                      "topMs": 5.34
+                    },
+                    {
+                      "f": 40,
+                      "sec": 0,
+                      "dt": 40.36,
+                      "upd": 9.41,
+                      "draw": 5.55,
+                      "allocKb": 39.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 32,
+                      "top": "U:Projs",
+                      "topMs": 5.46
+                    },
+                    {
+                      "f": 4,
+                      "sec": 0,
+                      "dt": 38.83,
+                      "upd": 8.45,
+                      "draw": 4.49,
+                      "allocKb": 24.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 32,
+                      "top": "U:Projs",
+                      "topMs": 5.12
+                    },
+                    {
+                      "f": 31,
+                      "sec": 0,
+                      "dt": 24.45,
+                      "upd": 9.97,
+                      "draw": 6.49,
+                      "allocKb": 135.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 4,
+                      "top": "U:Projs",
+                      "topMs": 5.94
+                    },
+                    {
+                      "f": 59,
+                      "sec": 0,
+                      "dt": 23.21,
+                      "upd": 10.53,
+                      "draw": 6.33,
+                      "allocKb": 79.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 4,
+                      "top": "U:Projs",
+                      "topMs": 6.7
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 17.44,
+                      "max": 40.36,
+                      "upd": 8.23,
+                      "draw": 7.6,
+                      "spk25": 2,
+                      "spk16": 25,
+                      "alloc": 49.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "D:DrawGore",
+                      "topMs": 23.09
+                    },
+                    {
+                      "s": 1,
+                      "dt": 16.64,
+                      "max": 22.44,
+                      "upd": 8.26,
+                      "draw": 6.86,
+                      "spk25": 0,
+                      "spk16": 27,
+                      "alloc": 32.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 7.19
+                    },
+                    {
+                      "s": 2,
+                      "dt": 17.12,
+                      "max": 42.1,
+                      "upd": 8.03,
+                      "draw": 7.77,
+                      "spk25": 1,
+                      "spk16": 13,
+                      "alloc": 32.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 364,
+                      "rt": 45,
+                      "top": "D:DrawItems",
+                      "topMs": 24.42
+                    }
+                  ]
+                }
+              ]
+            },
+            "journey": {
+              "timestamp": "2026-12-31T19:29:24.5148286-03:00",
+              "scenarios": [
+                {
+                  "id": "jungle_to_hell_descent",
+                  "suite": "journey",
+                  "warmupFrames": 90,
+                  "measureFrames": 900,
+                  "ticks": 900,
+                  "frametime": {
+                    "avgMs": 11.577,
+                    "fps": 86.38,
+                    "fps1Low": 26.56,
+                    "fps01Low": 17.16,
+                    "p50Ms": 10.614,
+                    "p90Ms": 17.97,
+                    "p95Ms": 19.882,
+                    "p99Ms": 29.631,
+                    "p999Ms": 58.287,
+                    "maxMs": 58.287,
+                    "jitterMs": 7.308,
+                    "spikes16": 142,
+                    "spikes20": 44,
+                    "spikes25": 13,
+                    "spikes33": 5,
+                    "spikes50": 1,
+                    "histogram": [
+                      250,
+                      326,
+                      182,
+                      98,
+                      31,
+                      8,
+                      5
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 9.001,
+                    "updAvgMs": 1.878,
+                    "updMaxMs": 49.938,
+                    "drawAvgMs": 7.123,
+                    "drawMaxMs": 42.99
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.518,
+                      49.531
+                    ],
+                    "worldGen": [
+                      0.587,
+                      3.318
+                    ],
+                    "players": [
+                      0.532,
+                      1.249
+                    ],
+                    "npcs": [
+                      0.158,
+                      47.772
+                    ],
+                    "gores": [
+                      0.008,
+                      0.087
+                    ],
+                    "projs": [
+                      0.064,
+                      0.246
+                    ],
+                    "items": [
+                      0.013,
+                      0.09
+                    ],
+                    "dusts": [
+                      0.033,
+                      0.159
+                    ],
+                    "other": 0.481
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.12,
+                      0.74,
+                      225
+                    ],
+                    "lightScan": [
+                      0.126,
+                      1.494,
+                      225
+                    ],
+                    "sceneMetrics": [
+                      0.556,
+                      4.204,
+                      225
+                    ],
+                    "renderTiles": [
+                      1.542,
+                      17.075,
+                      225
+                    ],
+                    "renderTiles2": [
+                      0.221,
+                      19.819,
+                      225
+                    ],
+                    "renderWalls": [
+                      0.306,
+                      26.212,
+                      225
+                    ],
+                    "renderBg": [
+                      0.724,
+                      14.776,
+                      225
+                    ],
+                    "renderBlack": [
+                      0.024,
+                      1.277,
+                      225
+                    ],
+                    "renderWater": [
+                      0.503,
+                      3.913,
+                      225
+                    ],
+                    "drawBlack": [
+                      0.021,
+                      1.189,
+                      225
+                    ],
+                    "liquidPrep": [
+                      0.318,
+                      2.252,
+                      225
+                    ],
+                    "drawNpcs": [
+                      0.096,
+                      24.477
+                    ],
+                    "drawProjs": [
+                      0.024,
+                      0.11
+                    ],
+                    "drawDust": [
+                      0.06,
+                      0.343
+                    ],
+                    "drawGore": [
+                      0.004,
+                      0.014
+                    ],
+                    "drawItems": [
+                      0.04,
+                      18.193
+                    ],
+                    "drawUi": [
+                      0.868,
+                      2.72
+                    ],
+                    "drawMap": [
+                      0.127,
+                      0.328
+                    ],
+                    "other": 1.783,
+                    "rtRebuilds": 1350
+                  },
+                  "memory": {
+                    "allocKbF": 30.35,
+                    "allocMaxKb": 11080.1,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1143.3,
+                    "heapEndMb": 1170.1,
+                    "rssMb": 1962.4,
+                    "peakRssMb": 1971.5
+                  },
+                  "entities": {
+                    "avgNpcs": 0.6,
+                    "maxNpcs": 2,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 24.3,
+                    "maxDust": 182,
+                    "avgGore": 1.4,
+                    "maxGore": 5,
+                    "avgItems": 0.8,
+                    "maxItems": 2
+                  },
+                  "visualHash": "0000000000000000",
+                  "topSpikes": [
+                    {
+                      "f": 181,
+                      "sec": 3,
+                      "dt": 58.29,
+                      "upd": 49.94,
+                      "draw": 7.93,
+                      "allocKb": 63.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4758,
+                      "y": 697,
+                      "rt": 10,
+                      "top": "U:NPCs",
+                      "topMs": 47.77
+                    },
+                    {
+                      "f": 726,
+                      "sec": 12,
+                      "dt": 46.48,
+                      "upd": 2.6,
+                      "draw": 12.65,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4808,
+                      "y": 1448,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 7.13
+                    },
+                    {
+                      "f": 171,
+                      "sec": 2,
+                      "dt": 40.2,
+                      "upd": 2.47,
+                      "draw": 3.4,
+                      "allocKb": 12.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4756,
+                      "y": 683,
+                      "rt": 4,
+                      "top": "D:DrawUI",
+                      "topMs": 0.95
+                    },
+                    {
+                      "f": 788,
+                      "sec": 13,
+                      "dt": 34.91,
+                      "upd": 3.7,
+                      "draw": 7.92,
+                      "allocKb": 16.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4781,
+                      "y": 1533,
+                      "rt": 32,
+                      "top": "D:RenderWater",
+                      "topMs": 2.42
+                    },
+                    {
+                      "f": 58,
+                      "sec": 0,
+                      "dt": 34.51,
+                      "upd": 3.95,
+                      "draw": 10.81,
+                      "allocKb": 12.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4808,
+                      "y": 528,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.21
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 12.81,
+                      "max": 34.51,
+                      "upd": 2.19,
+                      "draw": 6.67,
+                      "spk25": 2,
+                      "spk16": 16,
+                      "alloc": 23.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4808,
+                      "y": 528,
+                      "rt": 90,
+                      "top": "D:RenderTiles2",
+                      "topMs": 19.82
+                    },
+                    {
+                      "s": 1,
+                      "dt": 9.0,
+                      "max": 14.86,
+                      "upd": 1.29,
+                      "draw": 4.96,
+                      "spk25": 0,
+                      "spk16": 0,
+                      "alloc": 10.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4796,
+                      "y": 575,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 3.31
+                    },
+                    {
+                      "s": 2,
+                      "dt": 10.96,
+                      "max": 40.2,
+                      "upd": 1.58,
+                      "draw": 6.93,
+                      "spk25": 1,
+                      "spk16": 5,
+                      "alloc": 17.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4756,
+                      "y": 683,
+                      "rt": 90,
+                      "top": "D:DrawNPCs",
+                      "topMs": 24.48
+                    },
+                    {
+                      "s": 3,
+                      "dt": 13.83,
+                      "max": 58.29,
+                      "upd": 2.92,
+                      "draw": 8.77,
+                      "spk25": 1,
+                      "spk16": 17,
+                      "alloc": 12.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4758,
+                      "y": 697,
+                      "rt": 90,
+                      "top": "U:NPCs",
+                      "topMs": 47.77
+                    },
+                    {
+                      "s": 4,
+                      "dt": 11.34,
+                      "max": 19.72,
+                      "upd": 1.71,
+                      "draw": 7.4,
+                      "spk25": 0,
+                      "spk16": 9,
+                      "alloc": 11.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4795,
+                      "y": 782,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 7.82
+                    },
+                    {
+                      "s": 5,
+                      "dt": 10.77,
+                      "max": 20.36,
+                      "upd": 1.56,
+                      "draw": 7.44,
+                      "spk25": 0,
+                      "spk16": 8,
+                      "alloc": 17.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4799,
+                      "y": 876,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 8.37
+                    },
+                    {
+                      "s": 6,
+                      "dt": 12.15,
+                      "max": 21.97,
+                      "upd": 1.87,
+                      "draw": 8.07,
+                      "spk25": 0,
+                      "spk16": 15,
+                      "alloc": 11.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4758,
+                      "y": 970,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 10.59
+                    },
+                    {
+                      "s": 7,
+                      "dt": 11.38,
+                      "max": 27.27,
+                      "upd": 1.86,
+                      "draw": 7.16,
+                      "spk25": 1,
+                      "spk16": 6,
+                      "alloc": 13.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4797,
+                      "y": 1098,
+                      "rt": 90,
+                      "top": "D:DrawItems",
+                      "topMs": 18.19
+                    },
+                    {
+                      "s": 8,
+                      "dt": 9.84,
+                      "max": 32.74,
+                      "upd": 1.63,
+                      "draw": 5.76,
+                      "spk25": 1,
+                      "spk16": 5,
+                      "alloc": 12.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4807,
+                      "y": 1127,
+                      "rt": 90,
+                      "top": "D:DrawNPCs",
+                      "topMs": 21.88
+                    },
+                    {
+                      "s": 9,
+                      "dt": 8.35,
+                      "max": 11.93,
+                      "upd": 1.41,
+                      "draw": 4.53,
+                      "spk25": 0,
+                      "spk16": 0,
+                      "alloc": 10.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4766,
+                      "y": 1253,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 2.56
+                    },
+                    {
+                      "s": 10,
+                      "dt": 9.49,
+                      "max": 16.17,
+                      "upd": 1.47,
+                      "draw": 5.58,
+                      "spk25": 0,
+                      "spk16": 0,
+                      "alloc": 13.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4763,
+                      "y": 1335,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.35
+                    },
+                    {
+                      "s": 11,
+                      "dt": 11.9,
+                      "max": 31.59,
+                      "upd": 1.9,
+                      "draw": 7.85,
+                      "spk25": 1,
+                      "spk16": 7,
+                      "alloc": 20.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4803,
+                      "y": 1423,
+                      "rt": 90,
+                      "top": "D:RenderWalls",
+                      "topMs": 22.9
+                    },
+                    {
+                      "s": 12,
+                      "dt": 13.17,
+                      "max": 46.48,
+                      "upd": 2.11,
+                      "draw": 9.09,
+                      "spk25": 2,
+                      "spk16": 12,
+                      "alloc": 58.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4808,
+                      "y": 1448,
+                      "rt": 90,
+                      "top": "D:DrawNPCs",
+                      "topMs": 19.84
+                    },
+                    {
+                      "s": 13,
+                      "dt": 13.69,
+                      "max": 34.91,
+                      "upd": 2.22,
+                      "draw": 8.38,
+                      "spk25": 1,
+                      "spk16": 19,
+                      "alloc": 21.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4781,
+                      "y": 1533,
+                      "rt": 90,
+                      "top": "D:RenderWalls",
+                      "topMs": 26.21
+                    },
+                    {
+                      "s": 14,
+                      "dt": 14.98,
+                      "max": 29.63,
+                      "upd": 2.44,
+                      "draw": 8.27,
+                      "spk25": 3,
+                      "spk16": 23,
+                      "alloc": 200.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4771,
+                      "y": 1663,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 17.08
+                    }
+                  ]
+                },
+                {
+                  "id": "surface_flight_sweep",
+                  "suite": "journey",
+                  "warmupFrames": 90,
+                  "measureFrames": 900,
+                  "ticks": 900,
+                  "frametime": {
+                    "avgMs": 10.707,
+                    "fps": 93.4,
+                    "fps1Low": 23.31,
+                    "fps01Low": 10.34,
+                    "p50Ms": 10.44,
+                    "p90Ms": 15.793,
+                    "p95Ms": 17.082,
+                    "p99Ms": 20.612,
+                    "p999Ms": 96.673,
+                    "maxMs": 96.673,
+                    "jitterMs": 7.915,
+                    "spikes16": 55,
+                    "spikes20": 13,
+                    "spikes25": 7,
+                    "spikes33": 7,
+                    "spikes50": 2,
+                    "histogram": [
+                      279,
+                      333,
+                      233,
+                      42,
+                      6,
+                      0,
+                      7
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 7.036,
+                    "updAvgMs": 1.631,
+                    "updMaxMs": 5.021,
+                    "drawAvgMs": 5.405,
+                    "drawMaxMs": 93.329
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.294,
+                      4.575
+                    ],
+                    "worldGen": [
+                      0.486,
+                      2.468
+                    ],
+                    "players": [
+                      0.481,
+                      1.456
+                    ],
+                    "npcs": [
+                      0.094,
+                      2.851
+                    ],
+                    "gores": [
+                      0.005,
+                      0.021
+                    ],
+                    "projs": [
+                      0.061,
+                      0.276
+                    ],
+                    "items": [
+                      0.006,
+                      0.027
+                    ],
+                    "dusts": [
+                      0.028,
+                      0.195
+                    ],
+                    "other": 0.47
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.126,
+                      0.746,
+                      225
+                    ],
+                    "lightScan": [
+                      0.134,
+                      0.772,
+                      225
+                    ],
+                    "sceneMetrics": [
+                      0.488,
+                      3.048,
+                      225
+                    ],
+                    "renderTiles": [
+                      1.237,
+                      10.317,
+                      225
+                    ],
+                    "renderTiles2": [
+                      0.153,
+                      1.333,
+                      225
+                    ],
+                    "renderWalls": [
+                      0.321,
+                      3.058,
+                      225
+                    ],
+                    "renderBg": [
+                      0.117,
+                      3.417,
+                      225
+                    ],
+                    "renderBlack": [
+                      0.179,
+                      1.428,
+                      225
+                    ],
+                    "renderWater": [
+                      0.335,
+                      2.997,
+                      225
+                    ],
+                    "drawBlack": [
+                      0.152,
+                      1.251,
+                      225
+                    ],
+                    "liquidPrep": [
+                      0.262,
+                      1.807,
+                      225
+                    ],
+                    "drawNpcs": [
+                      0.035,
+                      20.99
+                    ],
+                    "drawProjs": [
+                      0.026,
+                      0.076
+                    ],
+                    "drawDust": [
+                      0.044,
+                      0.102
+                    ],
+                    "drawGore": [
+                      0.004,
+                      0.032
+                    ],
+                    "drawItems": [
+                      0.009,
+                      0.122
+                    ],
+                    "drawUi": [
+                      0.687,
+                      1.229
+                    ],
+                    "drawMap": [
+                      0.163,
+                      0.467
+                    ],
+                    "other": 1.346,
+                    "rtRebuilds": 1350
+                  },
+                  "memory": {
+                    "allocKbF": 25.06,
+                    "allocMaxKb": 6482.1,
+                    "gc0": 1,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1203.5,
+                    "heapEndMb": 1149.5,
+                    "rssMb": 1952.6,
+                    "peakRssMb": 1971.2
+                  },
+                  "entities": {
+                    "avgNpcs": 0.6,
+                    "maxNpcs": 6,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 3.1,
+                    "maxDust": 52,
+                    "avgGore": 0.1,
+                    "maxGore": 1,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "0000000000000000",
+                  "topSpikes": [
+                    {
+                      "f": 534,
+                      "sec": 8,
+                      "dt": 96.67,
+                      "upd": 2.42,
+                      "draw": 10.17,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3448,
+                      "y": 430,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.89
+                    },
+                    {
+                      "f": 43,
+                      "sec": 0,
+                      "dt": 51.81,
+                      "upd": 2.43,
+                      "draw": 3.8,
+                      "allocKb": 6.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 2028,
+                      "y": 409,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 1.22
+                    },
+                    {
+                      "f": 802,
+                      "sec": 13,
+                      "dt": 46.14,
+                      "upd": 3.32,
+                      "draw": 15.54,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4223,
+                      "y": 411,
+                      "rt": 17,
+                      "top": "D:RenderTiles",
+                      "topMs": 10.32
+                    },
+                    {
+                      "f": 15,
+                      "sec": 0,
+                      "dt": 39.76,
+                      "upd": 3.1,
+                      "draw": 4.54,
+                      "allocKb": 24.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 1947,
+                      "y": 391,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 1.37
+                    },
+                    {
+                      "f": 103,
+                      "sec": 1,
+                      "dt": 36.38,
+                      "upd": 3.92,
+                      "draw": 5.36,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 2202,
+                      "y": 426,
+                      "rt": 4,
+                      "top": "D:RenderWalls",
+                      "topMs": 1.56
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 11.48,
+                      "max": 51.81,
+                      "upd": 1.71,
+                      "draw": 6.17,
+                      "spk25": 2,
+                      "spk16": 4,
+                      "alloc": 19.6,
+                      "gc0": 1,
+                      "gc1": 0,
+                      "x": 2028,
+                      "y": 409,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 7.73
+                    },
+                    {
+                      "s": 1,
+                      "dt": 10.33,
+                      "max": 36.38,
+                      "upd": 1.57,
+                      "draw": 5.24,
+                      "spk25": 1,
+                      "spk16": 3,
+                      "alloc": 13.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 2202,
+                      "y": 426,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.27
+                    },
+                    {
+                      "s": 2,
+                      "dt": 10.3,
+                      "max": 17.05,
+                      "upd": 1.6,
+                      "draw": 4.98,
+                      "spk25": 0,
+                      "spk16": 1,
+                      "alloc": 12.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 2274,
+                      "y": 396,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.81
+                    },
+                    {
+                      "s": 3,
+                      "dt": 10.02,
+                      "max": 18.55,
+                      "upd": 1.48,
+                      "draw": 4.81,
+                      "spk25": 0,
+                      "spk16": 2,
+                      "alloc": 11.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 2430,
+                      "y": 393,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.47
+                    },
+                    {
+                      "s": 4,
+                      "dt": 10.78,
+                      "max": 20.61,
+                      "upd": 1.68,
+                      "draw": 5.09,
+                      "spk25": 0,
+                      "spk16": 5,
+                      "alloc": 12.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 2690,
+                      "y": 428,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.47
+                    },
+                    {
+                      "s": 5,
+                      "dt": 9.9,
+                      "max": 23.42,
+                      "upd": 1.42,
+                      "draw": 4.91,
+                      "spk25": 0,
+                      "spk16": 1,
+                      "alloc": 19.3,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 2849,
+                      "y": 403,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.9
+                    },
+                    {
+                      "s": 6,
+                      "dt": 10.55,
+                      "max": 18.6,
+                      "upd": 1.55,
+                      "draw": 5.27,
+                      "spk25": 0,
+                      "spk16": 1,
+                      "alloc": 26.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3080,
+                      "y": 378,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.91
+                    },
+                    {
+                      "s": 7,
+                      "dt": 11.02,
+                      "max": 35.41,
+                      "upd": 1.82,
+                      "draw": 5.35,
+                      "spk25": 1,
+                      "spk16": 1,
+                      "alloc": 14.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3220,
+                      "y": 370,
+                      "rt": 90,
+                      "top": "D:DrawNPCs",
+                      "topMs": 20.99
+                    },
+                    {
+                      "s": 8,
+                      "dt": 12.13,
+                      "max": 96.67,
+                      "upd": 1.7,
+                      "draw": 6.91,
+                      "spk25": 1,
+                      "spk16": 2,
+                      "alloc": 119.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3448,
+                      "y": 430,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.51
+                    },
+                    {
+                      "s": 9,
+                      "dt": 11.41,
+                      "max": 18.83,
+                      "upd": 1.8,
+                      "draw": 5.92,
+                      "spk25": 0,
+                      "spk16": 10,
+                      "alloc": 12.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3506,
+                      "y": 420,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.02
+                    },
+                    {
+                      "s": 10,
+                      "dt": 9.43,
+                      "max": 15.69,
+                      "upd": 1.44,
+                      "draw": 4.99,
+                      "spk25": 0,
+                      "spk16": 0,
+                      "alloc": 11.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3732,
+                      "y": 457,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.38
+                    },
+                    {
+                      "s": 11,
+                      "dt": 9.73,
+                      "max": 17.38,
+                      "upd": 1.56,
+                      "draw": 4.47,
+                      "spk25": 0,
+                      "spk16": 1,
+                      "alloc": 11.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3916,
+                      "y": 419,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.98
+                    },
+                    {
+                      "s": 12,
+                      "dt": 9.51,
+                      "max": 16.67,
+                      "upd": 1.46,
+                      "draw": 4.8,
+                      "spk25": 0,
+                      "spk16": 1,
+                      "alloc": 11.5,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4111,
+                      "y": 410,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 8.5
+                    },
+                    {
+                      "s": 13,
+                      "dt": 12.46,
+                      "max": 46.14,
+                      "upd": 1.89,
+                      "draw": 6.63,
+                      "spk25": 1,
+                      "spk16": 17,
+                      "alloc": 66.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4223,
+                      "y": 411,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 10.32
+                    },
+                    {
+                      "s": 14,
+                      "dt": 11.54,
+                      "max": 35.95,
+                      "upd": 1.78,
+                      "draw": 5.54,
+                      "spk25": 1,
+                      "spk16": 6,
+                      "alloc": 14.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4435,
+                      "y": 423,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.14
+                    }
+                  ]
+                },
+                {
+                  "id": "mobile_boss_arena",
+                  "suite": "journey",
+                  "warmupFrames": 90,
+                  "measureFrames": 900,
+                  "ticks": 900,
+                  "frametime": {
+                    "avgMs": 14.669,
+                    "fps": 68.17,
+                    "fps1Low": 38.66,
+                    "fps01Low": 31.56,
+                    "p50Ms": 14.633,
+                    "p90Ms": 19.853,
+                    "p95Ms": 22.219,
+                    "p99Ms": 24.245,
+                    "p999Ms": 31.69,
+                    "maxMs": 31.69,
+                    "jitterMs": 6.361,
+                    "spikes16": 248,
+                    "spikes20": 85,
+                    "spikes25": 4,
+                    "spikes33": 0,
+                    "spikes50": 0,
+                    "histogram": [
+                      68,
+                      128,
+                      456,
+                      163,
+                      81,
+                      4,
+                      0
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 11.864,
+                    "updAvgMs": 5.574,
+                    "updMaxMs": 10.361,
+                    "drawAvgMs": 6.291,
+                    "drawMaxMs": 24.431
+                  },
+                  "updatePhases": {
+                    "world": [
+                      5.109,
+                      9.603
+                    ],
+                    "worldGen": [
+                      0.146,
+                      1.135
+                    ],
+                    "players": [
+                      0.462,
+                      3.589
+                    ],
+                    "npcs": [
+                      0.291,
+                      1.001
+                    ],
+                    "gores": [
+                      0.023,
+                      0.074
+                    ],
+                    "projs": [
+                      3.824,
+                      8.168
+                    ],
+                    "items": [
+                      0.027,
+                      0.066
+                    ],
+                    "dusts": [
+                      0.101,
+                      0.257
+                    ],
+                    "other": 0.698
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.12,
+                      0.862,
+                      225
+                    ],
+                    "lightScan": [
+                      0.137,
+                      0.784,
+                      225
+                    ],
+                    "sceneMetrics": [
+                      0.123,
+                      2.156,
+                      225
+                    ],
+                    "renderTiles": [
+                      0.859,
+                      5.61,
+                      225
+                    ],
+                    "renderTiles2": [
+                      0.201,
+                      1.451,
+                      225
+                    ],
+                    "renderWalls": [
+                      0.171,
+                      1.203,
+                      225
+                    ],
+                    "renderBg": [
+                      0.041,
+                      0.362,
+                      225
+                    ],
+                    "renderBlack": [
+                      0.118,
+                      0.798,
+                      225
+                    ],
+                    "renderWater": [
+                      0.087,
+                      0.557,
+                      225
+                    ],
+                    "drawBlack": [
+                      0.106,
+                      0.703,
+                      225
+                    ],
+                    "liquidPrep": [
+                      0.062,
+                      0.441,
+                      225
+                    ],
+                    "drawNpcs": [
+                      0.135,
+                      0.658
+                    ],
+                    "drawProjs": [
+                      1.139,
+                      18.876
+                    ],
+                    "drawDust": [
+                      0.265,
+                      0.578
+                    ],
+                    "drawGore": [
+                      0.011,
+                      0.028
+                    ],
+                    "drawItems": [
+                      0.03,
+                      2.7
+                    ],
+                    "drawUi": [
+                      0.832,
+                      1.537
+                    ],
+                    "drawMap": [
+                      0.125,
+                      0.324
+                    ],
+                    "other": 1.896,
+                    "rtRebuilds": 1350
+                  },
+                  "memory": {
+                    "allocKbF": 46.86,
+                    "allocMaxKb": 7004.1,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1157.9,
+                    "heapEndMb": 1199.3,
+                    "rssMb": 1964.9,
+                    "peakRssMb": 1964.9
+                  },
+                  "entities": {
+                    "avgNpcs": 9.0,
+                    "maxNpcs": 11,
+                    "avgProjs": 400.6,
+                    "maxProjs": 421,
+                    "avgDust": 783.0,
+                    "maxDust": 874,
+                    "avgGore": 9.6,
+                    "maxGore": 24,
+                    "avgItems": 3.4,
+                    "maxItems": 6
+                  },
+                  "visualHash": "0000000000000000",
+                  "topSpikes": [
+                    {
+                      "f": 152,
+                      "sec": 2,
+                      "dt": 31.69,
+                      "upd": 6.16,
+                      "draw": 4.77,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3157,
+                      "y": 368,
+                      "rt": 32,
+                      "top": "U:Projs",
+                      "topMs": 4.27
+                    },
+                    {
+                      "f": 212,
+                      "sec": 3,
+                      "dt": 27.52,
+                      "upd": 8.52,
+                      "draw": 6.11,
+                      "allocKb": 32.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3186,
+                      "y": 347,
+                      "rt": 32,
+                      "top": "U:Projs",
+                      "topMs": 5.16
+                    },
+                    {
+                      "f": 115,
+                      "sec": 1,
+                      "dt": 25.2,
+                      "upd": 8.2,
+                      "draw": 5.62,
+                      "allocKb": 145.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3200,
+                      "y": 359,
+                      "rt": 4,
+                      "top": "U:Projs",
+                      "topMs": 5.23
+                    },
+                    {
+                      "f": 124,
+                      "sec": 2,
+                      "dt": 25.15,
+                      "upd": 5.8,
+                      "draw": 4.58,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3187,
+                      "y": 365,
+                      "rt": 32,
+                      "top": "U:Projs",
+                      "topMs": 4.12
+                    },
+                    {
+                      "f": 43,
+                      "sec": 0,
+                      "dt": 24.94,
+                      "upd": 7.84,
+                      "draw": 7.05,
+                      "allocKb": 80.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3253,
+                      "y": 366,
+                      "rt": 4,
+                      "top": "U:Projs",
+                      "topMs": 5.39
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 15.28,
+                      "max": 24.94,
+                      "upd": 6.2,
+                      "draw": 6.29,
+                      "spk25": 0,
+                      "spk16": 18,
+                      "alloc": 31.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3253,
+                      "y": 366,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 6.42
+                    },
+                    {
+                      "s": 1,
+                      "dt": 15.2,
+                      "max": 25.2,
+                      "upd": 6.11,
+                      "draw": 6.2,
+                      "spk25": 1,
+                      "spk16": 19,
+                      "alloc": 26.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3200,
+                      "y": 359,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 6.07
+                    },
+                    {
+                      "s": 2,
+                      "dt": 15.46,
+                      "max": 31.69,
+                      "upd": 6.26,
+                      "draw": 6.52,
+                      "spk25": 2,
+                      "spk16": 16,
+                      "alloc": 153.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3157,
+                      "y": 368,
+                      "rt": 90,
+                      "top": "D:DrawProjs",
+                      "topMs": 18.88
+                    },
+                    {
+                      "s": 3,
+                      "dt": 14.81,
+                      "max": 27.52,
+                      "upd": 5.73,
+                      "draw": 6.26,
+                      "spk25": 1,
+                      "spk16": 19,
+                      "alloc": 41.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3186,
+                      "y": 347,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 5.39
+                    },
+                    {
+                      "s": 4,
+                      "dt": 14.93,
+                      "max": 24.78,
+                      "upd": 5.72,
+                      "draw": 6.4,
+                      "spk25": 0,
+                      "spk16": 16,
+                      "alloc": 63.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3255,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 5.55
+                    },
+                    {
+                      "s": 5,
+                      "dt": 15.69,
+                      "max": 24.24,
+                      "upd": 6.21,
+                      "draw": 6.62,
+                      "spk25": 0,
+                      "spk16": 25,
+                      "alloc": 60.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3231,
+                      "y": 343,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 6.43
+                    },
+                    {
+                      "s": 6,
+                      "dt": 15.74,
+                      "max": 24.17,
+                      "upd": 6.28,
+                      "draw": 6.57,
+                      "spk25": 0,
+                      "spk16": 21,
+                      "alloc": 48.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3161,
+                      "y": 342,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 5.7
+                    },
+                    {
+                      "s": 7,
+                      "dt": 14.94,
+                      "max": 24.48,
+                      "upd": 5.89,
+                      "draw": 6.39,
+                      "spk25": 0,
+                      "spk16": 21,
+                      "alloc": 108.2,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3234,
+                      "y": 370,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 8.17
+                    },
+                    {
+                      "s": 8,
+                      "dt": 14.73,
+                      "max": 24.82,
+                      "upd": 5.62,
+                      "draw": 6.23,
+                      "spk25": 0,
+                      "spk16": 16,
+                      "alloc": 24.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3254,
+                      "y": 365,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 6.1
+                    },
+                    {
+                      "s": 9,
+                      "dt": 14.03,
+                      "max": 23.4,
+                      "upd": 5.06,
+                      "draw": 6.26,
+                      "spk25": 0,
+                      "spk16": 13,
+                      "alloc": 24.3,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3159,
+                      "y": 369,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 6.33
+                    },
+                    {
+                      "s": 10,
+                      "dt": 14.02,
+                      "max": 21.86,
+                      "upd": 5.11,
+                      "draw": 6.32,
+                      "spk25": 0,
+                      "spk16": 14,
+                      "alloc": 21.5,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3152,
+                      "y": 359,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 6.63
+                    },
+                    {
+                      "s": 11,
+                      "dt": 13.74,
+                      "max": 22.46,
+                      "upd": 4.71,
+                      "draw": 6.23,
+                      "spk25": 0,
+                      "spk16": 13,
+                      "alloc": 27.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3248,
+                      "y": 370,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 5.14
+                    },
+                    {
+                      "s": 12,
+                      "dt": 13.72,
+                      "max": 23.08,
+                      "upd": 4.9,
+                      "draw": 5.97,
+                      "spk25": 0,
+                      "spk16": 10,
+                      "alloc": 21.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3243,
+                      "y": 341,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 5.48
+                    },
+                    {
+                      "s": 13,
+                      "dt": 14.04,
+                      "max": 23.96,
+                      "upd": 4.83,
+                      "draw": 6.16,
+                      "spk25": 0,
+                      "spk16": 15,
+                      "alloc": 26.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3191,
+                      "y": 364,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 5.16
+                    },
+                    {
+                      "s": 14,
+                      "dt": 13.69,
+                      "max": 23.68,
+                      "upd": 4.97,
+                      "draw": 5.95,
+                      "spk25": 0,
+                      "spk16": 12,
+                      "alloc": 21.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3165,
+                      "y": 341,
+                      "rt": 90,
+                      "top": "U:Projs",
+                      "topMs": 6.18
+                    }
+                  ]
+                },
+                {
+                  "id": "biome_grand_tour",
+                  "suite": "journey",
+                  "warmupFrames": 90,
+                  "measureFrames": 900,
+                  "ticks": 900,
+                  "frametime": {
+                    "avgMs": 15.167,
+                    "fps": 65.93,
+                    "fps1Low": 15.12,
+                    "fps01Low": 9.4,
+                    "p50Ms": 14.083,
+                    "p90Ms": 20.208,
+                    "p95Ms": 26.274,
+                    "p99Ms": 53.907,
+                    "p999Ms": 106.382,
+                    "maxMs": 106.382,
+                    "jitterMs": 10.522,
+                    "spikes16": 266,
+                    "spikes20": 94,
+                    "spikes25": 49,
+                    "spikes33": 33,
+                    "spikes50": 14,
+                    "histogram": [
+                      97,
+                      228,
+                      309,
+                      172,
+                      45,
+                      16,
+                      33
+                    ]
+                  },
+                  "work": {
+                    "totalMs": 12.509,
+                    "updAvgMs": 2.202,
+                    "updMaxMs": 6.044,
+                    "drawAvgMs": 10.307,
+                    "drawMaxMs": 102.543
+                  },
+                  "updatePhases": {
+                    "world": [
+                      1.734,
+                      4.854
+                    ],
+                    "worldGen": [
+                      0.727,
+                      2.96
+                    ],
+                    "players": [
+                      0.626,
+                      2.158
+                    ],
+                    "npcs": [
+                      0.098,
+                      1.109
+                    ],
+                    "gores": [
+                      0.009,
+                      0.093
+                    ],
+                    "projs": [
+                      0.081,
+                      0.271
+                    ],
+                    "items": [
+                      0.009,
+                      0.046
+                    ],
+                    "dusts": [
+                      0.041,
+                      0.195
+                    ],
+                    "other": 0.611
+                  },
+                  "drawPhases": {
+                    "lightBlur": [
+                      0.121,
+                      0.768,
+                      226
+                    ],
+                    "lightScan": [
+                      0.124,
+                      0.814,
+                      225
+                    ],
+                    "sceneMetrics": [
+                      0.512,
+                      3.362,
+                      226
+                    ],
+                    "renderTiles": [
+                      2.982,
+                      56.184,
+                      495
+                    ],
+                    "renderTiles2": [
+                      0.824,
+                      88.153,
+                      496
+                    ],
+                    "renderWalls": [
+                      0.488,
+                      30.481,
+                      495
+                    ],
+                    "renderBg": [
+                      1.044,
+                      27.494,
+                      496
+                    ],
+                    "renderBlack": [
+                      0.141,
+                      1.348,
+                      495
+                    ],
+                    "renderWater": [
+                      0.845,
+                      3.324,
+                      497
+                    ],
+                    "drawBlack": [
+                      0.122,
+                      1.185,
+                      495
+                    ],
+                    "liquidPrep": [
+                      0.593,
+                      2.105,
+                      497
+                    ],
+                    "drawNpcs": [
+                      0.064,
+                      21.968
+                    ],
+                    "drawProjs": [
+                      0.034,
+                      0.185
+                    ],
+                    "drawDust": [
+                      0.055,
+                      0.231
+                    ],
+                    "drawGore": [
+                      0.005,
+                      0.016
+                    ],
+                    "drawItems": [
+                      0.013,
+                      0.04
+                    ],
+                    "drawUi": [
+                      1.06,
+                      1.821
+                    ],
+                    "drawMap": [
+                      0.182,
+                      0.356
+                    ],
+                    "other": 1.814,
+                    "rtRebuilds": 2974
+                  },
+                  "memory": {
+                    "allocKbF": 32.01,
+                    "allocMaxKb": 7547.2,
+                    "gc0": 0,
+                    "gc1": 0,
+                    "gc2": 0,
+                    "heapStartMb": 1209.3,
+                    "heapEndMb": 1237.6,
+                    "rssMb": 1985.5,
+                    "peakRssMb": 1985.5
+                  },
+                  "entities": {
+                    "avgNpcs": 0.2,
+                    "maxNpcs": 2,
+                    "avgProjs": 0.0,
+                    "maxProjs": 0,
+                    "avgDust": 7.3,
+                    "maxDust": 96,
+                    "avgGore": 0.5,
+                    "maxGore": 5,
+                    "avgItems": 0.0,
+                    "maxItems": 0
+                  },
+                  "visualHash": "0000000000000000",
+                  "topSpikes": [
+                    {
+                      "f": 878,
+                      "sec": 14,
+                      "dt": 106.38,
+                      "upd": 2.8,
+                      "draw": 18.38,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 533,
+                      "y": 491,
+                      "rt": 63,
+                      "top": "D:RenderTiles",
+                      "topMs": 7.18
+                    },
+                    {
+                      "f": 636,
+                      "sec": 10,
+                      "dt": 72.27,
+                      "upd": 2.11,
+                      "draw": 10.5,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1251,
+                      "rt": 42,
+                      "top": "D:RenderBg",
+                      "topMs": 3.44
+                    },
+                    {
+                      "f": 883,
+                      "sec": 14,
+                      "dt": 70.63,
+                      "upd": 3.39,
+                      "draw": 11.92,
+                      "allocKb": 23.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 449,
+                      "y": 454,
+                      "rt": 63,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.34
+                    },
+                    {
+                      "f": 836,
+                      "sec": 13,
+                      "dt": 65.47,
+                      "upd": 2.24,
+                      "draw": 19.24,
+                      "allocKb": 8.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 1240,
+                      "y": 806,
+                      "rt": 63,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.99
+                    },
+                    {
+                      "f": 818,
+                      "sec": 13,
+                      "dt": 58.38,
+                      "upd": 3.06,
+                      "draw": 15.33,
+                      "allocKb": 16.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 1542,
+                      "y": 941,
+                      "rt": 63,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.47
+                    }
+                  ],
+                  "timeline": [
+                    {
+                      "s": 0,
+                      "dt": 10.81,
+                      "max": 19.93,
+                      "upd": 1.46,
+                      "draw": 6.02,
+                      "spk25": 0,
+                      "spk16": 9,
+                      "alloc": 11.9,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3483,
+                      "y": 382,
+                      "rt": 175,
+                      "top": "D:RenderTiles",
+                      "topMs": 4.54
+                    },
+                    {
+                      "s": 1,
+                      "dt": 11.7,
+                      "max": 19.55,
+                      "upd": 1.55,
+                      "draw": 7.41,
+                      "spk25": 0,
+                      "spk16": 6,
+                      "alloc": 10.7,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3502,
+                      "y": 383,
+                      "rt": 180,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.69
+                    },
+                    {
+                      "s": 2,
+                      "dt": 11.4,
+                      "max": 22.75,
+                      "upd": 1.61,
+                      "draw": 5.76,
+                      "spk25": 0,
+                      "spk16": 13,
+                      "alloc": 11.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4002,
+                      "y": 416,
+                      "rt": 180,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.16
+                    },
+                    {
+                      "s": 3,
+                      "dt": 13.32,
+                      "max": 19.97,
+                      "upd": 2.09,
+                      "draw": 7.22,
+                      "spk25": 0,
+                      "spk16": 15,
+                      "alloc": 20.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4208,
+                      "y": 425,
+                      "rt": 103,
+                      "top": "D:RenderTiles",
+                      "topMs": 11.16
+                    },
+                    {
+                      "s": 4,
+                      "dt": 12.65,
+                      "max": 32.98,
+                      "upd": 2.13,
+                      "draw": 6.87,
+                      "spk25": 1,
+                      "spk16": 15,
+                      "alloc": 16.5,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4367,
+                      "y": 432,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 7.4
+                    },
+                    {
+                      "s": 5,
+                      "dt": 12.75,
+                      "max": 20.81,
+                      "upd": 2.18,
+                      "draw": 6.08,
+                      "spk25": 0,
+                      "spk16": 11,
+                      "alloc": 14.3,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4696,
+                      "y": 444,
+                      "rt": 90,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.52
+                    },
+                    {
+                      "s": 6,
+                      "dt": 15.58,
+                      "max": 49.96,
+                      "upd": 2.33,
+                      "draw": 10.12,
+                      "spk25": 3,
+                      "spk16": 18,
+                      "alloc": 24.5,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 4270,
+                      "y": 547,
+                      "rt": 178,
+                      "top": "D:RenderTiles2",
+                      "topMs": 37.73
+                    },
+                    {
+                      "s": 7,
+                      "dt": 13.06,
+                      "max": 37.62,
+                      "upd": 2.18,
+                      "draw": 8.96,
+                      "spk25": 1,
+                      "spk16": 4,
+                      "alloc": 32.1,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3822,
+                      "y": 634,
+                      "rt": 180,
+                      "top": "D:RenderTiles",
+                      "topMs": 5.73
+                    },
+                    {
+                      "s": 8,
+                      "dt": 13.02,
+                      "max": 30.91,
+                      "upd": 2.18,
+                      "draw": 8.88,
+                      "spk25": 1,
+                      "spk16": 4,
+                      "alloc": 14.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3699,
+                      "y": 658,
+                      "rt": 180,
+                      "top": "D:RenderTiles",
+                      "topMs": 6.13
+                    },
+                    {
+                      "s": 9,
+                      "dt": 12.96,
+                      "max": 38.26,
+                      "upd": 2.02,
+                      "draw": 8.82,
+                      "spk25": 2,
+                      "spk16": 11,
+                      "alloc": 34.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 906,
+                      "rt": 178,
+                      "top": "D:RenderWalls",
+                      "topMs": 24.52
+                    },
+                    {
+                      "s": 10,
+                      "dt": 16.7,
+                      "max": 72.27,
+                      "upd": 2.41,
+                      "draw": 11.78,
+                      "spk25": 8,
+                      "spk16": 22,
+                      "alloc": 139.4,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1251,
+                      "rt": 180,
+                      "top": "D:RenderBg",
+                      "topMs": 11.52
+                    },
+                    {
+                      "s": 11,
+                      "dt": 14.41,
+                      "max": 34.95,
+                      "upd": 2.16,
+                      "draw": 9.82,
+                      "spk25": 2,
+                      "spk16": 14,
+                      "alloc": 20.6,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 3204,
+                      "y": 1396,
+                      "rt": 180,
+                      "top": "D:RenderWalls",
+                      "topMs": 22.62
+                    },
+                    {
+                      "s": 12,
+                      "dt": 22.28,
+                      "max": 54.48,
+                      "upd": 2.92,
+                      "draw": 18.08,
+                      "spk25": 9,
+                      "spk16": 45,
+                      "alloc": 46.8,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 2535,
+                      "y": 1383,
+                      "rt": 360,
+                      "top": "D:RenderTiles",
+                      "topMs": 40.92
+                    },
+                    {
+                      "s": 13,
+                      "dt": 20.76,
+                      "max": 65.47,
+                      "upd": 2.82,
+                      "draw": 16.78,
+                      "spk25": 8,
+                      "spk16": 29,
+                      "alloc": 28.3,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 1240,
+                      "y": 806,
+                      "rt": 360,
+                      "top": "D:RenderTiles2",
+                      "topMs": 39.57
+                    },
+                    {
+                      "s": 14,
+                      "dt": 26.11,
+                      "max": 106.38,
+                      "upd": 2.97,
+                      "draw": 21.99,
+                      "spk25": 14,
+                      "spk16": 50,
+                      "alloc": 54.0,
+                      "gc0": 0,
+                      "gc1": 0,
+                      "x": 533,
+                      "y": 491,
+                      "rt": 360,
+                      "top": "D:RenderTiles2",
+                      "topMs": 88.15
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "timestamp": "2026-12-31T19:29:24.5148286-03:00",
+          "runDir": "registry-20261231-192701-v0.2.2"
         }
       }
     }
