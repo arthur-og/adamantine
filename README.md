@@ -14,6 +14,9 @@ Measured via standalone `ZBenchHarness` (zero Adamantine hooks in `Sem Adamantin
   - `savanna`: `7.17 → 3.00 ms` (**`2.39×`**, `67.6 → 106.4 FPS`, alloc `256 → 15 KB/f` **`-94.1%`**).
 - **28-Modpack `journey` Suite (4 × 15s continuous traversal & mobile combat = `3,600` frames, `balanced`):**
   - Pure No-Adamantine `10.00 ms / 58.8 FPS / 364.5 KB/f / 375 spikes (>25ms)` → **`v0.2.0`: `4.39 ms` (`2.27×`), `94.7 FPS`, `34.8 KB/f` (`-90.5%` alloc), `13` spikes (`-96.5%`)**, Peak RSS `-273 MB` (`2501 → 2228 MB`).
+- **Head-to-Head vs Steam Workshop Rivals ([`docs/COMPETITOR_BENCHMARKS.md`](docs/COMPETITOR_BENCHMARKS.md)):**
+  - **28-Modpack (`normal` / `journey`):** **Adamantine `v0.2.0` (`2.87× / 114.3 FPS` and `2.82× / 106.4 FPS`, 0% visual loss)** vs `tOptimization v0.41.1` (`1.16× / 69.4–70.0 FPS`), `Clientside Lag Prevention v2.0.1` (`1.16–1.18× / 69.1–70.2 FPS`, visual-reducing), `Lag Remover v1.9` (`1.14× / 67.5–67.6 FPS`, visual-reducing), `Not Quite Nitrate v1.0.9.1` (`1.04–1.08× / 59.4–63.3 FPS`).
+  - **Vanilla Terraria + tML (`normal` / `journey`):** **Adamantine `v0.2.0` (`2.02× / 119.8 FPS` and `1.89× / 119.3 FPS`, `9.8–23.2 KB/f`)** vs `Clientside Lag Prevention` (`1.08–1.10×`), `tOptimization` (`1.00–1.01×`), `Lag Remover` (`0.99–1.01×`), `Not Quite Nitrate` (`0.86–0.90×`).
 - **28-Modpack `power-saver` Suite (`profiles/autotest-20261228-214308/report.csv`):** **8/8 scenarios `>= 60 FPS` (`60.6–116.9 FPS`)**, **`0` frame spikes** (`worm_boss_cluster` `44.09 → 15.13 ms / 2.91× / 60.6 FPS`, spikes `150 → 0`).
 - **42-Scenario Vanilla `power-saver` Sweep (`115317`, `7,560` frames):** **`0` frame spikes (`565 → 0`)**, **`96.4 → 16.0 KB/f` (`-83.4%` alloc)**, **`19 → 1` total GCs**.
 
@@ -52,6 +55,9 @@ RUSTFLAGS="-C target-cpu=x86-64" ./scripts/build-mod.sh
 ./scripts/bench-registry.sh --baseline-only     # Refresh pure no-Adamantine baseline after a Terraria/tML update
 ./scripts/bench-registry.sh --targets no-adamantine,v2.0-dev
 
+# Head-to-Head Steam Workshop Competitor Benchmarks (vanilla + 28-modpack, normal + journey)
+./scripts/bench-competitors.sh --pack both      # Full rival matrix -> benchmarks/competitors.json + docs/COMPETITOR_BENCHMARKS.md
+
 # Switch graphics/GC launcher profile (reversible anytime)
 ./scripts/configure-graphics.sh opengl   # Recommended: OpenGL + mesa_glthread + GCConserveMemory=1 + GCRetainVM=0
 ./scripts/configure-graphics.sh vulkan   # Vulkan + Mailbox VSync + pipeline cache
@@ -76,7 +82,8 @@ RUSTFLAGS="-C target-cpu=native" cargo bench --manifest-path native/Cargo.toml -
 ## Documentation
 
 - [AGENTS.md](AGENTS.md) — Agent operational manual, full 31-file subsystem map, hard-won invariants, do-not-reattempt registry, and verification gates
-- [docs/BENCHMARK_HISTORY.md](docs/BENCHMARK_HISTORY.md) — Auto-generated versioned benchmark registry (`Sem Adamantine` + `v0.1.0`..`v2.0-dev`) across `normal` & `journey`, sub-phase X-ray & spike forensics
+- [docs/BENCHMARK_HISTORY.md](docs/BENCHMARK_HISTORY.md) — Auto-generated versioned benchmark registry (`Sem Adamantine` + `v0.1.0`..`v0.2.0`) across `normal` & `journey`, sub-phase X-ray & spike forensics
+- [docs/COMPETITOR_BENCHMARKS.md](docs/COMPETITOR_BENCHMARKS.md) — Head-to-head fair benchmarks vs Steam Workshop rivals (`tOptimization`, `Not Quite Nitrate`, `Clientside Lag Prevention`, `Lag Remover`) across `vanilla` & `28-modpack` (`normal` + `journey`)
 - [docs/V2_PLAN.md](docs/V2_PLAN.md) — Adamantine v2.0 architecture, 5-pillar execution plan, IL-verified bottlenecks & agent contract
 - [docs/SCENARIO_MATRIX.md](docs/SCENARIO_MATRIX.md) — Master `L0–L5` scenario matrix (S01–S23), prioritized checklist, and agent fast-start commands
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 3-layer architecture (Rust FFI `ABI v1`, Pure-.NET 8 kernels, `FastModCompatSystem`), lifecycle & ALC teardown order

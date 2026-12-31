@@ -23,10 +23,13 @@ native/Cargo.lock
 /profiles/*.log
 /profiles/autotest-*/
 /profiles/registry-*/
+/profiles/comp-*/
 /profiles/trace-*/
 
-# OS / Editor
+# OS / Editor / Python
 .DS_Store
 .vscode/
 .idea/
 *.swp
+__pycache__/
+*.pyc

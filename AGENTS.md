@@ -37,10 +37,10 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 | `mod/Core/` | 31 C# files implementing native FFI bridge, lighting/render/FNA/simulation/GC kernels, FrameBudgetGovernor, modpack compat patches, structured diagnostics, headless tests, and GPU autotest harness (table below) |
 | `mod/Native/` | Bundled portable native libs: `libadamantine.so` (Linux x86-64), `adamantine.dll` (Windows x86-64), and `libadamantine.dylib` (macOS Universal2 arm64 NEON + x86-64) — runtime AVX2 dispatch + SSE2/NEON |
 | `mod/Localization/` | `en-US_Mods.Adamantine.hjson` — ModConfig labels & tooltips |
-| `scripts/` | Build, verification, graphics config, versioned benchmark registry (`bench-registry.sh` + `bench-analyze.py`), and profiling/autotest automation (Section 6) |
-| `tools/bench-harness/` | Standalone `ZBenchHarness` zero-optimization microscope mod (loaded last) enabling true `no-adamantine` baselines + untouched historical version benchmarking (`v0.1.0`..`current`) across `normal` + `journey` |
-| `benchmarks/` | Persistent versioned benchmark ledger (`history.json`), keyed by `(Terraria+tML epoch, packMode)` |
-| `docs/` | [`BENCHMARK_HISTORY.md`](docs/BENCHMARK_HISTORY.md), [`V2_PLAN.md`](docs/V2_PLAN.md), [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`FFI_CONTRACT.md`](docs/FFI_CONTRACT.md), [`SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md), [`COMPATIBILITY.md`](docs/COMPATIBILITY.md), [`PROFILING.md`](docs/PROFILING.md), [`ROADMAP.md`](docs/ROADMAP.md), [`TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) |
+| `scripts/` | Build, verification, graphics config, versioned benchmark registry (`bench-registry.sh` + `bench-analyze.py`), competitor benchmark runner (`bench-competitors.sh` + `bench-competitors-analyze.py`), and profiling/autotest automation (Section 6) |
+| `tools/bench-harness/` | Standalone `ZBenchHarness` zero-optimization microscope mod (loaded last) enabling true `no-adamantine` baselines + untouched historical version benchmarking (`v0.1.0`..`current`) and rival comparisons across `normal` + `journey` |
+| `benchmarks/` | Persistent versioned benchmark ledgers (`history.json`, `competitors.json`), keyed by `(Terraria+tML epoch, packMode)` |
+| `docs/` | [`BENCHMARK_HISTORY.md`](docs/BENCHMARK_HISTORY.md), [`COMPETITOR_BENCHMARKS.md`](docs/COMPETITOR_BENCHMARKS.md), [`V2_PLAN.md`](docs/V2_PLAN.md), [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`FFI_CONTRACT.md`](docs/FFI_CONTRACT.md), [`SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md), [`COMPATIBILITY.md`](docs/COMPATIBILITY.md), [`PROFILING.md`](docs/PROFILING.md), [`ROADMAP.md`](docs/ROADMAP.md), [`TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) |
 
 ### `mod/Core/` Complete Subsystem Index (31 Files)
 
@@ -178,6 +178,9 @@ RUSTFLAGS="-C target-cpu=x86-64" ./scripts/build-mod.sh
 ./scripts/bench-registry.sh --all                         # Full matrix -> benchmarks/history.json + docs/BENCHMARK_HISTORY.md
 ./scripts/bench-registry.sh --baseline-only               # Refresh pure no-Adamantine baseline after a Terraria/tML update
 ./scripts/bench-registry.sh --targets no-adamantine,v2.0-dev
+
+# 4c. Head-to-Head Workshop Competitor Benchmarks (vanilla + 28-modpack, normal + journey)
+./scripts/bench-competitors.sh --pack both                # Full matrix -> benchmarks/competitors.json + docs/COMPETITOR_BENCHMARKS.md
 
 # 5. Rust tests & Criterion microbenchmarks
 cargo test --manifest-path native/Cargo.toml
