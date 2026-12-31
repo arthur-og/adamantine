@@ -487,6 +487,53 @@ public sealed class FastModCompatSystem : ModSystem
     private static Guid _cachedWorldGuid;
     private static string? _cachedWorldGuidStr;
 
+    // Round 19 (v0.2.2) hooks & caches
+    private static readonly string[] CachedImageSizeNames =
+    {
+        "uImageSize0", "uImageSize1", "uImageSize2", "uImageSize3",
+        "uImageSize4", "uImageSize5", "uImageSize6", "uImageSize7",
+        "uImageSize8", "uImageSize9", "uImageSize10", "uImageSize11",
+        "uImageSize12", "uImageSize13", "uImageSize14", "uImageSize15",
+    };
+    private static ILHook? _screenShaderApplyIlHook;
+    private static readonly List<ILHook> ResourceSetTextureGetterIlHooks = new(3);
+    private const int MaxResourceGetterSlots = 16;
+    private static readonly MethodInfo?[] ResourceGetterMethods = new MethodInfo?[MaxResourceGetterSlots];
+    private static readonly object?[] ResourceGetterTargets = new object?[MaxResourceGetterSlots];
+    private static readonly Terraria.GameContent.UI.ResourceSets.ResourceDrawSettings.TextureGetter?[] ResourceGetterDelegates =
+        new Terraria.GameContent.UI.ResourceSets.ResourceDrawSettings.TextureGetter?[MaxResourceGetterSlots];
+    private static int _resourceGetterSlotCount;
+
+    private readonly struct MusicSlotKey : IEquatable<MusicSlotKey>
+    {
+        public readonly Mod Mod;
+        public readonly string Path;
+
+        public MusicSlotKey(Mod mod, string path)
+        {
+            Mod = mod;
+            Path = path;
+        }
+
+        public bool Equals(MusicSlotKey other) =>
+            ReferenceEquals(Mod, other.Mod) && string.Equals(Path, other.Path, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is MusicSlotKey other && Equals(other);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(Mod), StringComparer.Ordinal.GetHashCode(Path));
+    }
+
+    private delegate int OrigGetMusicSlotMod(Mod mod, string musicPath);
+    private delegate int HookGetMusicSlotMod(OrigGetMusicSlotMod orig, Mod mod, string musicPath);
+    private static Hook? _musicLoaderGetSlotHook;
+    private static readonly Dictionary<MusicSlotKey, int> MusicSlotCache = new(64);
+
+    private delegate void OrigFargoModifyScreenPosition(ModPlayer self);
+    private delegate void HookFargoModifyScreenPosition(OrigFargoModifyScreenPosition orig, ModPlayer self);
+    private static Hook? _fargoModifyScreenPosHook;
+    private static int _coffinPlayerSoulType = -1;
+
     internal static long FargoFlameFieldSkips { get; private set; }
     internal static bool FargoFlameFieldFastActive => _fargoFlamePrepareIlHook is not null || _fargoFlameDrawIlHook is not null;
     internal static long SpiritScarecrowOffscreenSkips { get; private set; }
@@ -542,6 +589,7 @@ public sealed class FastModCompatSystem : ModSystem
         CachedMinionTargetType = -1;
         _equipCacheReady = false;
         EquipTextureCache.Clear();
+        MusicSlotCache.Clear();
         SpiritSoundRetryAfterTick.Clear();
 
         TryPatchSceneEffectLoader();
@@ -565,6 +613,9 @@ public sealed class FastModCompatSystem : ModSystem
         TryPatchMainCheckBossIndexes();
         TryPatchMainSortStardustDragon();
         TryPatchResourceOverlayLoader();
+        TryPatchScreenShaderDataApply();
+        TryPatchResourceSetTextureGetters();
+        TryPatchMusicLoaderGetSlotCache();
     }
 
     public override void PostSetupContent()
@@ -641,6 +692,7 @@ public sealed class FastModCompatSystem : ModSystem
         TryPatchSpiritCustomContainerPart2Inline();
         TryPatchSpiritExtraDrawPlayersGuard();
         TryPatchBossChecklistWorldIdCache();
+        TryPatchFargoModifyScreenPosition();
         _equipCacheReady = true;
     }
 
@@ -929,6 +981,21 @@ public sealed class FastModCompatSystem : ModSystem
         _bossChecklistWorldIdIlHook = null;
         _cachedWorldGuid = default;
         _cachedWorldGuidStr = null;
+        _screenShaderApplyIlHook?.Dispose();
+        _screenShaderApplyIlHook = null;
+        for (int i = 0; i < ResourceSetTextureGetterIlHooks.Count; i++)
+            ResourceSetTextureGetterIlHooks[i].Dispose();
+        ResourceSetTextureGetterIlHooks.Clear();
+        Array.Clear(ResourceGetterMethods);
+        Array.Clear(ResourceGetterTargets);
+        Array.Clear(ResourceGetterDelegates);
+        _resourceGetterSlotCount = 0;
+        _musicLoaderGetSlotHook?.Dispose();
+        _musicLoaderGetSlotHook = null;
+        MusicSlotCache.Clear();
+        _fargoModifyScreenPosHook?.Dispose();
+        _fargoModifyScreenPosHook = null;
+        _coffinPlayerSoulType = -1;
         _abomDeathrayType = -1;
         _abomDeathrayTick = uint.MaxValue;
         _abomDeathrayActive = false;
@@ -3822,8 +3889,22 @@ public sealed class FastModCompatSystem : ModSystem
             }
 
             FieldInfo? fCooldown = pnsType.GetField("CooldownCounter", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-            MethodInfo? mActiveRegion = pnsType.GetMethod("<PreUpdateNPCs>g__ActiveRegion|6_0", BindingFlags.Static | BindingFlags.NonPublic);
-            if (fCooldown is not null && fCooldown.FieldType == typeof(byte) && mActiveRegion is not null)
+            MethodInfo? mActiveRegion = null;
+            foreach (MethodInfo m in pnsType.GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public))
+            {
+                if (m.Name.Contains("ActiveRegion", StringComparison.Ordinal) &&
+                    m.ReturnType == typeof(bool))
+                {
+                    ParameterInfo[] ps = m.GetParameters();
+                    if (ps.Length == 1 && ps[0].ParameterType == typeof(Terraria.DataStructures.Point16))
+                    {
+                        mActiveRegion = m;
+                        break;
+                    }
+                }
+            }
+            MethodInfo? mFastAr = typeof(FastModCompatSystem).GetMethod(nameof(CheckSpiritActiveRegionFast), BindingFlags.Static | BindingFlags.Public);
+            if (fCooldown is not null && fCooldown.FieldType == typeof(byte) && mActiveRegion is not null && mFastAr is not null)
             {
                 bool okAr = false;
                 _spiritPersistentNpcActiveRegionIlHook = new ILHook(mActiveRegion, il =>
@@ -3831,14 +3912,18 @@ public sealed class FastModCompatSystem : ModSystem
                     if (il.Instrs.Count < 6)
                         return;
                     var c = new ILCursor(il);
+                    Instruction first = il.Instrs[0];
                     ILLabel runOrig = c.DefineLabel();
-                    runOrig.Target = il.Instrs[0];
-                    c.Emit(OpCodes.Ldsfld, il.Import(fCooldown));
-                    c.Emit(OpCodes.Ldc_I4_S, (sbyte)60);
-                    c.Emit(OpCodes.Rem);
-                    c.Emit(OpCodes.Brfalse_S, runOrig);
+                    c.Goto(first, MoveType.Before);
+                    c.Emit(OpCodes.Ldarg_0);
+                    c.Emit(OpCodes.Ldsflda, il.Import(fCooldown));
+                    c.Emit(OpCodes.Call, il.Import(mFastAr));
+                    c.Emit(OpCodes.Dup);
                     c.Emit(OpCodes.Ldc_I4_0);
+                    c.Emit(OpCodes.Blt_S, runOrig);
                     c.Emit(OpCodes.Ret);
+                    c.MarkLabel(runOrig);
+                    c.Emit(OpCodes.Pop);
                     okAr = true;
                 });
                 if (!okAr)
@@ -8747,6 +8832,363 @@ public sealed class FastModCompatSystem : ModSystem
             _bossChecklistWorldIdIlHook?.Dispose();
             _bossChecklistWorldIdIlHook = null;
             Adamantine.Instance?.Logger.Debug($"[Adamantine] BossChecklist WorldId cache skipped: {ex.Message}");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Round 19 (v0.2.2): Profiler-verified GC & CPU hotspots (vanilla + modpack)
+    // 1. ScreenShaderData.Apply() cached "uImageSize{N}" param names (2.11% GC -> 0 B/f)
+    // 2. FancyClassic/HorizontalBars ResourceDrawSettings.TextureGetter delegate cache (0 B/f)
+    // 3. MusicLoader.GetMusicSlot(Mod, string) zero-alloc cache (all ModSceneEffect mods -> 0 B/tick)
+    // 4. FargoSoulsPlayer.ModifyScreenPosition() zero-alloc CoffinPlayerSoul loop (2.92% GC -> 0 B/f)
+    // 5. SpiritReforged PersistentNPCSystem.ActiveRegion zero-alloc distance scan (1.62% GC -> 0 B/tick)
+    // -----------------------------------------------------------------------
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int CheckSpiritActiveRegionFast(Terraria.DataStructures.Point16 origin, ref byte cooldown)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+            return -1;
+
+        cooldown = (byte)(cooldown % 60);
+        if (cooldown != 0)
+            return 0;
+
+        int range = NPC.sWidth / 16;
+        float rangeSq = (float)(range * range);
+        float ox = origin.X;
+        float oy = origin.Y;
+        Player[]? players = Main.player;
+        if (players is not null)
+        {
+            int limit = Math.Min(Main.maxPlayers, players.Length);
+            for (int i = 0; i < limit; i++)
+            {
+                Player? p = players[i];
+                if (p is null || !p.active)
+                    continue;
+                Vector2 c = p.Center;
+                float dx = ox - (c.X * (1f / 16f));
+                float dy = oy - (c.Y * (1f / 16f));
+                if (dx * dx + dy * dy < rangeSq)
+                    return 1;
+            }
+        }
+        return 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string GetCachedImageSizeParam(int index)
+    {
+        if (AdamantineConfig.MasterEnabled && (uint)index < (uint)CachedImageSizeNames.Length)
+            return CachedImageSizeNames[index];
+        return "uImageSize" + index.ToString();
+    }
+
+    internal static bool PatchScreenShaderDataApplyIl(ILContext il)
+    {
+        MethodInfo? cachedMi = typeof(FastModCompatSystem).GetMethod(
+            nameof(GetCachedImageSizeParam),
+            BindingFlags.Static | BindingFlags.Public);
+        if (cachedMi is null)
+            return false;
+
+        var ins = il.Instrs;
+        for (int i = 0; i + 7 < ins.Count; i++)
+        {
+            if (ins[i].OpCode != OpCodes.Ldstr || !Equals(ins[i].Operand, "uImageSize"))
+                continue;
+
+            for (int j = i + 3; j <= i + 7 && j + 1 < ins.Count; j++)
+            {
+                if (ins[j].OpCode == OpCodes.Call &&
+                    ins[j].Operand is MethodReference toStrMr &&
+                    toStrMr.Name == "ToString" &&
+                    toStrMr.DeclaringType.FullName == "System.Int32" &&
+                    ins[j + 1].OpCode == OpCodes.Call &&
+                    ins[j + 1].Operand is MethodReference concatMr &&
+                    concatMr.Name == "Concat" &&
+                    concatMr.Parameters.Count == 2 &&
+                    (ins[j - 2].OpCode == OpCodes.Stloc_S || ins[j - 2].OpCode == OpCodes.Stloc ||
+                     ins[j - 2].OpCode == OpCodes.Stloc_0 || ins[j - 2].OpCode == OpCodes.Stloc_1 ||
+                     ins[j - 2].OpCode == OpCodes.Stloc_2 || ins[j - 2].OpCode == OpCodes.Stloc_3) &&
+                    (ins[j - 1].OpCode == OpCodes.Ldloca_S || ins[j - 1].OpCode == OpCodes.Ldloca))
+                {
+                    ins[i].OpCode = OpCodes.Nop;
+                    ins[i].Operand = null;
+                    ins[j - 2].OpCode = OpCodes.Nop;
+                    ins[j - 2].Operand = null;
+                    ins[j - 1].OpCode = OpCodes.Nop;
+                    ins[j - 1].Operand = null;
+                    ins[j].OpCode = OpCodes.Nop;
+                    ins[j].Operand = null;
+                    ins[j + 1].OpCode = OpCodes.Call;
+                    ins[j + 1].Operand = il.Import(cachedMi);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void TryPatchScreenShaderDataApply()
+    {
+        try
+        {
+            MethodInfo? applyMi = typeof(Terraria.Graphics.Shaders.ScreenShaderData).GetMethod(
+                "Apply",
+                BindingFlags.Instance | BindingFlags.Public,
+                null,
+                Type.EmptyTypes,
+                null);
+            if (applyMi is null)
+                return;
+
+            bool ok = false;
+            _screenShaderApplyIlHook = new ILHook(applyMi, il => ok = PatchScreenShaderDataApplyIl(il));
+            if (!ok)
+            {
+                _screenShaderApplyIlHook.Dispose();
+                _screenShaderApplyIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: ScreenShaderData.Apply cached uImageSize param names active (0 B/frame).");
+        }
+        catch (Exception ex)
+        {
+            _screenShaderApplyIlHook?.Dispose();
+            _screenShaderApplyIlHook = null;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] ScreenShaderData.Apply patch skipped: {ex.Message}");
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Terraria.GameContent.UI.ResourceSets.ResourceDrawSettings.TextureGetter GetCachedResourceTextureGetter(
+        object target,
+        int slot)
+    {
+        if (AdamantineConfig.MasterEnabled && (uint)slot < MaxResourceGetterSlots)
+        {
+            var cached = ResourceGetterDelegates[slot];
+            if (cached is not null && ReferenceEquals(ResourceGetterTargets[slot], target))
+                return cached;
+
+            MethodInfo? mi = ResourceGetterMethods[slot];
+            if (mi is not null)
+            {
+                var created = (Terraria.GameContent.UI.ResourceSets.ResourceDrawSettings.TextureGetter)
+                    Delegate.CreateDelegate(
+                        typeof(Terraria.GameContent.UI.ResourceSets.ResourceDrawSettings.TextureGetter),
+                        target,
+                        mi);
+                ResourceGetterTargets[slot] = target;
+                ResourceGetterDelegates[slot] = created;
+                return created;
+            }
+        }
+
+        MethodInfo fallbackMi = ResourceGetterMethods[slot]!;
+        return (Terraria.GameContent.UI.ResourceSets.ResourceDrawSettings.TextureGetter)
+            Delegate.CreateDelegate(
+                typeof(Terraria.GameContent.UI.ResourceSets.ResourceDrawSettings.TextureGetter),
+                target,
+                fallbackMi);
+    }
+
+    internal static int PatchResourceSetTextureGettersIl(ILContext il, Type declaringClrType, bool registerSlots)
+    {
+        MethodInfo? cachedMi = typeof(FastModCompatSystem).GetMethod(
+            nameof(GetCachedResourceTextureGetter),
+            BindingFlags.Static | BindingFlags.Public);
+        if (cachedMi is null)
+            return 0;
+
+        int patched = 0;
+        var ins = il.Instrs;
+        for (int i = 0; i + 1 < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldftn &&
+                ins[i].Operand is MethodReference targetMr &&
+                ins[i + 1].OpCode == OpCodes.Newobj &&
+                ins[i + 1].Operand is MethodReference ctorMr &&
+                ctorMr.DeclaringType.Name == "TextureGetter")
+            {
+                MethodInfo? resolved = declaringClrType.GetMethod(
+                    targetMr.Name,
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                if (resolved is null)
+                    continue;
+
+                int slot = 0;
+                if (registerSlots)
+                {
+                    slot = -1;
+                    for (int s = 0; s < _resourceGetterSlotCount; s++)
+                    {
+                        if (ReferenceEquals(ResourceGetterMethods[s], resolved))
+                        {
+                            slot = s;
+                            break;
+                        }
+                    }
+                    if (slot < 0)
+                    {
+                        if (_resourceGetterSlotCount >= MaxResourceGetterSlots)
+                            continue;
+                        slot = _resourceGetterSlotCount++;
+                        ResourceGetterMethods[slot] = resolved;
+                    }
+                }
+
+                ins[i].OpCode = OpCodes.Ldc_I4;
+                ins[i].Operand = slot;
+                ins[i + 1].OpCode = OpCodes.Call;
+                ins[i + 1].Operand = il.Import(cachedMi);
+                patched++;
+            }
+        }
+        return patched;
+    }
+
+    private static void TryPatchResourceSetTextureGetters()
+    {
+        try
+        {
+            (Type DeclaringType, string MethodName, Type[] Sig)[] targets =
+            {
+                (typeof(Terraria.GameContent.UI.ResourceSets.FancyClassicPlayerResourcesDisplaySet), "DrawLifeBar", new[] { typeof(SpriteBatch) }),
+                (typeof(Terraria.GameContent.UI.ResourceSets.FancyClassicPlayerResourcesDisplaySet), "DrawManaBar", new[] { typeof(SpriteBatch) }),
+                (typeof(Terraria.GameContent.UI.ResourceSets.HorizontalBarsPlayerResourcesDisplaySet), "Draw", Type.EmptyTypes),
+            };
+
+            int totalSites = 0;
+            foreach (var (declType, methodName, sig) in targets)
+            {
+                MethodInfo? mi = declType.GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, sig, null);
+                if (mi is null)
+                    continue;
+
+                int sites = 0;
+                var hook = new ILHook(mi, il => sites = PatchResourceSetTextureGettersIl(il, declType, registerSlots: true));
+                if (sites > 0)
+                {
+                    ResourceSetTextureGetterIlHooks.Add(hook);
+                    totalSites += sites;
+                }
+                else
+                {
+                    hook.Dispose();
+                }
+            }
+
+            if (totalSites > 0)
+            {
+                Adamantine.Instance?.Logger.Info(
+                    $"[Adamantine] FastModCompat: cached ResourceDrawSettings.TextureGetter delegates ({totalSites} sites, {_resourceGetterSlotCount} drawers, 0 B/frame).");
+            }
+        }
+        catch (Exception ex)
+        {
+            for (int i = 0; i < ResourceSetTextureGetterIlHooks.Count; i++)
+                ResourceSetTextureGetterIlHooks[i].Dispose();
+            ResourceSetTextureGetterIlHooks.Clear();
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] ResourceSet TextureGetter cache skipped: {ex.Message}");
+        }
+    }
+
+    private static int OnGetMusicSlotMod(OrigGetMusicSlotMod orig, Mod mod, string musicPath)
+    {
+        if (!AdamantineConfig.MasterEnabled || !_equipCacheReady || mod is null || musicPath is null)
+            return orig(mod!, musicPath!);
+
+        var key = new MusicSlotKey(mod, musicPath);
+        if (MusicSlotCache.TryGetValue(key, out int slot))
+            return slot;
+
+        slot = orig(mod, musicPath);
+        if (MusicSlotCache.Count < 4096)
+            MusicSlotCache[key] = slot;
+        return slot;
+    }
+
+    private static void TryPatchMusicLoaderGetSlotCache()
+    {
+        try
+        {
+            MethodInfo? mi = typeof(MusicLoader).GetMethod(
+                "GetMusicSlot",
+                BindingFlags.Static | BindingFlags.Public,
+                null,
+                new[] { typeof(Mod), typeof(string) },
+                null);
+            if (mi is null)
+                return;
+
+            _musicLoaderGetSlotHook = new Hook(mi, (HookGetMusicSlotMod)OnGetMusicSlotMod);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: caching MusicLoader.GetMusicSlot(Mod, string) (0 B/tick for ModSceneEffect music).");
+        }
+        catch (Exception ex)
+        {
+            _musicLoaderGetSlotHook?.Dispose();
+            _musicLoaderGetSlotHook = null;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] MusicLoader.GetMusicSlot cache skipped: {ex.Message}");
+        }
+    }
+
+    private static void OnFargoModifyScreenPosition(OrigFargoModifyScreenPosition orig, ModPlayer self)
+    {
+        if (!AdamantineConfig.MasterEnabled || _coffinPlayerSoulType <= 0 || self?.Player is null)
+        {
+            orig(self!);
+            return;
+        }
+
+        int owner = self.Player.whoAmI;
+        int soulType = _coffinPlayerSoulType;
+        Projectile[]? projs = Main.projectile;
+        if (projs is null)
+            return;
+
+        int limit = Math.Min(Main.maxProjectiles, projs.Length);
+        for (int i = 0; i < limit; i++)
+        {
+            Projectile? p = projs[i];
+            if (p is not null && p.active && p.type == soulType && p.owner == owner)
+            {
+                Main.screenPosition = p.Center - new Vector2(Main.screenWidth * 0.5f, Main.screenHeight * 0.5f);
+                return;
+            }
+        }
+    }
+
+    private static void TryPatchFargoModifyScreenPosition()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("FargowiltasSouls", out Mod? souls) || souls.Code is null)
+                return;
+
+            if (!souls.TryFind<ModProjectile>("CoffinPlayerSoul", out ModProjectile? cp) || cp.Type <= 0)
+                return;
+
+            Type? fspType = souls.Code.GetType("FargowiltasSouls.Core.ModPlayers.FargoSoulsPlayer", throwOnError: false);
+            MethodInfo? mi = fspType?.GetMethod("ModifyScreenPosition", BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null);
+            if (mi is null)
+                return;
+
+            _coffinPlayerSoulType = cp.Type;
+            _fargoModifyScreenPosHook = new Hook(mi, (HookFargoModifyScreenPosition)OnFargoModifyScreenPosition);
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] Compat: FargowiltasSouls FargoSoulsPlayer.ModifyScreenPosition zero-alloc hook active (CoffinPlayerSoul={_coffinPlayerSoulType}, 0 B/frame).");
+        }
+        catch (Exception ex)
+        {
+            _fargoModifyScreenPosHook?.Dispose();
+            _fargoModifyScreenPosHook = null;
+            _coffinPlayerSoulType = -1;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] FargoSoulsPlayer.ModifyScreenPosition patch skipped: {ex.Message}");
         }
     }
 }

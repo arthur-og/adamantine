@@ -2564,14 +2564,34 @@ internal static unsafe class HeadlessTestSuite
 
             bool r18Ok = stardustIlOk && resPreIlOk && resPostIlOk && drawSinglePart2IlOk && guidCacheOk && parseMsgOk;
 
-            if (!fnaGuardOk || !fnaFlushIlOk || !tileVbDrawIlOk || !tileVbSortIlOk || !govOk || !diagOk || !travOk || !r16Ok || !r18Ok)
+            // Round 19 (v0.2.2) IL & zero-alloc verification on real tModLoader.dll
+            bool screenShaderIlOk = false;
+            int fancyLifeSites = 0, fancyManaSites = 0, horizBarSites = 0;
+            MethodInfo? mScreenApply = typeof(Terraria.Graphics.Shaders.ScreenShaderData).GetMethod(
+                "Apply", BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null);
+            if (mScreenApply is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(mScreenApply, il => screenShaderIlOk = FastModCompatSystem.PatchScreenShaderDataApplyIl(il)); }
+            MethodInfo? mFancyLife = typeof(Terraria.GameContent.UI.ResourceSets.FancyClassicPlayerResourcesDisplaySet).GetMethod(
+                "DrawLifeBar", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(Microsoft.Xna.Framework.Graphics.SpriteBatch) }, null);
+            if (mFancyLife is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(mFancyLife, il => fancyLifeSites = FastModCompatSystem.PatchResourceSetTextureGettersIl(il, typeof(Terraria.GameContent.UI.ResourceSets.FancyClassicPlayerResourcesDisplaySet), registerSlots: false)); }
+            MethodInfo? mFancyMana = typeof(Terraria.GameContent.UI.ResourceSets.FancyClassicPlayerResourcesDisplaySet).GetMethod(
+                "DrawManaBar", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(Microsoft.Xna.Framework.Graphics.SpriteBatch) }, null);
+            if (mFancyMana is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(mFancyMana, il => fancyManaSites = FastModCompatSystem.PatchResourceSetTextureGettersIl(il, typeof(Terraria.GameContent.UI.ResourceSets.FancyClassicPlayerResourcesDisplaySet), registerSlots: false)); }
+            MethodInfo? mHorizDraw = typeof(Terraria.GameContent.UI.ResourceSets.HorizontalBarsPlayerResourcesDisplaySet).GetMethod(
+                "Draw", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, Type.EmptyTypes, null);
+            if (mHorizDraw is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(mHorizDraw, il => horizBarSites = FastModCompatSystem.PatchResourceSetTextureGettersIl(il, typeof(Terraria.GameContent.UI.ResourceSets.HorizontalBarsPlayerResourcesDisplaySet), registerSlots: false)); }
+            bool imgSizeOk = FastModCompatSystem.GetCachedImageSizeParam(1) == "uImageSize1" &&
+                             ReferenceEquals(FastModCompatSystem.GetCachedImageSizeParam(2), FastModCompatSystem.GetCachedImageSizeParam(2));
+            bool r19Ok = screenShaderIlOk && imgSizeOk && fancyLifeSites == 4 && fancyManaSites == 2 && horizBarSites == 4;
+
+            if (!fnaGuardOk || !fnaFlushIlOk || !tileVbDrawIlOk || !tileVbSortIlOk || !govOk || !diagOk || !travOk || !r16Ok || !r18Ok || !r19Ok)
             {
                 Console.WriteLine(
                     $"  FAIL: v2.0 checks failed (fnaGuard={fnaGuardOk}, fnaFlushIL={fnaFlushIlOk}, " +
                     $"tbDrawIL={tileVbDrawIlOk}, tbSortIL={tileVbSortIlOk}, gov={govOk}, diag={diagOk}, " +
                     $"trav={travOk}[infoAccs={infoAccsSwaps},scarecrow={scarecrowBoundsOk},dryWave={dryWaveOk}], " +
                     $"r16={r16Ok}[trig={trigResetOk},wind={windIlOk},tdd={tileDrawDataIlOk}], " +
-                    $"r18={r18Ok}[sd={stardustIlOk},rp={resPreIlOk}/{resPostIlOk},p2={drawSinglePart2IlOk},guid={guidCacheOk},pm={parseMsgOk}])");
+                    $"r18={r18Ok}[sd={stardustIlOk},rp={resPreIlOk}/{resPostIlOk},p2={drawSinglePart2IlOk},guid={guidCacheOk},pm={parseMsgOk}], " +
+                    $"r19={r19Ok}[ss={screenShaderIlOk},img={imgSizeOk},rs={fancyLifeSites}/{fancyManaSites}/{horizBarSites}])");
                 return false;
             }
         }
@@ -2580,7 +2600,7 @@ internal static unsafe class HeadlessTestSuite
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + GlobalTileWhitelist 14/14 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + ChatSnippetsIL+Split 8/8 + SlopeReuse OK + WallOutline 5/5 + WaterScan 8/8 + " +
             "HerosWallWL 7/7 + NearbyDispatch 14/14 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + " +
-            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct/nd)+Pylon OK + ProjDmgIL(tzcnt) OK + Round3(ek/npc/sav)+R7(rv/dwtIL)+R14(kb/id/sq)+R15(bm/wm3/wg)+V2(fna/gov/diag/trav/r16/r18) OK exact.");
+            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct/nd)+Pylon OK + ProjDmgIL(tzcnt) OK + Round3(ek/npc/sav)+R7(rv/dwtIL)+R14(kb/id/sq)+R15(bm/wm3/wg)+V2(fna/gov/diag/trav/r16/r18/r19) OK exact.");
         return true;
     }
 
