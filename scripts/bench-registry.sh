@@ -110,6 +110,17 @@ fi
 
 CPU_MODEL="$(lscpu 2>/dev/null | awk -F: '/Model name/{gsub(/^[ \t]+/,"",$2); print $2; exit}' || uname -m)"
 POWER_PROFILE="$(powerprofilesctl get 2>/dev/null || echo unknown)"
+ON_BATTERY=0
+for bat in /sys/class/power_supply/BAT*/status; do
+    if [[ -f "$bat" ]] && grep -qi 'Discharging' "$bat" 2>/dev/null; then
+        ON_BATTERY=1
+        break
+    fi
+done
+if [[ "$ON_BATTERY" -eq 1 ]]; then
+    PACK_MODE="${PACK_MODE}-battery"
+    POWER_PROFILE="${POWER_PROFILE} (battery)"
+fi
 
 # Build standalone ZBenchHarness.tmod (always fresh from tools/bench-harness)
 HARNESS_TMOD="$CACHE_DIR/ZBenchHarness.tmod"
@@ -391,7 +402,7 @@ else
         matched=0
         for entry in "${ALL_TARGETS[@]}"; do
             lbl="${entry%%:*}"
-            if [[ "$lbl" == "$w" || ("$w" == "current" && "$lbl" == "v2.0-dev") ]]; then
+            if [[ "$lbl" == "$w" || ("$w" == "current" && "$entry" == *":WORKTREE:"*) ]]; then
                 SELECTED+=("$entry")
                 matched=1
                 break

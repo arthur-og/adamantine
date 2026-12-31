@@ -263,13 +263,14 @@ Recorded with `powerprofilesctl = power-saver` (`P[0-3] ~1.1–1.3 GHz`, `E[4-11
   - `cave_dark`: `17.36 → 8.13 ms` (**`2.14×`**, down from `12.68 ms` pre-v2, alloc `317.4 → 44.2 KB/f`, `27,062` FNA skips, `636` VB reads)
 - **Post-v2 CPU Speedscope (`profiles/autotest-20261230-200625/cave-v2.speedscope.json`):** `Effect.INTERNAL_applyEffect` dropped from `5.5–5.8%` → **`2.93%`**, `Texture2D.SetData` (`4.38%`) and `FlameFieldRenderer` eliminated from top hotspots; top remaining modded hot call in `cave_dark` is `FargowiltasSouls.BounshroomTile.PostDraw` (`AssetRepository.Request`, `1.48%`).
 
-## 9. Standalone `ZBenchHarness` Historical Registry & Steam Workshop Competitor Benchmarks (`v0.2.0`)
+## 9. Standalone `ZBenchHarness` Historical Registry & Steam Workshop Competitor Benchmarks (`v0.2.0`–`v0.2.1`)
 
 To guarantee zero measurement bias (zero Adamantine hooks loaded during the pure baseline, untouched historical commits, and fair head-to-head comparisons against other Steam Workshop performance mods), all release benchmarks now run through the standalone [`tools/bench-harness/`](../tools/bench-harness/) (`ZBenchHarness.tmod`) microscope mod:
 
 - **Versioned Historical Registry ([`docs/BENCHMARK_HISTORY.md`](BENCHMARK_HISTORY.md) & [`benchmarks/history.json`](../benchmarks/history.json)):**
-  - Command: `./scripts/bench-registry.sh --all` (or `--baseline-only` after a Terraria/tModLoader update).
-  - Covers `Sem Adamantine (Puro)` + untouched `v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.1.5`, `v0.1.6`, and `v0.2.0` across `normal` (10 scenarios) and `journey` (4 × 15s = `3,600` frames) with 23-subphase X-rays and worst-spike forensics.
+  - Command: `./scripts/bench-registry.sh --all` (or `--baseline-only` after a Terraria/tModLoader update). Automatically separates AC (`modpack` / `vanilla`) from battery runs (`modpack-battery` / `vanilla-battery`) so power states never mix.
+  - Covers `Sem Adamantine (Puro)` + untouched `v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.1.5`, `v0.1.6`, `v0.2.0` (AC epoch), and back-to-back `v0.2.0` vs `v0.2.1` (`modpack-battery` epoch) across `normal` (10 scenarios) and `journey` (4 × 15s = `3,600` frames) with 23-subphase X-rays and worst-spike forensics.
+  - **`v0.2.1` vs `v0.2.0` back-to-back (`modpack-battery`):** `journey` alloc **`36.9 → 29.6 KB/f (-19.8%)`**, GC **`6/6/0 → 1/0/0`**, spikes `>25/>33ms` **`76/48 → 35/20 (-54%/-58%)`**, 1% Low **`23.0 → 34.5 FPS (+50.0%)`**, work **`-3.8%`** (`D:other -8.7%`, `D:renderTiles2 -14.2%`, `U:players -7.7%`); `normal` alloc **`21.3 → 19.8 KB/f (-7.0%)`**, spikes **`6 → 2 (-67%)`**, P99 **`-6.5%`**.
 - **Fair Head-to-Head Workshop Competitor Suite ([`docs/COMPETITOR_BENCHMARKS.md`](COMPETITOR_BENCHMARKS.md) & [`benchmarks/competitors.json`](../benchmarks/competitors.json)):**
   - Command: `./scripts/bench-competitors.sh --pack both` (`vanilla` + `28-modpack`, `normal` + `journey`).
   - Benchmarks `Sem Mod (Puro)`, `Not Quite Nitrate v1.0.9.1`, `tOptimization v0.41.1` (official `Recommended` preset), `Clientside Lag Prevention v2.0.1` (`SkipBlack=Always`, `IgnoreDust/Gore/Rain=IfBossAlive`), `Lag Remover v1.9` (default max), and `Adamantine v0.2.0` (default, 0% visual loss) in isolated saves with log-verified hook activation:
