@@ -20,6 +20,8 @@ ilspycmd -t Terraria.Graphics.Light.LightMap \
   "$HOME/.local/share/Steam/steamapps/common/tModLoader/tModLoader.dll"
 ```
 
+> **NixOS `dotnet-trace` OpenSSL note:** `~/.dotnet/tools/dotnet-trace` uses the Nix ELF interpreter, so `nix-ld` does not intercept it. Never point `DOTNET_ROOT` at tModLoader's Steam-bundled `.NET 8.0.0` without `libssl.so.3` on `LD_LIBRARY_PATH`, or Speedscope conversion crashes with `SIGABRT` in `CryptoNative_EnsureOpenSslInitialized` (`No usable version of libssl was found`). Prefer the system/Nix `dotnet` SDK (`DOTNET_ROOT="$(dirname "$(readlink -f "$(command -v dotnet)")")"`) or pass `LD_LIBRARY_PATH="/run/current-system/sw/share/nix-ld/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"`. Both [`scripts/autotest-client.sh`](../scripts/autotest-client.sh) and [`scripts/profile-tml.sh`](../scripts/profile-tml.sh) now configure this automatically.
+
 ## 2. Capturing a tModLoader Trace (Phase 0 & Phase 4)
 
 1. Launch tModLoader and enter a reproducible heavy combat scenario (e.g., Calamity late-game boss with dense projectiles/dust).

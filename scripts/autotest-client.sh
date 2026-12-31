@@ -312,8 +312,19 @@ if [[ "$ENABLE_TRACE" -eq 1 ]]; then
                 if [[ -n "$TRACE_PROFILE" ]]; then
                     PROF_ARG=(--profile "$TRACE_PROFILE")
                 fi
+                # Prefer system/Nix dotnet runtime (has OpenSSL/libssl wired) over tML's Steam runtime
+                # to prevent CryptoNative_EnsureOpenSslInitialized SIGABRT during Speedscope conversion on NixOS.
+                TRACE_DOTNET_ROOT="$TML_DIR/dotnet"
+                TRACE_RUN=("${RUNNER[@]}")
+                TRACE_LD="${LD_LIBRARY_PATH:-}"
+                if command -v dotnet >/dev/null 2>&1; then
+                    TRACE_DOTNET_ROOT="$(dirname "$(readlink -f "$(command -v dotnet)")")"
+                    TRACE_RUN=()
+                elif [[ -d /run/current-system/sw/share/nix-ld/lib ]]; then
+                    TRACE_LD="/run/current-system/sw/share/nix-ld/lib${TRACE_LD:+:$TRACE_LD}"
+                fi
                 echo "[autotest] Starting dotnet-trace on PID=$CLIENT_PID (profile=${TRACE_PROFILE:-default}) -> ${TRACE_BASE}.speedscope.json"
-                DOTNET_ROOT="$TML_DIR/dotnet" TMPDIR="$ISO_SAVE/tmp" "${RUNNER[@]}" "$DOTNET_TRACE_BIN" collect --process-id "$CLIENT_PID" --format Speedscope "${PROF_ARG[@]}" "${DUR_ARG[@]}" --output "${TRACE_BASE}.nettrace" >"${TRACE_BASE}.log" 2>&1 || true
+                DOTNET_ROOT="$TRACE_DOTNET_ROOT" LD_LIBRARY_PATH="$TRACE_LD" TMPDIR="$ISO_SAVE/tmp" "${TRACE_RUN[@]}" "$DOTNET_TRACE_BIN" collect --process-id "$CLIENT_PID" --format Speedscope "${PROF_ARG[@]}" "${DUR_ARG[@]}" --output "${TRACE_BASE}.nettrace" >"${TRACE_BASE}.log" 2>&1 || true
             else
                 echo "[autotest] WARN: could not locate tModLoader PID for dotnet-trace." >&2
             fi

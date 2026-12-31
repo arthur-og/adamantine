@@ -123,7 +123,10 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 ### Profiling & Testing Pitfalls
 13. **Valid `dotnet-trace` profile names**:
     - `--trace-profile cpu-sampling` is **INVALID** in `dotnet-trace collect` (fails silently with no `.nettrace`). Use `--trace` (default profile) for CPU sampling, and `--trace --trace-profile gc-verbose` for GC allocation traces.
-14. **Live log location on Linux Steam**:
+14. **NixOS `dotnet-trace` OpenSSL `SIGABRT` (`CryptoNative_EnsureOpenSslInitialized`)**:
+    - `~/.dotnet/tools/dotnet-trace` uses the Nix ELF interpreter (`/nix/store/...-glibc-.../ld-linux-x86-64.so.2`), so `nix-ld` does NOT intercept it. Pointing `DOTNET_ROOT` at Steam/tModLoader's bundled `.NET 8.0.0` without `LD_LIBRARY_PATH` causes `dlopen("libssl.so.3")` to fail and `abort()` during `--format Speedscope` conversion (leaving a coredump).
+    - **Always** run `dotnet-trace` with the system/Nix `.NET` SDK (`DOTNET_ROOT="$(dirname "$(readlink -f "$(command -v dotnet)")")"`), or fallback to `LD_LIBRARY_PATH="/run/current-system/sw/share/nix-ld/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"` if using tML's runtime. Both `scripts/autotest-client.sh` and `scripts/profile-tml.sh` now handle this automatically.
+15. **Live log location on Linux Steam**:
     - Always inspect `~/.local/share/Steam/steamapps/common/tModLoader/tModLoader-Logs/client.log` (NOT `~/.local/share/Terraria/tModLoader/Logs/`).
     - Always verify the running tModLoader PID start time against the latest build timestamp before attributing screenshots/CSV rows to a change.
 

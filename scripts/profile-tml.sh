@@ -26,7 +26,14 @@ echo "[adamantine] Recording ${DURATION}s Speedscope trace from tModLoader PID=$
 
 DUR_HMS="$(printf '%02d:%02d:%02d' $((DURATION/3600)) $(((DURATION%3600)/60)) $((DURATION%60)))"
 
-dotnet-trace collect \
+TRACE_ENV=()
+if command -v dotnet >/dev/null 2>&1; then
+  TRACE_ENV+=("DOTNET_ROOT=$(dirname "$(readlink -f "$(command -v dotnet)")")")
+elif [[ -d /run/current-system/sw/share/nix-ld/lib ]]; then
+  TRACE_ENV+=("LD_LIBRARY_PATH=/run/current-system/sw/share/nix-ld/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}")
+fi
+
+env "${TRACE_ENV[@]}" dotnet-trace collect \
   --process-id "$PID" \
   --format Speedscope \
   --duration "$DUR_HMS" \
