@@ -22,6 +22,7 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
    - Real-CLR deterministic suite (`HeadlessTestSuite.cs`, 11/11 suites via `./scripts/verify.sh`): verifies parity, allocations, and real `tModLoader.dll` IL patches.
    - Real-GPU headless A/B (`./scripts/autotest-client.sh`) + in-game `ParityDebugMode` (`/adamantine parity on`).
 5. **Live Master Toggle Parity**: Every optimization must respect `AdamantineConfig.MasterEnabled` (and its own `Enable*` flag if exposed) with zero reload; detours that detach external hooks MUST restore them in `SyncMasterState(false)` (called by both `SetMasterEnabled` and `AdamantineConfig.OnChanged`) and `Unload()`.
+6. **Engineering-Only Repo (External Copy Control)**: This repository holds only engineering, code, reproducible benchmarks, and technical documentation. Do not create or independently rewrite promotional copy, social posts, commercial pitches, or marketing strategies. Public storefront copy (`mod/description_workshop.txt`, `mod/description.txt`, and the opening block of `README.md`) must follow the exact maintainer-approved copy (without adding em-dashes `—` or promotional adjectives).
 
 ---
 

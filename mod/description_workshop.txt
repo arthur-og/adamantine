@@ -1,40 +1,41 @@
-[h1]Adamantine — Maximum FPS, Zero Visual Compromise[/h1]
+[h1]Adamantine: 2x to 3x Faster Terraria, With Zero Visual Changes[/h1]
 
-[b]Double your FPS. Eliminate lag spikes. Keep 100% of your game's visuals and gameplay untouched.[/b]
+Usually, getting more FPS in modded Terraria means turning off particles, rain, gore, or lighting. [b]Adamantine doesn't touch a single visual.[/b] Every boss telegraph, particle, weather effect, and light stays 100% identical to vanilla, while your game runs dramatically faster and smoother.
 
-Most performance mods either give modest gains or force you to sacrifice visuals — turning off dust, hiding gore, stripping weather, or removing effects. [b]Adamantine does neither.[/b] Powered by a native high-speed engine under the hood, it unlocks a level of smoothness and FPS in both vanilla and massive modpacks that no other performance mod delivers — while your game looks, sounds, and plays [b]100% identical to vanilla[/b].
-
-[h2]What You Actually Gain (Real-GPU Benchmarks)[/h2]
+[h2]What You Actually Feel In-Game[/h2]
+Tested on a real GPU at 1920x1200 in both Vanilla tModLoader and a heavy 28-mod pack (Calamity, Fargo's Souls, Spirit Reforged, MagicStorage, and more):
 [list]
-[*][b]Up to 2× higher FPS in heavy modpacks[/b] — [b]54 → 114 FPS[/b] across biomes, [b]43 → 86 FPS[/b] in nonstop mobile boss arenas, and [b]35 → 76 FPS[/b] in chaotic worm-boss clusters (28-mod pack, 1920×1200)
-[*][b]Massive gains even in Vanilla tModLoader[/b] — [b]2.0× faster frame times[/b] overall and [b]79 → 118 FPS[/b] ([b]3.3×[/b] faster) in heavy boss fights
-[*][b]97–99% fewer lag spikes & micro-stutters[/b] — severe frame spikes dropped from [b]662 → 7[/b] during 60 seconds of continuous exploration and boss fights (and [b]283 → 3[/b] in static/combat scenes)
-[*][b]90–93% less memory churn[/b] — eliminates garbage-collector hitches during boss fights and cuts RAM usage by ~200–270 MB
-[*][b]0% visual or gameplay loss[/b] — every particle, boss telegraph, lighting color, liquid wave, weather effect, and modded mechanic stays intact
+[*][b]Double the FPS in heavy modpacks:[/b] 54 to 114 FPS exploring biomes, 43 to 86 FPS in mobile boss arenas, and 35 to 76 FPS in chaotic worm-boss fights.
+[*][b]Way smoother Vanilla too:[/b] 2x faster frame times overall, jumping from 79 to 118 FPS in heavy boss fights.
+[*][b]Almost zero mid-fight freezes:[/b] severe lag spikes (>25 ms) dropped from 662 down to 7 over 60 seconds of nonstop exploration and bosses (97% to 99% fewer stutters).
+[*][b]Plays smooth even on laptops:[/b] in power-saver mode, all 8 heavy 28-modpack scenarios stayed above 60 FPS with zero frame spikes (150 down to 0).
+[*][b]Lower RAM and cleaner fights:[/b] 90% to 93% fewer memory allocations and around 200 to 270 MB less RAM used, cutting out sudden boss-fight hitches.
+[*][b]Zero visual or gameplay compromise:[/b] nothing is hidden, simplified, or disabled.
 [/list]
 
-[h2]Open, Fair Benchmarks[/h2]
-In reproducible, fair head-to-head tests across both Vanilla tModLoader and a heavy 28-mod pack (covering static scenes, boss fights, and 15-second continuous world traversal), [b]Adamantine delivers more than 2× the frame-time reduction of any other Workshop performance mod tested[/b] — without disabling a single visual effect.
-Full methodology, configurations, and raw numbers are public on GitHub:
+[h2]Why It Stands Out (Open, Fair Benchmarks)[/h2]
+We ran public, reproducible benchmarks side by side with other popular Workshop performance mods across Vanilla and the same 28-mod pack. Every mod has its own approach and strengths, and in these tests [b]Adamantine delivered more than 2x the frame-time reduction of any other performance mod tested[/b], without turning off a single visual effect.
+
+Full test setup, configs, and raw data are open on GitHub:
 https://github.com/arthur-og/adamantine/blob/main/docs/COMPETITOR_BENCHMARKS.md
 
-[h2]See the Difference Live in 1 Second[/h2]
-Don't take our word for it — test it in your own world with [b]zero reload[/b]:
+[h2]Test It Live in 1 Second (No Reload)[/h2]
+The easiest way to see the jump is in your own world:
 [list]
-[*]Type [code]/adamantine toggle[/code] in chat (or enable the optional HUD toggle button) to switch Adamantine ON and OFF in real time and watch your FPS and frame smoothness jump instantly.
-[*]Type [code]/adamantine diagnose[/code] anytime for a quick performance health report.
+[*]Type [code]/adamantine toggle[/code] in chat (or turn on the optional HUD button) to switch Adamantine ON and OFF mid-game and watch your FPS jump live.
+[*]Type [code]/adamantine diagnose[/code] anytime for a quick breakdown of your frame times and mod load.
 [/list]
 
-[h2]Drop-In, Client-Side & Modpack Ready[/h2]
+[h2]Safe, Client-Side & Ready for Big Modpacks[/h2]
 [list]
-[*][b]Client-side only[/b] — safe to add or remove anytime. Works in multiplayer and co-op even if the server or your friends don't have it installed.
-[*][b]Built for big modpacks[/b] — tested alongside Calamity, Fargo's (Mutant & Souls), Spirit Reforged, MagicStorage, Luminance, Catalyst, HEROsMod, SummonersAssociation, Daybreak, PrismaAlchemy, and more.
-[*][b]Pairs great with HighFPSSupport[/b] for 120 / 144 / 240 Hz monitors.
-[*][b]Works out of the box on Windows, Linux, and macOS (Intel & Apple Silicon)[/b] with automatic safe fallback if anything is unsupported.
-[*][b]Tip:[/b] To avoid duplicate hooks, use Adamantine on its own instead of stacking overlapping engine optimizers (such as [i]Not Quite Nitrate[/i] or [i]tOptimization[/i]).
+[*][b]Client-side only:[/b] add or remove anytime without risking your world. Works in multiplayer and co-op even if the server or your friends don't install it.
+[*][b]Tested with major modpacks:[/b] Calamity, Fargo's (Mutant & Souls), Spirit Reforged, MagicStorage, Luminance, Catalyst, HEROsMod, SummonersAssociation, Daybreak, PrismaAlchemy, and more.
+[*][b]Great with HighFPSSupport[/b] if you play on a 120, 144, or 240 Hz monitor.
+[*][b]Works out of the box[/b] on Windows, Linux, and macOS (Intel and Apple Silicon), with automatic safe fallback.
+[*][b]Compatibility note:[/b] for best results and to avoid overlapping patches, use Adamantine on its own instead of stacking other engine optimizers like [i]Not Quite Nitrate[/i] or [i]tOptimization[/i].
 [/list]
 
-[h2]Source Code, Benchmarks & Support[/h2]
-100% open source, verified with automated parity tests and public benchmarks:
+[h2]Open Source & Support[/h2]
+Source code, issue tracker, and reproducible benchmarks:
 https://github.com/arthur-og/adamantine
-[i](Forks: please rename the internal mod name before publishing to the Workshop.)[/i]
+[i](If you fork this mod, please rename the internal mod name before publishing to the Workshop.)[/i]

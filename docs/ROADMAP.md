@@ -317,7 +317,6 @@
   - Verified Adamantine `v0.2.0` vs `Not Quite Nitrate v1.0.9.1`, `tOptimization v0.41.1`, `Clientside Lag Prevention v2.0.1`, and `Lag Remover v1.9` across **both `vanilla` and `28-modpack`** (`normal` + `journey`), with log-verified hook activation and fair configs:
     - **28-Modpack:** **`2.87× / 114.3 FPS`** (`normal`) & **`2.82× / 106.4 FPS`** (`journey`) vs best rival `1.16–1.18× / 69–70 FPS`.
     - **Vanilla:** **`2.02× / 119.8 FPS`** (`normal`) & **`1.89× / 119.3 FPS`** (`journey`, `worm_boss_cluster 3.34× / 118.4 FPS`) vs best rival `1.08–1.10×`.
-- **Steam Workshop Positioning (`1dae89d`):** Updated `mod/description_workshop.txt`, `mod/description.txt`, `README.md`, and `docs/COMPATIBILITY.md` to highlight player-facing FPS/stutter/RAM gains and zero visual compromise while linking open benchmarks.
 
 ## Next High-Value Levers (Post-`v0.2.0` / Future)
 

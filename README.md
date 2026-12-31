@@ -1,27 +1,27 @@
-# Adamantine (`v0.2.0`) — Maximum FPS, Zero Visual Compromise
+# Adamantine (`v0.2.0`): 2x to 3x Faster Terraria, Zero Visual Compromise
 
-**Double your FPS. Eliminate lag spikes. Keep 100% of your game's visuals and gameplay untouched.**
+Usually, getting more FPS in modded Terraria means turning off particles, rain, gore, or lighting. **Adamantine does not change a single visual or mechanic.** Every particle, boss telegraph, light color, and weather effect stays 100% identical to vanilla, while your game runs up to **2.87x faster** with **97% to 99% fewer severe lag spikes**.
 
-**Adamantine** is a client-side native & managed performance accelerator (**Rust + AVX2/SSE2/NEON + C# .NET 8**) for **tModLoader (Terraria 1.4.4)** — bundling portable native libraries for **Windows, Linux, and macOS (Intel & Apple Silicon)**.
+**Adamantine** is an open-source, client-side native + managed performance accelerator (**Rust + AVX2/SSE2/NEON + C# .NET 8**) for **tModLoader (Terraria 1.4.4)**, bundling portable native libraries for **Windows, Linux, and macOS (Intel & Apple Silicon)**. Tested across Vanilla and heavy modpacks (Calamity, Fargo's Mutant & Souls 2.0, Spirit Reforged, CalValEX, Catalyst, Luminance, Lights, HEROsMod, MagicStorage, SummonersAssociation, Daybreak, HighFPSSupport).
 
-Unlike approaches that trade visual fidelity for speed (disabling dust, gore, rain, or lighting), Adamantine keeps your game **100% visually and mechanically identical to vanilla** while delivering pure engine performance you won't find anywhere else — tested across vanilla Terraria and heavy modpacks (Calamity, Fargo's Mutant & Souls 2.0, Spirit Reforged, CalValEX, Catalyst, Luminance, Lights, HEROsMod, MagicStorage, SummonersAssociation, Daybreak, HighFPSSupport).
+## Headline Results (`v0.2.0`, `1920x1200`, Real GPU)
 
-## Headline Results (`v0.2.0`, `1920×1200`, Real GPU)
+Measured via standalone `ZBenchHarness` (clean baseline, isolated saves, full reproducible reports in [`docs/BENCHMARK_HISTORY.md`](docs/BENCHMARK_HISTORY.md) and [`docs/COMPETITOR_BENCHMARKS.md`](docs/COMPETITOR_BENCHMARKS.md)):
 
-Measured via standalone `ZBenchHarness` (zero optimization hooks in the baseline, isolated saves, full reproducible reports in [`docs/BENCHMARK_HISTORY.md`](docs/BENCHMARK_HISTORY.md) and [`docs/COMPETITOR_BENCHMARKS.md`](docs/COMPETITOR_BENCHMARKS.md)):
+| Scenario | Without Adamantine | With Adamantine `v0.2.0` | Gain |
+| --- | --- | --- | --- |
+| **28-Modpack (biomes / normal)** | `54.6 FPS` (`283` spikes) | **`114.3 FPS` (`3` spikes)** | **`2.87x` faster** (`-99%` spikes) |
+| **28-Modpack (60s exploration / journey)** | `54.8 FPS` (`662` spikes) | **`106.4 FPS` (`7` spikes)** | **`2.82x` faster** (`-99%` spikes) |
+| **28-Modpack (worm boss cluster)** | `35.2 FPS` (`22.49 ms`) | **`76.3 FPS` (`5.96 ms`)** | **`3.77x` faster** |
+| **28-Modpack (mobile boss arena)** | `43.0 FPS` (`14.56 ms`) | **`86.1 FPS` (`4.84 ms`)** | **`3.01x` faster** |
+| **Vanilla tModLoader (worm boss)** | `78.9 FPS` (`10.36 ms`) | **`118.4 FPS` (`3.10 ms`)** | **`3.34x` faster** (`2.02x` overall) |
+| **Laptop `power-saver` (28-modpack)** | `150` spikes (worm boss) | **`0` spikes (`8/8` scenarios `>= 60 FPS`)** | **`2.91x` faster** (`60.6-116.9 FPS`) |
 
-- **28-Modpack — Up to `2.87×` faster (`54.6 → 114.3 FPS` `normal`, `54.8 → 106.4 FPS` `journey`):**
-  - **97–99% fewer severe lag spikes (`>25ms`):** `283 → 3` (`normal`) and `662 → 7` (`journey`, 60s continuous exploration & boss arenas).
-  - **90–93% fewer GC allocations:** `314 → 22 KB/f` (`0/0/0` GC pauses in `normal`), `370 → 33 KB/f` (`journey`), Peak RSS `-197` to `-273 MB`.
-  - **Heavy Boss Combat:** `worm_boss_cluster` `22.49 → 5.96 ms` (**`3.77×`**, `35.2 → 76.3 FPS`); `mobile_boss_arena` `14.56 → 4.84 ms` (**`3.01×`**, `43.0 → 86.1 FPS`).
-- **Vanilla Terraria + tModLoader — Up to `2.02×` faster (`4.39 → 2.18 ms`, `96 → 10 KB/f`, `0/0/0` GC):**
-  - `worm_boss_cluster` vanilla: `10.36 → 3.10 ms` (**`3.34×`**, `78.9 → 118.4 FPS`), `2/0/0` spikes across all 10 scenarios.
-- **Open, Fair Head-to-Head Benchmarks ([`docs/COMPETITOR_BENCHMARKS.md`](docs/COMPETITOR_BENCHMARKS.md)):**
-  - Across both **Vanilla** and the **28-Modpack** (`normal` + 15s `journey` suites), Adamantine `v0.2.0` delivers **over 2× the frame-time reduction** of every other Workshop performance mod tested — with **0% visual loss**:
-    - *28-Modpack (`normal` / `journey`):* **Adamantine `v0.2.0` (`2.87× / 2.82×`, `114.3 / 106.4 FPS`)** vs `tOptimization v0.41.1` (`1.16× / 1.16×`, `69.4 / 70.0 FPS`), `Clientside Lag Prevention v2.0.1` (`1.18× / 1.16×`, visual-reducing), `Lag Remover v1.9` (`1.14× / 1.14×`, visual-reducing), `Not Quite Nitrate v1.0.9.1` (`1.04× / 1.08×`).
-    - *Vanilla (`normal` / `journey`):* **Adamantine `v0.2.0` (`2.02× / 1.89×`, `119.8 / 119.3 FPS`)** vs `Clientside Lag Prevention` (`1.08× / 1.10×`), `tOptimization` (`1.00× / 1.01×`), `Lag Remover` (`0.99× / 1.01×`), `Not Quite Nitrate` (`0.90× / 0.86×`).
-- **Low-Power / Laptop (`power-saver`, `profiles/autotest-20261228-214308/report.csv`):** **8/8 28-modpack scenarios `>= 60 FPS` (`60.6–116.9 FPS`)**, **`0` frame spikes** (`worm_boss_cluster` `44.09 → 15.13 ms / 2.91× / 60.6 FPS`, spikes `150 → 0`).
-- **42-Scenario Vanilla `power-saver` Sweep (`115317`, `7,560` frames):** **`0` frame spikes (`565 → 0`)**, **`96.4 → 16.0 KB/f` (`-83.4%` alloc)**, **`19 → 1` total GCs**.
+- **Memory & GC hygiene:** `90%` to `93%` fewer allocations (`314 -> 22 KB/f`, `0/0/0` GC pauses in normal), cutting Peak RSS by `197` to `273 MB`.
+- **Open head-to-head benchmarks ([`docs/COMPETITOR_BENCHMARKS.md`](docs/COMPETITOR_BENCHMARKS.md)):** across both Vanilla and the 28-Modpack (`normal` + 15s `journey`), Adamantine `v0.2.0` delivers **over 2x the frame-time reduction** of every other Workshop performance mod tested, with **0% visual loss**:
+  - *28-Modpack (`normal` / `journey`):* **Adamantine `v0.2.0` (`2.87x / 2.82x`, `114.3 / 106.4 FPS`)** vs `tOptimization v0.41.1` (`1.16x / 1.16x`, `69.4 / 70.0 FPS`), `Clientside Lag Prevention v2.0.1` (`1.18x / 1.16x`, visual-reducing), `Lag Remover v1.9` (`1.14x / 1.14x`, visual-reducing), `Not Quite Nitrate v1.0.9.1` (`1.04x / 1.08x`).
+  - *Vanilla (`normal` / `journey`):* **Adamantine `v0.2.0` (`2.02x / 1.89x`, `119.8 / 119.3 FPS`)** vs `Clientside Lag Prevention` (`1.08x / 1.10x`), `tOptimization` (`1.00x / 1.01x`), `Lag Remover` (`0.99x / 1.01x`), `Not Quite Nitrate` (`0.90x / 0.86x`).
+- **42-Scenario Vanilla `power-saver` Sweep (`7,560` frames):** `565 -> 0` frame spikes, `96.4 -> 16.0 KB/f` (`-83.4%` alloc), `19 -> 1` total GCs.
 
 ## Subsystems & Measured Results (`side = Client`, `ABI v1`)
 
