@@ -1,4 +1,4 @@
-displayName = Adamantine
+displayName = Adamantine (Native Performance Accelerator & FPS Booster)
 author = Arthur
 version = 0.2.1
 side = Client

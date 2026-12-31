@@ -1,6 +1,6 @@
 [h1]Adamantine: 2x to 3x Faster Terraria, With Zero Visual Changes[/h1]
 
-Usually, getting more FPS in modded Terraria means turning off particles, rain, gore, or lighting. [b]Adamantine doesn't touch a single visual.[/b] Every boss telegraph, particle, weather effect, and light stays 100% identical to vanilla, while your game runs dramatically faster and smoother.
+Usually, getting more FPS in modded Terraria means turning off particles, rain, gore, or lighting. [b]Adamantine doesn't touch a single visual.[/b] Instead of hiding effects, it offloads heavy engine bottlenecks (like lighting blur, collision checks, tile rendering, and memory allocations) to a [b]native Rust + SIMD engine (AVX2/SSE2/NEON) paired with optimized C# (.NET 8)[/b]. Your game looks, sounds, and plays 100% identical to vanilla, while running dramatically faster and smoother.
 
 [h2]What You Actually Feel In-Game[/h2]
 Tested on a real GPU at 1920x1200 in both Vanilla tModLoader and a heavy 28-mod pack (Calamity, Fargo's Souls, Spirit Reforged, MagicStorage, and more):
@@ -9,7 +9,7 @@ Tested on a real GPU at 1920x1200 in both Vanilla tModLoader and a heavy 28-mod 
 [*][b]Way smoother Vanilla too:[/b] 2x faster frame times overall, jumping from 79 to 118 FPS in heavy boss fights.
 [*][b]Almost zero mid-fight freezes:[/b] severe lag spikes (>25 ms) dropped from 662 down to 7 over 60 seconds of nonstop exploration and bosses (97% to 99% fewer stutters).
 [*][b]Plays smooth even on laptops:[/b] in power-saver mode, all 8 heavy 28-modpack scenarios stayed above 60 FPS with zero frame spikes (150 down to 0).
-[*][b]Lower RAM and cleaner fights:[/b] 90% to 93% fewer memory allocations and around 200 to 270 MB less RAM used, cutting out sudden boss-fight hitches.
+[*][b]Native-speed lighting & lower RAM:[/b] native Rust SIMD lighting blur runs up to 19x faster (bit-exact with vanilla), paired with 90% to 93% fewer memory allocations and 200 to 270 MB less RAM used to eliminate sudden boss-fight GC hitches.
 [*][b]Zero visual or gameplay compromise:[/b] nothing is hidden, simplified, or disabled.
 [/list]
 
