@@ -309,11 +309,23 @@
     - `mobile_boss_arena`: `13.30 ms (48.3 FPS)` → `v0.1.3 8.17 ms (57.0 FPS)` → **`v2.0 5.55 ms (72.2 FPS, 2.39× vs Van / 1.47× vs 0.1.3, spikes 211→120→9, alloc 281→98.3→51.5 KB/f)`**
     - `biome_grand_tour`: `11.50 ms (58.1 FPS)` → `v0.1.3 7.05 ms (64.2 FPS)` → **`v2.0 4.86 ms (87.6 FPS, 2.37× vs Van / 1.45× vs 0.1.3, spikes 48→65→3, alloc 176→82.5→21.0 KB/f)`**
 
-## Next High-Value Levers (Post-`v2.0` / Future)
+### Phase 4.1 (`v0.2.0` Release, Rounds 16–17, Standalone `ZBenchHarness` Registry & Workshop Competitor Benchmarks) ✅
+- **Rounds 16–17 (`FastModCompatSystem.cs` → 63 `TryPatch*` methods):** Zero-SyncProxy `TileDrawing.GetTileDrawData` inline (detaching `SpiritReforged.FrameHeightSet` + `DaybreakTileSets`), `TriggersSet.Reset` zero-alloc, `WindGrid.ScanPlayer` zero-alloc, `SpiritReforged.TileMerger` 8× constant `int[]` hoist, `BestiaryRespriteSystem` change-gate, `PotionBag.AnyCompletedPotions`, `RadiantPlayer.PreUpdate`, and `TeamSpectate` UI layer cache. Released and tagged as **`v0.2.0`** (`d5d3b70`) with 3-OS native libs (`libadamantine.so`, `adamantine.dll`, `libadamantine.dylib` Universal2 ARM64 NEON).
+- **NixOS `dotnet-trace` OpenSSL Fix (`95025aa`):** Fixed `CryptoNative_EnsureOpenSslInitialized` `SIGABRT` in `scripts/autotest-client.sh` and `scripts/profile-tml.sh` by routing `dotnet-trace` through the system/Nix `.NET` runtime (or `nix-ld` `LD_LIBRARY_PATH` fallback).
+- **Standalone `ZBenchHarness` Registry (`tools/bench-harness/`, `scripts/bench-registry.sh`, `docs/BENCHMARK_HISTORY.md`):** True zero-Adamantine baseline + untouched historical versions `v0.1.0`..`v0.2.0` across `normal` (10 scenarios) and `journey` (4 × 15s = `3,600` frames) with 23-subphase X-rays and worst-spike forensics.
+- **Fair Head-to-Head Workshop Competitor Suite (`scripts/bench-competitors.sh`, `docs/COMPETITOR_BENCHMARKS.md`, `2dabe22`):**
+  - Verified Adamantine `v0.2.0` vs `Not Quite Nitrate v1.0.9.1`, `tOptimization v0.41.1`, `Clientside Lag Prevention v2.0.1`, and `Lag Remover v1.9` across **both `vanilla` and `28-modpack`** (`normal` + `journey`), with log-verified hook activation and fair configs:
+    - **28-Modpack:** **`2.87× / 114.3 FPS`** (`normal`) & **`2.82× / 106.4 FPS`** (`journey`) vs best rival `1.16–1.18× / 69–70 FPS`.
+    - **Vanilla:** **`2.02× / 119.8 FPS`** (`normal`) & **`1.89× / 119.3 FPS`** (`journey`, `worm_boss_cluster 3.34× / 118.4 FPS`) vs best rival `1.08–1.10×`.
+- **Steam Workshop Positioning (`1dae89d`):** Updated `mod/description_workshop.txt`, `mod/description.txt`, `README.md`, and `docs/COMPATIBILITY.md` to highlight player-facing FPS/stutter/RAM gains and zero visual compromise while linking open benchmarks.
 
-1. **Live Co-op & Reload Stress Check**:
+## Next High-Value Levers (Post-`v0.2.0` / Future)
+
+1. **Calamity + Infernum / Wrath of the Gods Benchmark & Profile Pack**:
+   - Add a `calamity` pack preset to `scripts/bench-competitors.sh` (exercising `tOptimization`'s Calamity/Infernum/Noxus integrations head-to-head against Adamantine) and profile Calamity-specific hot loops for `v0.2.1`.
+2. **Live Co-op & Reload Stress Check**:
    - Run a real multiplayer Host & Play session to validate `SteamPresenceSystem` lobby join visibility and `SpatialGridSystem` `netOffset` hitboxes with remote players, plus 3× consecutive *Reload Mods* with zero warnings or ALC leaks.
-2. **Release Binary Sync**:
+3. **Release Binary Sync**:
    - Before publishing a new Steam Workshop build whenever `native/` changes, run `./scripts/build-windows.sh` so `mod/Native/adamantine.dll` stays aligned with `libadamantine.so` (`ABI v1`).
-3. **Optional Phase 4 — Extra Headroom Above `60.6 FPS` in Extreme Worm Bosses**:
-   - Only if needed beyond the `8/8 >= 60 FPS` target: profile `DrawProjectiles`, `DrawNPCs`, and `ProjectileLoader.ProjectileAI` in `worm_boss_cluster` (`upd=7.83 ms + draw=7.30 ms`) via `./scripts/autotest-client.sh --modpack --scenarios worm_boss_cluster --frames 240 --warmup 180 --pass-mode adm --trace`.
+4. **Optional Extra Headroom in Extreme Worm Bosses**:
+   - Profile `DrawProjectiles`, `DrawNPCs`, and `ProjectileLoader.ProjectileAI` in `worm_boss_cluster` via `./scripts/autotest-client.sh --modpack --scenarios worm_boss_cluster --frames 240 --warmup 180 --pass-mode adm --trace`.

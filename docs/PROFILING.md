@@ -257,3 +257,16 @@ Recorded with `powerprofilesctl = power-saver` (`P[0-3] ~1.1–1.3 GHz`, `E[4-11
   - `custom_spot`: `20.80 → 6.90 ms` (**`3.01×`**, alloc `325.4 → 42.9 KB/f`, `26,562` FNA skips, `750` VB reads, `480` FlameField skips)
   - `cave_dark`: `17.36 → 8.13 ms` (**`2.14×`**, down from `12.68 ms` pre-v2, alloc `317.4 → 44.2 KB/f`, `27,062` FNA skips, `636` VB reads)
 - **Post-v2 CPU Speedscope (`profiles/autotest-20261230-200625/cave-v2.speedscope.json`):** `Effect.INTERNAL_applyEffect` dropped from `5.5–5.8%` → **`2.93%`**, `Texture2D.SetData` (`4.38%`) and `FlameFieldRenderer` eliminated from top hotspots; top remaining modded hot call in `cave_dark` is `FargowiltasSouls.BounshroomTile.PostDraw` (`AssetRepository.Request`, `1.48%`).
+
+## 9. Standalone `ZBenchHarness` Historical Registry & Steam Workshop Competitor Benchmarks (`v0.2.0`)
+
+To guarantee zero measurement bias (zero Adamantine hooks loaded during the pure baseline, untouched historical commits, and fair head-to-head comparisons against other Steam Workshop performance mods), all release benchmarks now run through the standalone [`tools/bench-harness/`](../tools/bench-harness/) (`ZBenchHarness.tmod`) microscope mod:
+
+- **Versioned Historical Registry ([`docs/BENCHMARK_HISTORY.md`](BENCHMARK_HISTORY.md) & [`benchmarks/history.json`](../benchmarks/history.json)):**
+  - Command: `./scripts/bench-registry.sh --all` (or `--baseline-only` after a Terraria/tModLoader update).
+  - Covers `Sem Adamantine (Puro)` + untouched `v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.1.5`, `v0.1.6`, and `v0.2.0` across `normal` (10 scenarios) and `journey` (4 × 15s = `3,600` frames) with 23-subphase X-rays and worst-spike forensics.
+- **Fair Head-to-Head Workshop Competitor Suite ([`docs/COMPETITOR_BENCHMARKS.md`](COMPETITOR_BENCHMARKS.md) & [`benchmarks/competitors.json`](../benchmarks/competitors.json)):**
+  - Command: `./scripts/bench-competitors.sh --pack both` (`vanilla` + `28-modpack`, `normal` + `journey`).
+  - Benchmarks `Sem Mod (Puro)`, `Not Quite Nitrate v1.0.9.1`, `tOptimization v0.41.1` (official `Recommended` preset), `Clientside Lag Prevention v2.0.1` (`SkipBlack=Always`, `IgnoreDust/Gore/Rain=IfBossAlive`), `Lag Remover v1.9` (default max), and `Adamantine v0.2.0` (default, 0% visual loss) in isolated saves with log-verified hook activation:
+    - **28-Modpack (`normal` / `journey`):** **Adamantine `v0.2.0` `3.75 ms / 114.3 FPS` (`2.87×`, `21.9 KB/f`, `0/0/0` GC) and `3.92 ms / 106.4 FPS` (`2.82×`, `32.7 KB/f`, `2/1/0` GC)** vs `tOptimization` (`1.16× / 69.4–70.0 FPS`), `Clientside Lag Prevention` (`1.16–1.18× / 69.1–70.2 FPS`), `Lag Remover` (`1.14× / 67.5–67.6 FPS`), `Not Quite Nitrate` (`1.04–1.08× / 59.4–63.3 FPS`).
+    - **Vanilla (`normal` / `journey`):** **Adamantine `v0.2.0` `2.18 ms / 119.8 FPS` (`2.02×`, `9.8 KB/f`, `0/0/0` GC) and `2.21 ms / 119.3 FPS` (`1.89×`, `23.2 KB/f`)** vs `Clientside Lag Prevention` (`1.08–1.10×`), `tOptimization` (`1.00–1.01×`, with `projectilefast=True`), `Lag Remover` (`0.99–1.01×`), `Not Quite Nitrate` (`0.86–0.90×`).
