@@ -69,6 +69,9 @@ In Terraria's `LightMap`, `_colors` is `Vector3[]` in column-major order (`index
 - **`FastWeatherSystem.cs`**: `Main.DrawRain` & `Rain.Update` pitch-black/off-screen culling + boss rain draw suppression (gated on `BossAutoBoostEnabled`).
 - **`FastChatTextSystem.cs`**: plain-string `SpriteBatch.DrawString` fast-path across all 3 `ChatManager` `string` overloads + `DrawColorCodedStringShadow(TextSnippet[])` routing through patched `DrawColorCodedString(TextSnippet[])` (`0%` `Regex.Split`).
 - **`FastSoundSystem.cs`**: `SoundPlayer.Play_Inner` early-exit for strictly inaudible non-looped sounds without custom callbacks.
+- **`FastFnaBatchSystem.cs`**: `SpriteBatch.FlushBatch` IL skip for empty `Main.spriteBatch` flushes (strictly excludes `TileBatch._spriteBatch` and custom effects) + zero-alloc `TileBatch.DrawBatch`/`SortedDrawBatch` primary `VertexBuffer` read.
+- **`FrameBudgetGovernorSystem.cs`**: 120-frame zero-alloc frametime ring buffer (`P50/P95/P99/Spikes`) + hysteresis L0/L1/L2 Dynamic Frame-Budget Governor (`PostDrawInterface`, strictly zero overrides at Level 0).
+- **`AdamantineDiagnosticsSystem.cs`**: `/adamantine diagnose [frames|now]` structured `schemaVersion=2` JSON export (`<SavePath>/adamantine-diagnose.json`) + automated conflict/health advisories.
 - **`PCoreAffinitySystem.cs`**: Linux 3-tier topology (`Main=P`, `Workers/GL=E`, excluding `LP-E` via relative `>= 10%` freq gap) + Windows hybrid P-core pinning (`GetLogicalProcessorInformationEx`) + macOS XNU QoS (`USER_INTERACTIVE` P-core cluster for Main Thread, `USER_INITIATED` for Rayon workers), lock-guarded off-thread worker reclaim, full restore on `/adamantine off` and `Unload()`.
 - **`SteamPresenceSystem.cs`**: periodic Steamworks `"connect"` (`+connect_lobby <id>`) & `"status"` RichPresence refresh for Linux/Family Sharing co-op visibility.
 

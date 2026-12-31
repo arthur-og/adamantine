@@ -10,7 +10,7 @@ public sealed class DiagnosticsCommand : ModCommand
 {
     public override string Command => "adamantine";
     public override CommandType Type => CommandType.Chat;
-    public override string Usage => "/adamantine <status | top | profile [frames] | on|off|toggle | button on|off | bossboost on|off | bench [frames] | light on|off | spatial on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | walls on|off | scan on|off | cull on|off | bg on|off | dust on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
+    public override string Usage => "/adamantine <status | top | diagnose [frames|now] | profile [frames] | on|off|toggle | button on|off | bossboost on|off | fna on|off | governor on|off | budget <8-25> | bench [frames] | light on|off | spatial on|off | slices on|off | sliced on|off | liquid on|off | plot on|off | black on|off | walls on|off | scan on|off | cull on|off | bg on|off | dust on|off | gore on|off | weather on|off | scan-st on|off | metrics-interval 1-16 | minimap-interval 1-12 | parity on|off|reset | reset-errors>";
     public override string Description => "Inspect and control Adamantine native acceleration kernels.";
 
     public override void Action(CommandCaller caller, string input, string[] args)
@@ -54,8 +54,13 @@ public sealed class DiagnosticsCommand : ModCommand
                 $"[Adamantine] SpatialGrid(IL={SpatialGridSystem.DamageIlPatched}): ticks={SpatialGridSystem.RebuiltTicks}, activeNPCs={SpatialGridSystem.LastActiveNpcCount}, skip={SpatialGridSystem.DamageEmptySkips}, filt={SpatialGridSystem.DamageFilteredScans}, fb={SpatialGridSystem.DamageCustomFallbacks}/{SpatialGridSystem.DamageOobFallbacks}, custom={SpatialGridSystem.CustomCollidingProjectileTypes} | " +
                 $"DustCull: off={FastDustSystem.TotalCulledDust}, thin={FastDustSystem.TotalThinnedDust}, gore={FastDustSystem.TotalCulledGore}, ndSkip={FastDustSystem.NewDustOffscreenSkipped}/{FastDustSystem.NewDustCapSkipped} | Rain(d/s/c): {FastWeatherSystem.RainDrawn}/{FastWeatherSystem.RainSkippedDraw}/{FastWeatherSystem.RainCulled}",
                 Color.LightGray);
+            var snap = FrameBudgetGovernorSystem.GetSnapshot();
             caller.Reply(
-                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | Compat(calVal={FastModCompatSystem.CalValExCacheActive}/{FastModCompatSystem.CalValExCacheHits},scene={FastModCompatSystem.SceneEffectReuseActive}/{FastModCompatSystem.SceneEffectListReuses},slope={FastModCompatSystem.SlopeCollisionZeroAllocActive},pylon={FastModCompatSystem.PylonCheckFastActive}) | Chat({FastChatTextSystem.HookedCount}/3,il={FastChatTextSystem.SnippetIlPatched},{FastChatTextSystem.FastPathDraws}/{FastChatTextSystem.FastSnippetSplits}) | Sound(ok={FastSoundSystem.IsHooked},m={FastSoundSystem.SkippedMuted},f={FastSoundSystem.SkippedFar}) | Steam: {SteamPresenceSystem.Status}",
+                $"[Adamantine] Affinity: {PCoreAffinitySystem.Status} (moved={PCoreAffinitySystem.ReleasedWorkers}) | BossBoost: {(AdamantineConfig.BossAutoBoostEnabled ? "on" : "off")}(active={FastDustSystem.IsBossActive}) | " +
+                $"FNA(il={FastFnaBatchSystem.FlushBatchIlPatched}/{FastFnaBatchSystem.TileDrawBatchIlPatched},skip={FastFnaBatchSystem.EmptyBatchSkips},vb0={FastFnaBatchSystem.ZeroAllocVertexBufferReads}) | " +
+                $"Gov(on={AdamantineConfig.FrameBudgetGovernorEnabled},L{FrameBudgetGovernorSystem.CurrentLevel},target={AdamantineConfig.TargetFrameBudgetMsCached:F1}ms,work={snap.AvgWorkMs:F1}ms,live={snap.LiveFps:F0}FPS,P99={snap.P99Ms:F1}ms) | " +
+                $"Compat(calVal={FastModCompatSystem.CalValExCacheActive}/{FastModCompatSystem.CalValExCacheHits},scene={FastModCompatSystem.SceneEffectReuseActive}/{FastModCompatSystem.SceneEffectListReuses},slope={FastModCompatSystem.SlopeCollisionZeroAllocActive},pylon={FastModCompatSystem.PylonCheckFastActive},flame={FastModCompatSystem.FargoFlameFieldSkips}) | " +
+                $"Chat({FastChatTextSystem.HookedCount}/3,il={FastChatTextSystem.SnippetIlPatched},{FastChatTextSystem.FastPathDraws}/{FastChatTextSystem.FastSnippetSplits}) | Sound(ok={FastSoundSystem.IsHooked},m={FastSoundSystem.SkippedMuted},f={FastSoundSystem.SkippedFar}) | Steam: {SteamPresenceSystem.Status}",
                 Color.LightGray);
             return;
         }
@@ -116,6 +121,43 @@ public sealed class DiagnosticsCommand : ModCommand
                 config.EnableBossAutoBoost = bossBoost;
                 AdamantineConfig.RefreshCachedFlags();
                 caller.Reply($"[Adamantine] Boss Fight Auto-Boost = {(config.EnableBossAutoBoost ? "ON" : "OFF")} (bossDustCap={config.BossCosmeticDustCap})", Color.LightGreen);
+                break;
+
+            case "fna" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool fnaOn):
+                config.EnableFastFnaBatch = fnaOn;
+                AdamantineConfig.RefreshCachedFlags();
+                FastFnaBatchSystem.ResetStats();
+                caller.Reply($"[Adamantine] EnableFastFnaBatch = {config.EnableFastFnaBatch} (stats reset)", Color.LightGreen);
+                break;
+
+            case "governor" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool govOn):
+                config.EnableFrameBudgetGovernor = govOn;
+                AdamantineConfig.RefreshCachedFlags();
+                FrameBudgetGovernorSystem.SyncMasterState(AdamantineConfig.FrameBudgetGovernorEnabled);
+                caller.Reply($"[Adamantine] EnableFrameBudgetGovernor = {config.EnableFrameBudgetGovernor} (target={config.TargetFrameBudgetMs:F1}ms)", Color.LightGreen);
+                break;
+
+            case "budget" when args.Length >= 2 && config is not null && float.TryParse(args[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float budgetMs):
+                config.TargetFrameBudgetMs = Math.Clamp(budgetMs, 8.0f, 25.0f);
+                AdamantineConfig.RefreshCachedFlags();
+                caller.Reply($"[Adamantine] TargetFrameBudgetMs = {config.TargetFrameBudgetMs:F1}ms", Color.LightGreen);
+                break;
+
+            case "diagnose":
+                if (args.Length >= 2 && args[1].Equals("now", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = AdamantineDiagnosticsSystem.RunInstantSnapshot();
+                }
+                else
+                {
+                    int diagFrames = 180;
+                    if (args.Length >= 2 && int.TryParse(args[1], out int parsedDiag))
+                        diagFrames = parsedDiag;
+                    if (AdamantineDiagnosticsSystem.StartCapture(diagFrames))
+                        caller.Reply($"[Adamantine] Diagnostic capture started ({Math.Clamp(diagFrames, 60, 1800)} frames). JSON will save to adamantine-diagnose.json.", Color.LightCyan);
+                    else
+                        caller.Reply("[Adamantine] A diagnostic capture is already running.", Color.Yellow);
+                }
                 break;
 
             case "spatial" when args.Length >= 2 && config is not null && TryParseOnOff(args[1], out bool spatialOn):

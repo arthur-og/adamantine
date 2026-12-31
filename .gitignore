@@ -5,6 +5,8 @@ native/Cargo.lock
 # .NET / tModLoader build artifacts
 /mod/bin/
 /mod/obj/
+/tools/bench-harness/bin/
+/tools/bench-harness/obj/
 *.tmod
 *.user
 *.suo
@@ -20,6 +22,7 @@ native/Cargo.lock
 /profiles/*.json
 /profiles/*.log
 /profiles/autotest-*/
+/profiles/registry-*/
 /profiles/trace-*/
 
 # OS / Editor

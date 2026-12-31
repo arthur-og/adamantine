@@ -30,6 +30,9 @@ public sealed class AdamantineConfig : ModConfig
     internal static bool FastWeatherEnabled = true;
     internal static bool SpatialGridEnabled = true;
     internal static bool BossAutoBoostEnabled = true;
+    internal static bool FastFnaBatchEnabled = true;
+    internal static bool FrameBudgetGovernorEnabled = true;
+    internal static float TargetFrameBudgetMsCached = 15.0f;
 
     internal static void ClearInstance()
     {
@@ -51,6 +54,9 @@ public sealed class AdamantineConfig : ModConfig
         FastWeatherEnabled = true;
         SpatialGridEnabled = true;
         BossAutoBoostEnabled = true;
+        FastFnaBatchEnabled = true;
+        FrameBudgetGovernorEnabled = true;
+        TargetFrameBudgetMsCached = 15.0f;
     }
 
     internal static void RefreshCachedFlags()
@@ -77,6 +83,9 @@ public sealed class AdamantineConfig : ModConfig
         FastWeatherEnabled = master && cfg.EnableFastWeather;
         SpatialGridEnabled = master && cfg.EnableSpatialGrid;
         BossAutoBoostEnabled = master && cfg.EnableBossAutoBoost;
+        FastFnaBatchEnabled = master && cfg.EnableFastFnaBatch;
+        FrameBudgetGovernorEnabled = master && cfg.EnableFrameBudgetGovernor;
+        TargetFrameBudgetMsCached = System.Math.Clamp(cfg.TargetFrameBudgetMs, 8.0f, 25.0f);
     }
 
     internal static void SetMasterEnabled(bool enabled)
@@ -105,6 +114,8 @@ public sealed class AdamantineConfig : ModConfig
             FastWeatherEnabled = enabled;
             SpatialGridEnabled = enabled;
             BossAutoBoostEnabled = enabled;
+            FastFnaBatchEnabled = enabled;
+            FrameBudgetGovernorEnabled = enabled;
         }
 
         FastScanSystem.InvalidateCaches();
@@ -112,6 +123,7 @@ public sealed class AdamantineConfig : ModConfig
         LightMapAccess.InvalidateGridCache();
         PCoreAffinitySystem.SyncMasterState(enabled && (cfg?.EnableMainThreadPCorePin ?? true));
         FastModCompatSystem.SyncMasterState(enabled);
+        FrameBudgetGovernorSystem.SyncMasterState(enabled && (cfg?.EnableFrameBudgetGovernor ?? true));
         Adamantine.SyncLowLatencyGc(enabled && (cfg?.EnableLowLatencyGc ?? false));
     }
 
@@ -167,6 +179,17 @@ public sealed class AdamantineConfig : ModConfig
 
     [DefaultValue(true)]
     public bool EnableFastWeather { get; set; } = true;
+
+    [DefaultValue(true)]
+    public bool EnableFastFnaBatch { get; set; } = true;
+
+    [DefaultValue(true)]
+    public bool EnableFrameBudgetGovernor { get; set; } = true;
+
+    [Range(8f, 25f)]
+    [Increment(0.5f)]
+    [DefaultValue(15f)]
+    public float TargetFrameBudgetMs { get; set; } = 15f;
 
     [Range(0, 6000)]
     [Increment(200)]
@@ -252,6 +275,7 @@ public sealed class AdamantineConfig : ModConfig
         LightMapAccess.InvalidateGridCache();
         PCoreAffinitySystem.SyncMasterState(EnableAdamantine && EnableMainThreadPCorePin);
         FastModCompatSystem.SyncMasterState(EnableAdamantine);
+        FrameBudgetGovernorSystem.SyncMasterState(EnableAdamantine && EnableFrameBudgetGovernor);
         Adamantine.SyncLowLatencyGc(EnableAdamantine && EnableLowLatencyGc);
         if (NativeBridge.IsReady)
         {

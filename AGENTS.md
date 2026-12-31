@@ -1,9 +1,9 @@
 # AGENTS.md — Adamantine Operational Guide
 
-**Adamantine** (`v0.1.6`, `side = Client`, `ABI v1`) is a surgical **Rust + SIMD + C# (.NET 8 / C# 12)** performance accelerator for **tModLoader (Terraria 1.4.4)**.
+**Adamantine** (`v0.2.0`, `side = Client`, `ABI v1`) is a surgical **Rust + SIMD + C# (.NET 8 / C# 12)** performance accelerator for **tModLoader (Terraria 1.4.4)**.
 It replaces only verified CPU, GC, and system hot paths while preserving 100% visual/gameplay parity and modpack compatibility (vanilla, Calamity, Fargo's Mutant & Souls 2.0, Spirit Reforged, CalValEX, Catalyst, Luminance, Lights, HEROsMod, MagicStorage, SummonersAssociation, Daybreak, HighFPSSupport).
 
-> **Agent Fast-Start:** Read this file + [`docs/SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md) before touching code. Check the **Do-Not-Reattempt Registry** and **Hard-Won Invariants** below before writing any `ILHook`, `Hook`, or native change.
+> **Agent Fast-Start:** Read this file + [`docs/SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md) + [`docs/V2_PLAN.md`](docs/V2_PLAN.md) before touching code. Check the **Do-Not-Reattempt Registry** and **Hard-Won Invariants** below before writing any `ILHook`, `Hook`, or native change.
 
 ---
 
@@ -31,16 +31,18 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 
 | Path | Purpose |
 | --- | --- |
-| `native/` | Rust crate (`adamantine` v0.1.6): FFI boundary (`lib.rs`), `EngineState` (`state.rs`), AoSoA AVX2/SSE2 `light.rs`, `spatial.rs`, `dust.rs`, Criterion bench (`benches/light_blur.rs`), parity/ABI tests (`tests/parity_and_abi.rs`) |
+| `native/` | Rust crate (`adamantine` v0.2.0): FFI boundary (`lib.rs`), `EngineState` (`state.rs`), AoSoA AVX2/SSE2 + ARM64 NEON (`vst3q_f32`/`vqtbl2q_u8`/`vmaxnmq_f32`) `light.rs`, `spatial.rs`, `dust.rs`, Criterion bench (`benches/light_blur.rs`), parity/ABI tests (`tests/parity_and_abi.rs`) |
 | `mod/Adamantine.cs` | `Mod` entry: early ctor `Instance = this`, `NativeBridge.TryInit`, `EngineHost.Initialize`, `SustainedLowLatency` GC sync, strict teardown order in `Unload()` |
-| `mod/Config/AdamantineConfig.cs` | Client-side `ModConfig` + cached static hot-path flags (`MasterEnabled`, `Fast*Enabled`, `BossAutoBoostEnabled`, etc.); `SetMasterEnabled` + `OnChanged` cache/state sync |
-| `mod/Core/` | 28 C# files implementing native FFI bridge, lighting/render/simulation/GC kernels, modpack compat patches, diagnostics, headless tests, and GPU autotest harness (table below) |
-| `mod/Native/` | Bundled portable native libs: `libadamantine.so` (Linux x86-64), `adamantine.dll` (Windows x86-64), and `libadamantine.dylib` (macOS Universal2 arm64 + x86-64) — runtime AVX2 dispatch + SSE2/NEON |
+| `mod/Config/AdamantineConfig.cs` | Client-side `ModConfig` + cached static hot-path flags (`MasterEnabled`, `Fast*Enabled`, `BossAutoBoostEnabled`, `FastFnaBatchEnabled`, `FrameBudgetGovernorEnabled`, etc.); `SetMasterEnabled` + `OnChanged` cache/state sync |
+| `mod/Core/` | 31 C# files implementing native FFI bridge, lighting/render/FNA/simulation/GC kernels, FrameBudgetGovernor, modpack compat patches, structured diagnostics, headless tests, and GPU autotest harness (table below) |
+| `mod/Native/` | Bundled portable native libs: `libadamantine.so` (Linux x86-64), `adamantine.dll` (Windows x86-64), and `libadamantine.dylib` (macOS Universal2 arm64 NEON + x86-64) — runtime AVX2 dispatch + SSE2/NEON |
 | `mod/Localization/` | `en-US_Mods.Adamantine.hjson` — ModConfig labels & tooltips |
-| `scripts/` | Build, verification, graphics config, and profiling/autotest automation (Section 6) |
-| `docs/` | [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`FFI_CONTRACT.md`](docs/FFI_CONTRACT.md), [`SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md), [`COMPATIBILITY.md`](docs/COMPATIBILITY.md), [`PROFILING.md`](docs/PROFILING.md), [`ROADMAP.md`](docs/ROADMAP.md), [`TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) |
+| `scripts/` | Build, verification, graphics config, versioned benchmark registry (`bench-registry.sh` + `bench-analyze.py`), and profiling/autotest automation (Section 6) |
+| `tools/bench-harness/` | Standalone `ZBenchHarness` zero-optimization microscope mod (loaded last) enabling true `no-adamantine` baselines + untouched historical version benchmarking (`v0.1.0`..`current`) across `normal` + `journey` |
+| `benchmarks/` | Persistent versioned benchmark ledger (`history.json`), keyed by `(Terraria+tML epoch, packMode)` |
+| `docs/` | [`BENCHMARK_HISTORY.md`](docs/BENCHMARK_HISTORY.md), [`V2_PLAN.md`](docs/V2_PLAN.md), [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`FFI_CONTRACT.md`](docs/FFI_CONTRACT.md), [`SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md), [`COMPATIBILITY.md`](docs/COMPATIBILITY.md), [`PROFILING.md`](docs/PROFILING.md), [`ROADMAP.md`](docs/ROADMAP.md), [`TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) |
 
-### `mod/Core/` Complete Subsystem Index (28 Files)
+### `mod/Core/` Complete Subsystem Index (31 Files)
 
 | Category | File | Responsibility & Key Hooks |
 | --- | --- | --- |
@@ -54,9 +56,10 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 | | `FastBlackSolidCullSystem.cs` | Zero-trampoline `TileDrawing.Draw` IL cull for 4-side-occluded pitch-black vanilla + safe modded solid tiles; 9 IL-verified whitelisted `GlobalTile` hooks (fail-safe to `On_TileDrawing.DrawSingleTile`) |
 | | `FastSlicedTileSystem.cs` | Zero-trampoline `ILHook` in `TileDrawing.DrawBasicTile` replacing `DrawSingleTile_SlicedBlock` with direct `LightMap` reads + horizontal/vertical slice coalescing |
 | | `FastBackgroundCullSystem.cs` | `Main.ShouldDrawBackgroundTileAt` + in-place `Main.DrawBackground` `ILHook` (Dirt/Fade/Cavern early culls, zero-alloc `Color[9]`, 2-row coalescing) |
-| | `FastLiquidSystem.cs` | `LiquidRenderer.PrepareDraw` per-frame & cross-frame dedup + boss 6 Hz throttle, `SetWaveMaskData` byte-exact `SequenceEqual` diff, 0-added/0-removed `DrawNormalLiquids` operand swaps |
+| | `FastLiquidSystem.cs` | `LiquidRenderer.PrepareDraw` per-frame & cross-frame dedup + boss 6 Hz throttle + single-pass bit-exact dry-area fast-path, `SetWaveMaskData` 4-slot ring-buffer `SequenceEqual` diff, 0-added/0-removed `DrawNormalLiquids` operand swaps |
 | | `FastAllocHooksSystem.cs` | In-place zero-alloc `ILHook`s (`WallDrawing.DrawWalls` black cull / `FullTileFast` / `DrawWallOutlinesFast` / `WallLoader` O(1) / `LoadWallFast`, `Sandstorm.EmitDust`, `LightingEngine`, etc.) |
 | | `FastTilePaintSystem.cs` | Replaces `TilePaintSystemV2`'s 4 render dictionaries with Expression-compiled zero-boxing struct `IEqualityComparer<T>` (restored on `Unload()`) |
+| | `FastFnaBatchSystem.cs` | `SpriteBatch.FlushBatch` IL skip for empty `Main.spriteBatch` flushes (never touches `TileBatch._spriteBatch` or custom effects) + zero-alloc `TileBatch` primary `VertexBuffer` read |
 | **Entity / Simulation / UI / Audio** | `SpatialGridSystem.cs` | L1-resident dirty-cell clear (`_dirtyCells` + `_cellMarked`) 256-bit NPC bitset + `IL_Projectile.Damage` stack-local `SpatialCursor` (`tzcnt` iteration, `netOffset + 16px` pad, full custom-`Colliding` exclusion) |
 | | `FastDustSystem.cs` | Single-pass Bresenham dust cap (preserves `customData != null` + 2048-bit type mask), `IL_Dust.NewDust` free-slot cursor, `On_Dust.NewDust` early-reject + inlined Fargo dust overrides, `PreUpdateGores`, zoom-aware `±128px` draw culls, `IsBossActive` + `HasActiveSavannaCloud` |
 | | `FastPlotTileSystem.cs` | Zero-alloc `O(V)` queue + generation-stamped visited set for `Utils.PlotTileArea` |
@@ -64,13 +67,15 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 | | `FastChatTextSystem.cs` | Plain-string fast-path across `ChatManager` `string` overloads + `DrawColorCodedStringShadow(TextSnippet[])` routing through patched `DrawColorCodedString(TextSnippet[])` (0% `Regex.Split`) |
 | | `FastSoundSystem.cs` | `SoundPlayer.Play_Inner` early-exit for strictly inaudible calls (muted or `>3200px`, no loops/callbacks) |
 | **System & Modpack Compat** | `PCoreAffinitySystem.cs` | Linux 3-tier (`Main=P`, `Workers=E`, excludes `LP-E`) + Windows hybrid P-core pinning + macOS XNU QoS (`USER_INTERACTIVE`); lock-guarded off-thread reclaim + clean `Unload()` restore |
+| | `FrameBudgetGovernorSystem.cs` | Always-on 120f zero-alloc frametime ring buffer (`P50/P95/P99/Spikes`) + hysteresis L0/L1/L2 Dynamic Frame-Budget Governor (`PostDrawInterface`, zero overrides at Level 0) |
 | | `SteamPresenceSystem.cs` | Periodic Steamworks `"connect"` (`+connect_lobby <id>`) & `"status"` RichPresence refresh |
-| | `FastModCompatSystem.cs` | **~5,916 lines, 48 `TryPatch*` methods** (13 vanilla/tML in `Load()`, 35 third-party/content patches in `PostSetupContent()`) targeting `Fargowiltas`, `FargowiltasSouls` (`v2.0.0.17+`), `SpiritReforged`, `CalValEX`, `HEROsMod`, `SummonersAssociation`, `PrismaAlchemy`, and vanilla/tML core hot loops (full index in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)) |
+| | `FastModCompatSystem.cs` | **~8,070 lines, 63 `TryPatch*` methods** (18 vanilla/tML in `Load()` incl. `TriggersSet.Reset` zero-alloc, `WindGrid.ScanPlayer` zero-alloc, `Main.DrawInfoAccs` request cache; 45 third-party/content patches in `PostSetupContent()` incl. zero-SyncProxy `TileDrawing.GetTileDrawData` inline for SpiritReforged+Daybreak, `FlameFieldRenderer`, `ScarecrowSlot.DrawHat` off-screen cull, `TileMerger` texture cache + 8× constant `int[]` hoist, `BestiaryRespriteSystem` change-gate, `PotionBag.AnyCompletedPotions`, `RadiantPlayer.PreUpdate`, `TeamSpectate` UI layer cache) targeting `Fargowiltas`, `FargowiltasSouls` (`v2.0.0.17+`), `SpiritReforged`, `Daybreak`, `TeamSpectate`, `CalValEX`, `HEROsMod`, `SummonersAssociation`, `PrismaAlchemy`, and vanilla/tML core hot loops (full index in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)) |
 | **UI, Diagnostics & Testing** | `AdamantineToggleUiSystem.cs` | Optional draggable `icon.png` HUD button for live ON/OFF A/B toggle |
-| | `DiagnosticsCommand.cs` | `/adamantine` chat command (`status`, `top`, `profile`, `bench`, `on|off|toggle`, per-kernel toggles, `parity`) |
+| | `AdamantineDiagnosticsSystem.cs` | `/adamantine diagnose [frames|now]`: structured `schemaVersion=2` JSON (`adamantine-diagnose.json`), frametime percentiles, GC/FNA/Governor telemetry & automated conflict/health advisories |
+| | `DiagnosticsCommand.cs` | `/adamantine` chat command (`status`, `top`, `diagnose`, `profile`, `bench`, `on|off|toggle`, `fna`, `governor`, `budget`, per-kernel toggles, `parity`) |
 | | `InGameProfilerSystem.cs` | Zero-overhead-when-off live `Update`/`Draw` frame profiler (`/adamantine profile [frames]`) |
 | | `ClientGpuBenchSystem.cs` | Live `/adamantine bench [frames]` CSV logger (`<SavePath>/adamantine-bench.csv`) + menu bench (`ADAMANTINE_BENCH_CLIENT=1`) |
-| | `AutoTestHarnessSystem.cs` | Zero-overhead-unless-`ADAMANTINE_AUTOTEST` automated 42+ scenario real-GPU A/B & PNG parity harness |
+| | `AutoTestHarnessSystem.cs` | Zero-overhead-unless-`ADAMANTINE_AUTOTEST` automated 46+ scenario real-GPU A/B & PNG parity harness (incl. 15s `--journey` continuous traversal suite with warmup pre-sweep & sustained bosses) |
 | | `HeadlessTestSuite.cs` | 11 deterministic real-`tModLoader.dll` parity, allocation, lifecycle, and IL-patch verification suites |
 
 ---
@@ -110,6 +115,10 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
     - Mods alphabetically after `Adamantine` (like `Daybreak`) may add `ILHook`s after `Adamantine.Load()`. When routing through a patched method (`ChatManager.DrawColorCodedString(TextSnippet[])`), ensure callers (`DrawColorCodedStringShadow`) aren't bound to an older JIT-inlined copy.
 12. **Never hardcode Roslyn compiler-generated ordinals**:
     - Never hardcode `<>c__DisplayClass66_0` or `<0>__MethodName` in `GetNestedType`/`GetField` — minor third-party mod updates (`FargowiltasSouls v2.0.0.15 → v2.0.0.17`) shift those ordinals (`66_0 → 68_0`, `<0>__ → <1>__`). Always match dynamically by prefix (`<>c__DisplayClass`) or suffix (`__MethodName`) + delegate type.
+13. **Never skip `PrepRenderState()` on `TileBatch._spriteBatch`**:
+    - `Terraria.Graphics.TileBatch.Begin(7)` deliberately calls `this._spriteBatch.Begin(...); this._spriteBatch.End();` with `0` sprites on its private `_spriteBatch` to bind vertex buffers and apply `spriteEffectPass`. `FastFnaBatchSystem` MUST only skip empty flushes when `ReferenceEquals(sb, Main.spriteBatch) && customEffect is null`.
+14. **Use `vmaxnmq_f32` (not `vmaxq_f32`) in ARM64 NEON**:
+    - `vmaxnmq_f32` implements IEEE-754 `maxNum` matching `f32::max` for bit-exact `0.000E+000` parity in `native/src/light.rs`.
 
 ### Profiling & Testing Pitfalls
 13. **Valid `dotnet-trace` profile names**:
@@ -129,6 +138,7 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 | `MagicStorage.Edits.SolidTopCollisionHackILEdits` `ILHook` | **`+0.27 ms` regression** from breaking JIT inlining (and `units=0` if run in `Load()`) | 3.20 R11 |
 | Lone `ILHook` on `SpiritReforged.VanillaMergeTile.PostDraw` | **`1.37%` excl. CPU `SyncProxy` overhead** (replaced with direct `TileLoader.HookPostDraw` array slot swap → `0%`) | 3.18 / 3.19 |
 | Lone `ILHook` on `FargowiltasSouls.PhantasmalBolt2.VanillaAI_Detour` | **`0.81% → 1.75%` excl. CPU regression** (replaced with lazy Moon Lord detour gating) | 3.18 / 3.20 R9 |
+| `ILHook` on `Terraria.TimeLogger.DetailedDrawTime` / `DetailedDrawReset` | **`+0.056–0.079 ms` `D:other` regression** — tiny 7/23-instr static methods lose .NET 8 JIT inlining across ~30 `Main.DoDraw` callsites + `SyncProxy` overhead (`dotnet-trace` weight was vDSO sampling bias) | v2.0 R16 |
 | `FasterAssetLoading` (from Not Quite Nitrate) | Load-time only (0 in-game FPS gain) + modded asset pipeline risk | 3.5 |
 | Removing `wide = "0.7"` from `native/Cargo.toml` | Breaks non-AVX2 CPU portable fallback (`SIGILL` risk) | 3.9 |
 | Installing *Not Quite Nitrate* alongside Adamantine | Redundant hooks on `GetColor4/9Slice`, `GetCornerColors`, `PlotTileArea`, `DrawBlack` | 3.5 |
@@ -160,6 +170,11 @@ RUSTFLAGS="-C target-cpu=x86-64" ./scripts/build-mod.sh
 ./scripts/autotest-client.sh --modpack --fargo-spirit --frames 150 --warmup 30  # 28-mod biome+boss A/B
 ./scripts/autotest-client.sh --modpack --scenarios worm_boss_cluster --frames 240 --warmup 180 --pass-mode adm --trace
 ./scripts/autotest-client.sh --modpack --fargo-spirit --frames 120 --warmup 30 --pass-mode adm --trace --trace-profile gc-verbose
+
+# 4b. Versioned Historical Benchmark Registry (true no-Adamantine baseline + v0.1.0..current, normal + journey)
+./scripts/bench-registry.sh --all                         # Full matrix -> benchmarks/history.json + docs/BENCHMARK_HISTORY.md
+./scripts/bench-registry.sh --baseline-only               # Refresh pure no-Adamantine baseline after a Terraria/tML update
+./scripts/bench-registry.sh --targets no-adamantine,v2.0-dev
 
 # 5. Rust tests & Criterion microbenchmarks
 cargo test --manifest-path native/Cargo.toml

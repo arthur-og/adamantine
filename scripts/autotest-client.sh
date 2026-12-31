@@ -12,6 +12,7 @@ set -euo pipefail
 #   ./scripts/autotest-client.sh --events           # rain, snow, sandstorm, invasions, moons, pillars (11 scenarios)
 #   ./scripts/autotest-client.sh --stability        # lighting modes, rapid map, day/dusk, UI, netOffset (7 scenarios)
 #   ./scripts/autotest-client.sh --fargo-spirit     # Fargo's Souls 2.0 + Spirit Reforged biome/boss/combat suite
+#   ./scripts/autotest-client.sh --journey          # long continuous traversal & mobile combat (4 scenarios, default 900f/~15s)
 #   ./scripts/autotest-client.sh --full             # all 42+ scenarios
 #   ./scripts/autotest-client.sh --scenarios surface_forest,cave_dark,boss_15
 #   ./scripts/autotest-client.sh --modpack          # load user's enabled modpack (incl. Steam Workshop .tmod) in isolated dir
@@ -28,6 +29,8 @@ ISO_SAVE_CUSTOM="${ADAMANTINE_AUTOTEST_SAVE:-}"
 SCENARIOS="quick"
 FRAMES=300
 WARMUP=60
+FRAMES_SET=0
+WARMUP_SET=0
 USE_MODPACK=0
 FRESH_WORLD=0
 USE_VULKAN=0
@@ -49,10 +52,11 @@ while [[ $# -gt 0 ]]; do
         --events) SCENARIOS="events"; shift ;;
         --stability) SCENARIOS="stability"; shift ;;
         --fargo-spirit|--modpack-suite) SCENARIOS="fargo_spirit"; shift ;;
+        --journey|--traversal) SCENARIOS="journey"; shift ;;
         --full|--all) SCENARIOS="full"; shift ;;
         --scenarios) SCENARIOS="$2"; shift 2 ;;
-        --frames) FRAMES="$2"; shift 2 ;;
-        --warmup) WARMUP="$2"; shift 2 ;;
+        --frames) FRAMES="$2"; FRAMES_SET=1; shift 2 ;;
+        --warmup) WARMUP="$2"; WARMUP_SET=1; shift 2 ;;
         --modpack) USE_MODPACK=1; shift ;;
         --fresh-world) FRESH_WORLD=1; shift ;;
         --vulkan) USE_VULKAN=1; shift ;;
@@ -73,6 +77,11 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ "$SCENARIOS" == "journey" ]]; then
+    [[ "$FRAMES_SET" -eq 0 ]] && FRAMES=900
+    [[ "$WARMUP_SET" -eq 0 ]] && WARMUP=90
+fi
 
 if [[ -n "$ISO_SAVE_CUSTOM" ]]; then
     ISO_SAVE="$ISO_SAVE_CUSTOM"
@@ -100,7 +109,7 @@ if [[ "$FORCE_RUN" -eq 0 ]] && pgrep -f 'tModLoader\.dll' >/dev/null 2>&1; then
     exit 1
 fi
 
-TMOD_SRC="$USER_TML_SAVE/Mods/Adamantine.tmod"
+TMOD_SRC="${ADAMANTINE_AUTOTEST_TMOD:-$USER_TML_SAVE/Mods/Adamantine.tmod}"
 if [[ ! -f "$TMOD_SRC" ]]; then
     echo "[autotest] Adamantine.tmod not found; building first..."
     "$SCRIPT_DIR/build-mod.sh"

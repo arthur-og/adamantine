@@ -37,10 +37,20 @@ public sealed class AutoTestHarnessSystem : ModSystem
         Done,
     }
 
+    private enum MotionProfile
+    {
+        None,
+        DescentToHell,
+        HorizontalFlightSweep,
+        MobileBossArena,
+        BiomeGrandTour,
+    }
+
     private sealed class ScenarioSpec
     {
         public string Id { get; init; } = "";
         public string BiomeKey { get; init; } = "surface_forest";
+        public MotionProfile Motion { get; init; } = MotionProfile.None;
         public bool IsNight { get; init; }
         public bool Rain { get; init; }
         public bool Sandstorm { get; init; }
@@ -100,6 +110,10 @@ public sealed class AutoTestHarnessSystem : ModSystem
         public long WallCulled;
         public long SpatialSkips;
         public long SpatialFiltered;
+        public long FnaEmptySkips;
+        public long TileVbZeroAlloc;
+        public long FlameFieldSkips;
+        public int GovernorLevel;
     }
 
     private sealed class ScenarioResult
@@ -191,6 +205,14 @@ public sealed class AutoTestHarnessSystem : ModSystem
         "blood_moon_50x",
     };
 
+    private static readonly string[] JourneyPreset =
+    {
+        "jungle_to_hell_descent",
+        "surface_flight_sweep",
+        "mobile_boss_arena",
+        "biome_grand_tour",
+    };
+
     private static readonly string[] FullPreset =
     {
         "surface_forest",
@@ -273,6 +295,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
     private static int _vanillaBbW, _vanillaBbH;
     private static ScenarioResult? _currentResult;
     private static int _projWaveCounter;
+    private static int _peakGovernorLevel;
+    private static Vector2[] _journeyPath = Array.Empty<Vector2>();
     private static readonly Random _rng = new(1337);
 
     internal static bool IsActive => _enabled;
@@ -295,9 +319,9 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _menuWaitTicks = 0;
 
         if (int.TryParse(Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_FRAMES"), out int mf))
-            _measureFrames = Math.Clamp(mf, 30, 1200);
+            _measureFrames = Math.Clamp(mf, 30, 3600);
         if (int.TryParse(Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_WARMUP"), out int wf))
-            _warmupFrames = Math.Clamp(wf, 10, 300);
+            _warmupFrames = Math.Clamp(wf, 10, 600);
 
         _outDir = Environment.GetEnvironmentVariable("ADAMANTINE_AUTOTEST_OUT")
             ?? Path.Combine(Main.SavePath, "autotest-out");
@@ -352,6 +376,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _vanillaBackbuffer = null;
         _currentResult = null;
         _dtSamples = Array.Empty<double>();
+        _journeyPath = Array.Empty<Vector2>();
         _queue.Clear();
         _results.Clear();
         _biomeCoords.Clear();
@@ -414,6 +439,11 @@ public sealed class AutoTestHarnessSystem : ModSystem
         Add(new ScenarioSpec { Id = "cursed_coffin", BiomeKey = "cursed_coffin", StaticVisualParity = true });
         Add(new ScenarioSpec { Id = "fargo_boss", BiomeKey = "surface_forest", IsNight = true, ModpackBosses = true, ProjectileBarrage = true });
         Add(new ScenarioSpec { Id = "custom_spot", BiomeKey = "custom_spot", IsNight = true, KeepBuffs = true });
+        // Long continuous traversal & mobile combat scenarios (--journey, default 900f / ~15s per pass)
+        Add(new ScenarioSpec { Id = "jungle_to_hell_descent", BiomeKey = "jungle", Motion = MotionProfile.DescentToHell });
+        Add(new ScenarioSpec { Id = "surface_flight_sweep", BiomeKey = "surface_forest", Motion = MotionProfile.HorizontalFlightSweep });
+        Add(new ScenarioSpec { Id = "mobile_boss_arena", BiomeKey = "surface_forest", Motion = MotionProfile.MobileBossArena, IsNight = true, Rain = true, BossCount = 3, ModpackBosses = true, ProjectileBarrage = true, ExtraDustPerTick = 40 });
+        Add(new ScenarioSpec { Id = "biome_grand_tour", BiomeKey = "surface_forest", Motion = MotionProfile.BiomeGrandTour });
         return d;
     }
 
@@ -428,6 +458,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
             "events" => EventsPreset,
             "stability" => StabilityPreset,
             "fargo_spirit" or "modpack" => ModpackFargoSpiritPreset,
+            "journey" or "traversal" => JourneyPreset,
             "full" or "all" => FullPreset,
             _ => specEnv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         };
@@ -546,6 +577,9 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _lastDrawTick = now;
         _drawTicksAcc += drawElapsed;
         _drawCountAcc++;
+        int govLvl = FrameBudgetGovernorSystem.CurrentLevel;
+        if (govLvl > _peakGovernorLevel)
+            _peakGovernorLevel = govLvl;
 
         if (++_frameInStage >= _measureFrames)
         {
@@ -604,7 +638,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
             return;
         }
 
-        Console.WriteLine("[Adamantine AutoTest] Reusing cached disposable world 'AdamantineBench'...");
+        Console.WriteLine($"[Adamantine AutoTest] Reusing cached world '{wfd.Name}' ({Path.GetFileName(wfd.Path)})...");
         Main.ActiveWorldFileData = wfd;
         WorldGen.playWorld();
         _stage = HarnessStage.WaitWorldEnter;
@@ -614,7 +648,11 @@ public sealed class AutoTestHarnessSystem : ModSystem
     {
         foreach (PlayerFileData p in Main.PlayerList)
         {
-            if (p?.Player is not null && string.Equals(p.Player.name, _playerName, StringComparison.OrdinalIgnoreCase))
+            if (p?.Player is null)
+                continue;
+            string fileStem = string.IsNullOrEmpty(p.Path) ? string.Empty : Path.GetFileNameWithoutExtension(p.Path);
+            if (string.Equals(p.Player.name, _playerName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileStem, _playerName, StringComparison.OrdinalIgnoreCase))
                 return p;
         }
         return null;
@@ -624,7 +662,11 @@ public sealed class AutoTestHarnessSystem : ModSystem
     {
         foreach (WorldFileData w in Main.WorldList)
         {
-            if (w is not null && string.Equals(w.Name, _worldName, StringComparison.OrdinalIgnoreCase))
+            if (w is null)
+                continue;
+            string fileStem = string.IsNullOrEmpty(w.Path) ? string.Empty : Path.GetFileNameWithoutExtension(w.Path);
+            if (string.Equals(w.Name, _worldName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileStem, _worldName, StringComparison.OrdinalIgnoreCase))
                 return w;
         }
         return null;
@@ -933,13 +975,19 @@ public sealed class AutoTestHarnessSystem : ModSystem
         FastBlackSolidCullSystem.ResetStats();
         FastAllocHooksSystem.ResetStats();
         SpatialGridSystem.ResetStats();
+        FastFnaBatchSystem.ResetStats();
+        FastLiquidSystem.ResetStats();
+        FastModCompatSystem.ResetStats();
+        FrameBudgetGovernorSystem.ResetState();
 
         ClearAllEntities();
 
-        // Teleport disposable player to exact landmark
+        // Teleport disposable player to exact landmark (or precomputed journey start)
+        _journeyPath = BuildJourneyPath(spec);
         Point tilePos = _biomeCoords.TryGetValue(spec.BiomeKey, out Point p) ? p : _biomeCoords["surface_forest"];
+        Vector2 startWorldPos = _journeyPath.Length > 0 ? _journeyPath[0] : new Vector2(tilePos.X * 16f, tilePos.Y * 16f);
         Player plr = Main.LocalPlayer;
-        plr.Teleport(new Vector2(tilePos.X * 16f, tilePos.Y * 16f), -1);
+        plr.Teleport(startWorldPos, -1);
         plr.velocity = Vector2.Zero;
         plr.statLife = plr.statLifeMax2;
         plr.statMana = plr.statManaMax2;
@@ -1070,6 +1118,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
             MaintainExtraMobs(spec, plr.Center);
 
         _projWaveCounter = 0;
+        _peakGovernorLevel = 0;
         _frameInStage = 0;
         _lastDrawTick = 0;
         _stage = HarnessStage.Warmup;
@@ -1091,10 +1140,17 @@ public sealed class AutoTestHarnessSystem : ModSystem
         plr.immuneTime = 60;
         plr.lavaImmune = true;
         plr.velocity = Vector2.Zero;
-        Point tilePos = _biomeCoords.TryGetValue(spec.BiomeKey, out Point p) ? p : _biomeCoords["surface_forest"];
-        float panOffsetPx = spec.CameraPanFast ? MathF.Sin(_projWaveCounter * 0.05f) * 2400f : 0f;
-        float px = Math.Clamp(tilePos.X * 16f + panOffsetPx, 1600f, (Main.maxTilesX - 100) * 16f);
-        plr.position = new Vector2(px, tilePos.Y * 16f);
+        if (spec.Motion != MotionProfile.None)
+        {
+            plr.position = EvaluateMotionPosition(spec);
+        }
+        else
+        {
+            Point tilePos = _biomeCoords.TryGetValue(spec.BiomeKey, out Point p) ? p : _biomeCoords["surface_forest"];
+            float panOffsetPx = spec.CameraPanFast ? MathF.Sin(_projWaveCounter * 0.05f) * 2400f : 0f;
+            float px = Math.Clamp(tilePos.X * 16f + panOffsetPx, 1600f, (Main.maxTilesX - 100) * 16f);
+            plr.position = new Vector2(px, tilePos.Y * 16f);
+        }
 
         if (spec.DayDuskTransition)
         {
@@ -1144,6 +1200,17 @@ public sealed class AutoTestHarnessSystem : ModSystem
 
         if (spec.ExtraMobTarget > 0 && (_projWaveCounter % 15 == 0))
             MaintainExtraMobs(spec, plr.Center);
+
+        // Keep bosses alive throughout long mobile_boss_arena passes so combat load stays sustained for all 900+ frames
+        if (spec.Motion == MotionProfile.MobileBossArena && (_projWaveCounter % 20 == 0))
+        {
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC n = Main.npc[i];
+                if (n is { active: true, boss: true } && n.life < n.lifeMax * 3 / 4)
+                    n.life = n.lifeMax;
+            }
+        }
 
         if (spec.ExtraDustPerTick > 0)
         {
@@ -1253,7 +1320,137 @@ public sealed class AutoTestHarnessSystem : ModSystem
         _gc1Start = GC.CollectionCount(1);
         _gc2Start = GC.CollectionCount(2);
         _allocBytesStart = GC.GetTotalAllocatedBytes(false);
+        _peakGovernorLevel = FrameBudgetGovernorSystem.CurrentLevel;
         _selfProc ??= Process.GetCurrentProcess();
+    }
+
+    private static Vector2[] BuildJourneyPath(ScenarioSpec spec)
+    {
+        float minX = 180f * 16f;
+        float maxX = (Main.maxTilesX - 180) * 16f;
+        float minY = 60f * 16f;
+        float maxY = (Main.maxTilesY - 115) * 16f;
+
+        if (spec.Motion == MotionProfile.HorizontalFlightSweep)
+        {
+            const int Samples = 80;
+            int halfSpan = Math.Min(1300, (Main.maxTilesX - 440) / 2);
+            int startX = Math.Clamp(Main.spawnTileX - halfSpan, 220, Main.maxTilesX - 220);
+            int endX = Math.Clamp(Main.spawnTileX + halfSpan, startX + 200, Main.maxTilesX - 220);
+            int surf = (int)Main.worldSurface;
+            var pts = new Vector2[Samples];
+            float smoothedY = FindSurfaceAirY(startX, surf) - 10;
+            for (int i = 0; i < Samples; i++)
+            {
+                float u = i / (float)(Samples - 1);
+                int tx = (int)(startX + (endX - startX) * u);
+                float targetY = Math.Clamp(FindSurfaceAirY(tx, surf) - 10, 55, Main.maxTilesY - 220);
+                smoothedY = i == 0 ? targetY : smoothedY * 0.7f + targetY * 0.3f;
+                pts[i] = new Vector2(Math.Clamp(tx * 16f, minX, maxX), Math.Clamp(smoothedY * 16f, minY, maxY));
+            }
+            return pts;
+        }
+
+        if (spec.Motion == MotionProfile.BiomeGrandTour)
+        {
+            Point GetLm(string key, string fallback) =>
+                _biomeCoords.TryGetValue(key, out Point pt) ? pt : _biomeCoords[fallback];
+
+            Point p0 = GetLm("surface_forest", "surface_forest");
+            Point p1 = GetLm("savanna", "desert_sandstorm");
+            if (p1 == p0) p1 = GetLm("desert_sandstorm", "surface_forest");
+            Point p2 = GetLm("jungle", "surface_forest");
+            Point p3 = GetLm("cave_dark", "surface_forest");
+            Point p4 = GetLm("underworld", "cave_dark");
+            Point p5 = GetLm("ocean_water", "surface_forest");
+            return new[]
+            {
+                new Vector2(Math.Clamp(p0.X * 16f, minX, maxX), Math.Clamp(p0.Y * 16f, minY, maxY)),
+                new Vector2(Math.Clamp(p1.X * 16f, minX, maxX), Math.Clamp(p1.Y * 16f, minY, maxY)),
+                new Vector2(Math.Clamp(p2.X * 16f, minX, maxX), Math.Clamp(p2.Y * 16f, minY, maxY)),
+                new Vector2(Math.Clamp(p3.X * 16f, minX, maxX), Math.Clamp(p3.Y * 16f, minY, maxY)),
+                new Vector2(Math.Clamp(p4.X * 16f, minX, maxX), Math.Clamp(p4.Y * 16f, minY, maxY)),
+                new Vector2(Math.Clamp(p5.X * 16f, minX, maxX), Math.Clamp(p5.Y * 16f, minY, maxY)),
+            };
+        }
+
+        return Array.Empty<Vector2>();
+    }
+
+    private static Vector2 EvaluateMotionPosition(ScenarioSpec spec)
+    {
+        float minX = 160f * 16f;
+        float maxX = (Main.maxTilesX - 160) * 16f;
+        float minY = 55f * 16f;
+        float maxY = (Main.maxTilesY - 115) * 16f;
+
+        // Deterministic progress t in [0, 1]:
+        // - During Warmup: first 2/3 sweeps 0->1 along the route to pre-frame unvisited world sections
+        //   and lazily load biome textures (eliminating Pass-0 cold-start bias between Vanilla and Adamantine),
+        //   then last 1/3 settles cleanly at t=0 (start landmark).
+        // - During Measure: traverses smoothly from t=0 to t=1.
+        float t;
+        if (_stage == HarnessStage.Measure)
+        {
+            t = Math.Clamp(_frameInStage / (float)Math.Max(1, _measureFrames - 1), 0f, 1f);
+        }
+        else if (_stage == HarnessStage.Warmup && _warmupFrames >= 30)
+        {
+            int sweepEnd = (_warmupFrames * 2) / 3;
+            t = _frameInStage < sweepEnd
+                ? Math.Clamp(_frameInStage / (float)Math.Max(1, sweepEnd - 1), 0f, 1f)
+                : 0f;
+        }
+        else
+        {
+            t = 0f;
+        }
+
+        switch (spec.Motion)
+        {
+            case MotionProfile.DescentToHell:
+            {
+                Point start = _biomeCoords.TryGetValue("jungle", out Point j) ? j : _biomeCoords["surface_forest"];
+                float startX = start.X * 16f;
+                float startY = Math.Clamp(start.Y * 16f, minY, maxY - 1600f);
+                float endY = maxY;
+                float y = startY + (endY - startY) * t;
+                // Gentle cavern weave (+/- 26 tiles) while dropping from Jungle surface to Hell
+                float x = Math.Clamp(startX + MathF.Sin(t * MathF.PI * 8f) * 416f, minX, maxX);
+                return new Vector2(x, Math.Clamp(y, minY, maxY));
+            }
+
+            case MotionProfile.HorizontalFlightSweep:
+            case MotionProfile.BiomeGrandTour:
+            {
+                if (_journeyPath.Length >= 2)
+                {
+                    float scaled = t * (_journeyPath.Length - 1);
+                    int idx = Math.Min((int)scaled, _journeyPath.Length - 2);
+                    float frac = scaled - idx;
+                    Vector2 a = _journeyPath[idx];
+                    Vector2 b = _journeyPath[idx + 1];
+                    return new Vector2(
+                        Math.Clamp(a.X + (b.X - a.X) * frac, minX, maxX),
+                        Math.Clamp(a.Y + (b.Y - a.Y) * frac, minY, maxY));
+                }
+                break;
+            }
+
+            case MotionProfile.MobileBossArena:
+            {
+                Point center = _biomeCoords["surface_forest"];
+                float angle = t * MathF.PI * 8f; // 4 full kiting orbits over ~15s Measure window
+                float ox = MathF.Sin(angle) * 840f;
+                float oy = MathF.Sin(angle * 2f) * 240f - 120f;
+                return new Vector2(
+                    Math.Clamp(center.X * 16f + ox, minX, maxX),
+                    Math.Clamp(center.Y * 16f + oy, minY, maxY));
+            }
+        }
+
+        Point fb = _biomeCoords.TryGetValue(spec.BiomeKey, out Point p) ? p : _biomeCoords["surface_forest"];
+        return new Vector2(Math.Clamp(fb.X * 16f, minX, maxX), Math.Clamp(fb.Y * 16f, minY, maxY));
     }
 
     private static void CompleteCurrentPass()
@@ -1306,6 +1503,10 @@ public sealed class AutoTestHarnessSystem : ModSystem
             WallCulled = FastAllocHooksSystem.WallCulled,
             SpatialSkips = SpatialGridSystem.DamageEmptySkips,
             SpatialFiltered = SpatialGridSystem.DamageFilteredScans,
+            FnaEmptySkips = FastFnaBatchSystem.EmptyBatchSkips,
+            TileVbZeroAlloc = FastFnaBatchSystem.ZeroAllocVertexBufferReads,
+            FlameFieldSkips = FastModCompatSystem.FargoFlameFieldSkips,
+            GovernorLevel = Math.Max(_peakGovernorLevel, FrameBudgetGovernorSystem.CurrentLevel),
         };
 
         // Visual parity backbuffer check on static scenes
@@ -1330,7 +1531,8 @@ public sealed class AutoTestHarnessSystem : ModSystem
             double speedup = _passMode == "ab" && m.AvgWorkMs > 0.001 ? _currentResult.Vanilla.AvgWorkMs / m.AvgWorkMs : 1.0;
             Console.WriteLine(
                 $"  => {spec.Id,-18} | Vanilla: work={_currentResult.Vanilla.AvgWorkMs:F2}ms ({_currentResult.Vanilla.Fps:F1} FPS) alloc={_currentResult.Vanilla.AllocKbPerFrame:F0}KB/f | " +
-                $"Adamantine: work={m.AvgWorkMs:F2}ms ({m.Fps:F1} FPS) alloc={m.AllocKbPerFrame:F0}KB/f rss={m.RssMb:F0}MB gc={m.Gc0}/{m.Gc1}/{m.Gc2} | Speedup={speedup:F2}x | Spikes={_currentResult.Vanilla.Spikes}->{m.Spikes}" +
+                $"Adamantine: work={m.AvgWorkMs:F2}ms ({m.Fps:F1} FPS) alloc={m.AllocKbPerFrame:F0}KB/f rss={m.RssMb:F0}MB gc={m.Gc0}/{m.Gc1}/{m.Gc2} | Speedup={speedup:F2}x | Spikes={_currentResult.Vanilla.Spikes}->{m.Spikes} | " +
+                $"Trav(scarecrow={FastModCompatSystem.SpiritScarecrowOffscreenSkips}, texCache={FastModCompatSystem.CachedTextureAssetHits}, dryLiq={FastLiquidSystem.PrepareDrawDrySkips}/{FastLiquidSystem.PrepareDrawRuns})" +
                 (_currentResult.HasVisualDiff ? $" | VisDiff: maxCh={_currentResult.MaxChannelDiff}, diffPx={_currentResult.DiffPixelPct:F2}%" : ""));
 
             _scenarioIdx++;
@@ -1438,7 +1640,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
         string jsonPath = Path.Combine(_outDir, "report.json");
 
         var csv = new StringBuilder();
-        csv.AppendLine("scenario,van_work_ms,adm_work_ms,work_speedup,van_fps,adm_fps,van_upd_ms,adm_upd_ms,van_draw_ms,adm_draw_ms,van_p50_ms,adm_p50_ms,van_p95_ms,adm_p95_ms,van_p99_ms,adm_p99_ms,van_max_ms,adm_max_ms,van_spikes,adm_spikes,van_alloc_kbf,adm_alloc_kbf,van_gc_mb,adm_gc_mb,van_rss_mb,adm_rss_mb,van_gc0,van_gc1,van_gc2,adm_gc0,adm_gc1,adm_gc2,adm_blur_us,adm_solid_cull,adm_wall_cull,adm_sp_skip,adm_sp_filt,adm_npcs,adm_projs,vis_max_ch,vis_diff_pct");
+        csv.AppendLine("scenario,van_work_ms,adm_work_ms,work_speedup,van_fps,adm_fps,van_upd_ms,adm_upd_ms,van_draw_ms,adm_draw_ms,van_p50_ms,adm_p50_ms,van_p95_ms,adm_p95_ms,van_p99_ms,adm_p99_ms,van_max_ms,adm_max_ms,van_spikes,adm_spikes,van_alloc_kbf,adm_alloc_kbf,van_gc_mb,adm_gc_mb,van_rss_mb,adm_rss_mb,van_gc0,van_gc1,van_gc2,adm_gc0,adm_gc1,adm_gc2,adm_blur_us,adm_solid_cull,adm_wall_cull,adm_sp_skip,adm_sp_filt,adm_npcs,adm_projs,vis_max_ch,vis_diff_pct,adm_fna_skip,adm_tile_vb0,adm_flame_skip,adm_gov_lvl");
 
         var json = new StringBuilder();
         json.AppendLine("{");
@@ -1465,7 +1667,7 @@ public sealed class AutoTestHarnessSystem : ModSystem
 
             csv.AppendLine(string.Format(
                 CultureInfo.InvariantCulture,
-                "{0},{1:F3},{2:F3},{3:F3},{4:F2},{5:F2},{6:F3},{7:F3},{8:F3},{9:F3},{10:F3},{11:F3},{12:F3},{13:F3},{14:F3},{15:F3},{16:F3},{17:F3},{18},{19},{20:F1},{21:F1},{22:F1},{23:F1},{24:F1},{25:F1},{26},{27},{28},{29},{30},{31},{32:F1},{33},{34},{35},{36},{37},{38},{39},{40:F3}",
+                "{0},{1:F3},{2:F3},{3:F3},{4:F2},{5:F2},{6:F3},{7:F3},{8:F3},{9:F3},{10:F3},{11:F3},{12:F3},{13:F3},{14:F3},{15:F3},{16:F3},{17:F3},{18},{19},{20:F1},{21:F1},{22:F1},{23:F1},{24:F1},{25:F1},{26},{27},{28},{29},{30},{31},{32:F1},{33},{34},{35},{36},{37},{38},{39},{40:F3},{41},{42},{43},{44}",
                 r.Id, r.Vanilla.AvgWorkMs, r.Adamantine.AvgWorkMs, sp,
                 r.Vanilla.Fps, r.Adamantine.Fps,
                 r.Vanilla.AvgUpdateMs, r.Adamantine.AvgUpdateMs,
@@ -1484,12 +1686,16 @@ public sealed class AutoTestHarnessSystem : ModSystem
                 r.Adamantine.SpatialSkips, r.Adamantine.SpatialFiltered,
                 r.Adamantine.ActiveNpcs, r.Adamantine.ActiveProjs,
                 r.HasVisualDiff ? r.MaxChannelDiff : -1,
-                r.HasVisualDiff ? r.DiffPixelPct : -1.0));
+                r.HasVisualDiff ? r.DiffPixelPct : -1.0,
+                r.Adamantine.FnaEmptySkips,
+                r.Adamantine.TileVbZeroAlloc,
+                r.Adamantine.FlameFieldSkips,
+                r.Adamantine.GovernorLevel));
 
             string comma = i + 1 < _results.Count ? "," : "";
             json.AppendLine(string.Format(
                 CultureInfo.InvariantCulture,
-                "    {{ \"id\": \"{0}\", \"vanWorkMs\": {1:F3}, \"admWorkMs\": {2:F3}, \"speedup\": {3:F3}, \"vanFps\": {4:F2}, \"admFps\": {5:F2}, \"vanUpdMs\": {6:F3}, \"admUpdMs\": {7:F3}, \"vanDrawMs\": {8:F3}, \"admDrawMs\": {9:F3}, \"vanP99Ms\": {10:F3}, \"admP99Ms\": {11:F3}, \"vanSpikes\": {12}, \"admSpikes\": {13}, \"vanAllocKbF\": {14:F1}, \"admAllocKbF\": {15:F1}, \"vanGcMb\": {16:F1}, \"admGcMb\": {17:F1}, \"vanRssMb\": {18:F1}, \"admRssMb\": {19:F1}, \"npcs\": {20}, \"projs\": {21}, \"visMaxCh\": {22}, \"visDiffPct\": {23:F3} }}{24}",
+                "    {{ \"id\": \"{0}\", \"vanWorkMs\": {1:F3}, \"admWorkMs\": {2:F3}, \"speedup\": {3:F3}, \"vanFps\": {4:F2}, \"admFps\": {5:F2}, \"vanUpdMs\": {6:F3}, \"admUpdMs\": {7:F3}, \"vanDrawMs\": {8:F3}, \"admDrawMs\": {9:F3}, \"vanP99Ms\": {10:F3}, \"admP99Ms\": {11:F3}, \"vanSpikes\": {12}, \"admSpikes\": {13}, \"vanAllocKbF\": {14:F1}, \"admAllocKbF\": {15:F1}, \"vanGcMb\": {16:F1}, \"admGcMb\": {17:F1}, \"vanRssMb\": {18:F1}, \"admRssMb\": {19:F1}, \"npcs\": {20}, \"projs\": {21}, \"visMaxCh\": {22}, \"visDiffPct\": {23:F3}, \"fnaEmptySkips\": {24}, \"tileVbZeroAlloc\": {25}, \"flameFieldSkips\": {26}, \"govLevel\": {27} }}{28}",
                 r.Id, r.Vanilla.AvgWorkMs, r.Adamantine.AvgWorkMs, sp,
                 r.Vanilla.Fps, r.Adamantine.Fps,
                 r.Vanilla.AvgUpdateMs, r.Adamantine.AvgUpdateMs,
@@ -1502,6 +1708,10 @@ public sealed class AutoTestHarnessSystem : ModSystem
                 r.Adamantine.ActiveNpcs, r.Adamantine.ActiveProjs,
                 r.HasVisualDiff ? r.MaxChannelDiff : -1,
                 r.HasVisualDiff ? r.DiffPixelPct : -1.0,
+                r.Adamantine.FnaEmptySkips,
+                r.Adamantine.TileVbZeroAlloc,
+                r.Adamantine.FlameFieldSkips,
+                r.Adamantine.GovernorLevel,
                 comma));
         }
 

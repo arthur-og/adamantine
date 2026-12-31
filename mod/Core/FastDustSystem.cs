@@ -532,6 +532,9 @@ public sealed class FastDustSystem : ModSystem
             cfg?.BossCosmeticDustCap ?? 800,
             AdamantineConfig.BossAutoBoostEnabled,
             _isBossActive);
+        int govCap = FrameBudgetGovernorSystem.MaxCosmeticDustCap;
+        if (govCap > 0 && (effectiveCap == 0 || govCap < effectiveCap))
+            effectiveCap = govCap;
         _effectiveDustCap = effectiveCap;
 
         float pad = cfg?.DustCullPaddingPx ?? 240f;

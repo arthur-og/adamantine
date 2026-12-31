@@ -37,6 +37,9 @@ public sealed class InGameProfilerSystem : ModSystem
     private static long _tDrawUiTotal;
     private static long _tDrawMapTotal;
     private static long _tDrawFrameTotal;
+    private static int _gc0Start, _gc1Start, _gc2Start;
+    private static long _allocBytesStart;
+    private static long _fnaEmptySkipStart;
 
     internal static bool IsActive => _active;
 
@@ -78,6 +81,11 @@ public sealed class InGameProfilerSystem : ModSystem
 
         _targetFrames = Math.Clamp(frames, 60, 1800);
         ResetAccumulators();
+        _gc0Start = GC.CollectionCount(0);
+        _gc1Start = GC.CollectionCount(1);
+        _gc2Start = GC.CollectionCount(2);
+        _allocBytesStart = GC.GetTotalAllocatedBytes(false);
+        _fnaEmptySkipStart = FastFnaBatchSystem.EmptyBatchSkips;
         _active = true;
 
         if (!_renderHooksAttached)
@@ -243,8 +251,14 @@ public sealed class InGameProfilerSystem : ModSystem
         double dUi = TicksToAvgMs(_tDrawUiTotal, f, freq);
         double dMap = TicksToAvgMs(_tDrawMapTotal, f, freq);
 
+        int gc0 = GC.CollectionCount(0) - _gc0Start;
+        int gc1 = GC.CollectionCount(1) - _gc1Start;
+        int gc2 = GC.CollectionCount(2) - _gc2Start;
+        double allocKbPerFrame = Math.Max(0L, GC.GetTotalAllocatedBytes(false) - _allocBytesStart) / (1024.0 * f);
+        long fnaSkips = FastFnaBatchSystem.EmptyBatchSkips - _fnaEmptySkipStart;
+
         string line1 = $"[Adamantine Profile {f}f/{t}t] Update avg(ms): World={uWorld:F2} | Projs={uProjs:F2} | NPCs={uNpcs:F2} | Players={uPlayers:F2} | Dust={uDusts:F2} | Gore={uGores:F2} | Items={uItems:F2} | Other={uOther:F2}";
-        string line2 = $"[Adamantine Profile {f}f/{t}t] Draw avg(ms): DoDraw={dFrame:F2} | DrawNPCs={dNpcs:F2} | DrawProjs={dProjs:F2} | DrawDust={dDust:F2} | DrawUI={dUi:F2} (Map={dMap:F2})";
+        string line2 = $"[Adamantine Profile {f}f/{t}t] Draw avg(ms): DoDraw={dFrame:F2} | DrawNPCs={dNpcs:F2} | DrawProjs={dProjs:F2} | DrawDust={dDust:F2} | DrawUI={dUi:F2} (Map={dMap:F2}) | GC={gc0}/{gc1}/{gc2} alloc={allocKbPerFrame:F1}KB/f | FnaSkip={fnaSkips} | Gov=L{FrameBudgetGovernorSystem.CurrentLevel}";
 
         Adamantine.Instance?.Logger.Info(line1);
         Adamantine.Instance?.Logger.Info(line2);

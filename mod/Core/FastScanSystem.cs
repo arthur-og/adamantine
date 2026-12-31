@@ -866,6 +866,9 @@ public sealed class FastScanSystem : ModSystem
         int interval = Math.Clamp(cfg?.SceneMetricsInterval ?? 1, 1, 16);
         if (interval == 1 && FastDustSystem.IsBossActive)
             interval = 4; // 15 Hz during boss combat; instant refresh on >=12 tile move / world / ore-finder change.
+        int govMin = FrameBudgetGovernorSystem.MinMetricsInterval;
+        if (interval < govMin)
+            interval = govMin;
         return (interval > 1 && LastMetricsMs > 3.0) ? Math.Min(interval * 2, 12) : interval;
     }
 
@@ -897,6 +900,9 @@ public sealed class FastScanSystem : ModSystem
 
         var cfg = AdamantineConfig.Instance;
         int interval = Math.Clamp(cfg?.MiniMapUpdateInterval ?? 4, 1, 12);
+        int govMin = FrameBudgetGovernorSystem.MinMiniMapInterval;
+        if (interval < govMin)
+            interval = govMin;
         int effMetricsInterval = GetEffectiveMetricsInterval(cfg);
 
         if (interval > 1 && !Main.mapFullscreen && !Main.gameMenu)

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -36,6 +37,12 @@ public sealed class FastLiquidSystem : ModSystem
     private static Func<LiquidRenderer, int>? _getAnimationFrame;
     private static Func<LiquidRenderer, Color[]?>? _getWaveMask;
     private static Func<LiquidRenderer, Rectangle>? _getDrawArea;
+    private static Action<LiquidRenderer, Rectangle>? _setDrawArea;
+    private static Func<LiquidRenderer, Array?>? _getDrawCache;
+    private static Func<LiquidRenderer, Action<Color[], Rectangle>?>? _getWaveFilters;
+    private static Color _drySolidWaveColor;
+    private static Color _dryAirWaveColor;
+    private static bool _dryFastPathReady;
 
     // Deduplication snapshot for the most recent PrepareDraw execution
     private static LiquidRenderer? _lastPrepRenderer;
@@ -43,6 +50,8 @@ public sealed class FastLiquidSystem : ModSystem
     private static int _lastPrepAnimFrame = -1;
     private static Rectangle _lastPrepDrawArea;
     private static bool _lastPrepDrawToScreen;
+    private static bool _lastPrepHadLiquid = true;
+    private static int _lastDryClearedLen;
     private static bool _waveMaskDirty = true;
     private static Color[]? _lastWaveMaskSnapshot;
     private static int _lastWaveMaskLen;
@@ -70,6 +79,7 @@ public sealed class FastLiquidSystem : ModSystem
     internal static int LastLiquidLilyPadPatches { get; private set; }
     internal static long PrepareDrawRuns { get; private set; }
     internal static long PrepareDrawDeduped { get; private set; }
+    internal static long PrepareDrawDrySkips { get; private set; }
     internal static long WaveMaskUploads { get; private set; }
     internal static long WaveMaskSkipped { get; private set; }
 
@@ -102,15 +112,39 @@ public sealed class FastLiquidSystem : ModSystem
             FieldInfo? animField = typeof(LiquidRenderer).GetField("_animationFrame", nf);
             FieldInfo? maskField = typeof(LiquidRenderer).GetField("_waveMask", nf);
             FieldInfo? areaField = typeof(LiquidRenderer).GetField("_drawArea", nf);
+            FieldInfo? drawCacheField = typeof(LiquidRenderer).GetField("_drawCache", nf);
+            FieldInfo? waveFiltersField = typeof(LiquidRenderer).GetField("WaveFilters", nf | BindingFlags.Public);
+            FieldInfo? strengthField = typeof(LiquidRenderer).GetField("WAVE_MASK_STRENGTH", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+
             _getAnimationFrame = animField is not null ? LightMapAccess.CompileFieldGetter<LiquidRenderer, int>(animField) : null;
             _getWaveMask = maskField is not null ? LightMapAccess.CompileFieldGetter<LiquidRenderer, Color[]?>(maskField) : null;
             _getDrawArea = areaField is not null ? LightMapAccess.CompileFieldGetter<LiquidRenderer, Rectangle>(areaField) : null;
+            _setDrawArea = areaField is not null ? CompileFieldSetter<LiquidRenderer, Rectangle>(areaField) : null;
+            _getDrawCache = drawCacheField is not null ? CompileFieldGetterAsBase<LiquidRenderer, Array?>(drawCacheField) : null;
+            _getWaveFilters = waveFiltersField is not null ? LightMapAccess.CompileFieldGetter<LiquidRenderer, Action<Color[], Rectangle>?>(waveFiltersField) : null;
+
+            byte[]? strengths = strengthField?.GetValue(null) as byte[];
+            byte[]? viscosities = LiquidRenderer.VISCOSITY_MASK;
+            if (strengths is not null && strengths.Length >= 5 && viscosities is not null && viscosities.Length >= 5)
+            {
+                _drySolidWaveColor = ComputeDryWaveColor(strengths[3], viscosities[3]);
+                _dryAirWaveColor = ComputeDryWaveColor(strengths[4], viscosities[4]);
+                _dryFastPathReady = _getWaveMask is not null && _setDrawArea is not null && _getDrawCache is not null;
+            }
+            else
+            {
+                _dryFastPathReady = false;
+            }
         }
         catch
         {
             _getAnimationFrame = null;
             _getWaveMask = null;
             _getDrawArea = null;
+            _setDrawArea = null;
+            _getDrawCache = null;
+            _getWaveFilters = null;
+            _dryFastPathReady = false;
         }
 
         On_LiquidRenderer.PrepareDraw += OnPrepareDraw;
@@ -165,6 +199,10 @@ public sealed class FastLiquidSystem : ModSystem
         _getAnimationFrame = null;
         _getWaveMask = null;
         _getDrawArea = null;
+        _setDrawArea = null;
+        _getDrawCache = null;
+        _getWaveFilters = null;
+        _dryFastPathReady = false;
         DrawNormalLiquidsPatched = false;
         SetWaveMaskHooked = false;
         ResetDedupState();
@@ -176,6 +214,7 @@ public sealed class FastLiquidSystem : ModSystem
     {
         PrepareDrawRuns = 0;
         PrepareDrawDeduped = 0;
+        PrepareDrawDrySkips = 0;
         WaveMaskUploads = 0;
         WaveMaskSkipped = 0;
     }
@@ -187,6 +226,8 @@ public sealed class FastLiquidSystem : ModSystem
         _lastPrepAnimFrame = -1;
         _lastPrepDrawArea = default;
         _lastPrepDrawToScreen = false;
+        _lastPrepHadLiquid = true;
+        _lastDryClearedLen = 0;
         _waveMaskDirty = true;
         _lastWaveMaskSnapshot = null;
         _lastWaveMaskLen = 0;
@@ -327,7 +368,7 @@ public sealed class FastLiquidSystem : ModSystem
             // Within the same GameUpdateCount tick (or 6 Hz during active boss fights when drawArea hasn't moved),
             // skip redundant PrepareDraw & wave-mask GPU upload (instant update on any camera shift).
             bool bossThrottle =
-                FastDustSystem.IsBossActive &&
+                (FastDustSystem.IsBossActive || FrameBudgetGovernorSystem.ForceSixHzLiquid) &&
                 ReferenceEquals(self, _lastPrepRenderer) &&
                 drawArea == _lastPrepDrawArea &&
                 dts == _lastPrepDrawToScreen &&
@@ -347,20 +388,152 @@ public sealed class FastLiquidSystem : ModSystem
                 return;
             }
 
+            if (_dryFastPathReady && TryFastDryPrepareDraw(self, drawArea))
+            {
+                _lastPrepRenderer = self;
+                _lastPrepUpdateCount = upd;
+                _lastPrepAnimFrame = animFrame;
+                _lastPrepDrawArea = drawArea;
+                _lastPrepDrawToScreen = dts;
+                _lastPrepHadLiquid = false;
+                _waveMaskDirty = true;
+                PrepareDrawDrySkips++;
+                return;
+            }
+
             orig(self, drawArea);
             _lastPrepRenderer = self;
             _lastPrepUpdateCount = upd;
             _lastPrepAnimFrame = animFrame;
             _lastPrepDrawArea = drawArea;
             _lastPrepDrawToScreen = dts;
+            _lastPrepHadLiquid = true;
             _waveMaskDirty = true;
             PrepareDrawRuns++;
             return;
         }
 
         orig(self, drawArea);
+        _lastPrepHadLiquid = true;
         _waveMaskDirty = true;
         PrepareDrawRuns++;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Color ComputeDryWaveColor(byte strength, byte viscosity)
+    {
+        byte half = (byte)(strength >> 1);
+        return new Color(half, half, viscosity, strength);
+    }
+
+    private static Action<TInst, TVal> CompileFieldSetter<TInst, TVal>(FieldInfo field)
+    {
+        ParameterExpression inst = Expression.Parameter(typeof(TInst), "inst");
+        ParameterExpression val = Expression.Parameter(typeof(TVal), "val");
+        return Expression.Lambda<Action<TInst, TVal>>(
+            Expression.Assign(Expression.Field(inst, field), val), inst, val).Compile();
+    }
+
+    private static Func<TInst, TBase> CompileFieldGetterAsBase<TInst, TBase>(FieldInfo field)
+    {
+        ParameterExpression inst = Expression.Parameter(typeof(TInst), "inst");
+        return Expression.Lambda<Func<TInst, TBase>>(
+            Expression.Convert(Expression.Field(inst, field), typeof(TBase)), inst).Compile();
+    }
+
+    private static bool TryFastDryPrepareDraw(LiquidRenderer self, Rectangle drawArea)
+    {
+        int w = drawArea.Width;
+        int h = drawArea.Height;
+        if (w <= 0 || h <= 0)
+            return false;
+
+        int pixelCount = w * h;
+        Array? drawCache = _getDrawCache!(self);
+        Color[]? waveMask = _getWaveMask!(self);
+        if (drawCache is null || drawCache.Length < pixelCount + 1 ||
+            waveMask is null || waveMask.Length < pixelCount)
+            return false;
+
+        int maxX = Main.maxTilesX;
+        int maxY = Main.maxTilesY;
+        int x0 = drawArea.X;
+        int y0 = drawArea.Y;
+        int x1 = x0 + w;
+        int y1 = y0 + h;
+        int px0 = Math.Max(0, x0 - 2);
+        int px1 = Math.Min(maxX, x1 + 2);
+        int py0 = Math.Max(0, y0 - 2);
+        int py1 = Math.Min(maxY, y1 + 2);
+
+        Tilemap tiles = Main.tile;
+        // Quick 2-tile border check (~900 tiles) before touching _waveMask
+        int bxLeftEnd = Math.Min(px1, Math.Max(px0, x0));
+        for (int x = px0; x < bxLeftEnd; x++)
+            for (int y = py0; y < py1; y++)
+                if (tiles[x, y].LiquidAmount > 0) return false;
+        int bxRightStart = Math.Max(px0, Math.Min(px1, x1));
+        for (int x = bxRightStart; x < px1; x++)
+            for (int y = py0; y < py1; y++)
+                if (tiles[x, y].LiquidAmount > 0) return false;
+        int innerX0 = Math.Max(px0, x0);
+        int innerX1 = Math.Min(px1, x1);
+        int byTopEnd = Math.Min(py1, Math.Max(py0, y0));
+        int byBotStart = Math.Max(py0, Math.Min(py1, y1));
+        for (int x = innerX0; x < innerX1; x++)
+        {
+            for (int y = py0; y < byTopEnd; y++)
+                if (tiles[x, y].LiquidAmount > 0) return false;
+            for (int y = byBotStart; y < py1; y++)
+                if (tiles[x, y].LiquidAmount > 0) return false;
+        }
+
+        // Single-pass scan + exact dry _waveMask fill: bails immediately to vanilla InternalPrepareDraw
+        // (which fully overwrites _waveMask and _drawCache) on the first tile with LiquidAmount > 0.
+        Color solidCol = _drySolidWaveColor;
+        Color airCol = _dryAirWaveColor;
+        bool[] tileSolid = Main.tileSolid;
+        bool[] tileSolidTop = Main.tileSolidTop;
+        ref Color wmBase = ref MemoryMarshal.GetArrayDataReference(waveMask);
+        int dst = 0;
+
+        for (int x = x0; x < x1; x++)
+        {
+            bool xIn = (uint)x < (uint)maxX;
+            for (int y = y0; y < y1; y++)
+            {
+                if (xIn && (uint)y < (uint)maxY)
+                {
+                    Tile t = tiles[x, y];
+                    if (t.LiquidAmount > 0)
+                        return false;
+                    bool isSolidOrHalf =
+                        (t.HasUnactuatedTile && tileSolid[t.TileType] && !tileSolidTop[t.TileType]) ||
+                        t.IsHalfBlock;
+                    Unsafe.Add(ref wmBase, dst) = isSolidOrHalf ? solidCol : airCol;
+                }
+                else
+                {
+                    Unsafe.Add(ref wmBase, dst) = airCol;
+                }
+                dst++;
+            }
+        }
+
+        if (LiquidEdgeRenderer.Active)
+            LiquidEdgeRenderer.Clear();
+
+        _setDrawArea!(self, drawArea);
+
+        if (_lastPrepHadLiquid || !ReferenceEquals(self, _lastPrepRenderer) || pixelCount > _lastDryClearedLen)
+        {
+            Array.Clear(drawCache, 0, pixelCount);
+            _lastDryClearedLen = pixelCount;
+        }
+
+        Action<Color[], Rectangle>? wf = _getWaveFilters?.Invoke(self);
+        wf?.Invoke(waveMask, drawArea);
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

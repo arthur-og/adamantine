@@ -1,12 +1,12 @@
-[h1]Adamantine — Native Performance Accelerator[/h1]
+[h1]Adamantine v0.2.0 — Native Performance Accelerator[/h1]
 
-Client-side [b]Rust + SIMD + C#[/b] performance accelerator for tModLoader (.NET 8) with [b]zero visual or gameplay change[/b] and full compatibility with Calamity, Fargo's (Mutant & Souls 2.0), Spirit Reforged, Catalyst, Luminance, HEROsMod, MagicStorage, SummonersAssociation, PrismaAlchemy, Daybreak, and HighFPSSupport.
+Client-side [b]Rust + SIMD (AVX2/SSE2/ARM64 NEON) + C#[/b] performance accelerator for tModLoader (.NET 8) with [b]zero visual or gameplay change[/b] and full compatibility with Calamity, Fargo's (Mutant & Souls 2.0), Spirit Reforged, Catalyst, Luminance, HEROsMod, MagicStorage, SummonersAssociation, PrismaAlchemy, Daybreak, TeamSpectate, and HighFPSSupport.
 
 [h2]Highlights[/h2]
 [list]
-[*][b]Up to 2.0–3.1× faster frame work[/b] and [b]74–89% fewer GC allocations[/b] (0 GC collections across 8/8 28-modpack benchmarks)
-[*][b]60+ FPS with zero frame spikes[/b] across heavy modded biomes, boss fights, and projectile barrages
-[*][b]Live ON/OFF toggle[/b] (zero reload) via Mod Config, [code]/adamantine toggle[/code], or optional HUD button
+[*][b]Up to 2.3–3.5× faster frame work[/b] and [b]90–93% fewer GC allocations[/b] (0/0/0 GC collections across 10/10 28-modpack benchmarks, -197 to -273 MB Peak RSS)
+[*][b]Smooth traversal & boss arenas[/b] — FNA empty-batch flush elimination (~110/frame), zero-SyncProxy TileDrawing/WaterAlpha inlining, single-pass dry liquid fast-path, and optional VSync-free Dynamic Frame-Budget Governor
+[*][b]Live ON/OFF toggle[/b] (zero reload) via Mod Config, [code]/adamantine toggle[/code], or optional HUD button + [code]/adamantine diagnose[/code] JSON profiler
 [*][b]Hybrid CPU P/E-core isolation[/b] (Linux 3-tier, Windows P-core, macOS XNU QoS) + Steam co-op presence fix
 [*][b]Automatic vanilla fallback[/b] if a native binary is unavailable or incompatible
 [/list]

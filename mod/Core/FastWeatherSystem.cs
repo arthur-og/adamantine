@@ -84,7 +84,9 @@ public sealed class FastWeatherSystem : ModSystem
         }
 
         bool shouldUpdate = !Main.gamePaused && (self.IsActive || Main.netMode == NetmodeID.MultiplayerClient);
-        bool suppressRainDrawForBoss = AdamantineConfig.BossAutoBoostEnabled && FastDustSystem.IsBossActive;
+        bool suppressRainDrawForBoss =
+            (AdamantineConfig.BossAutoBoostEnabled && FastDustSystem.IsBossActive) ||
+            FrameBudgetGovernorSystem.SuppressRainDraw;
         bool gameMenu = Main.gameMenu;
         Texture2D? vanillaRainTex = TextureAssets.Rain?.Value;
         WaterStylesLoader? waterStyles = null;

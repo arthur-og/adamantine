@@ -5,11 +5,17 @@ use rayon::prelude::*;
 use crate::state::EngineState;
 use crate::Vec3;
 
-#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+#[cfg(not(any(
+    all(target_arch = "x86_64", target_feature = "avx2"),
+    all(target_arch = "aarch64", target_endian = "little")
+)))]
 use wide::{f32x8, CmpLt};
 
 /// Portable fallback 8x8 f32 matrix transpose.
-#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+#[cfg(not(any(
+    all(target_arch = "x86_64", target_feature = "avx2"),
+    all(target_arch = "aarch64", target_endian = "little")
+)))]
 #[inline(always)]
 fn transpose_8x8_f32(src: &[[f32; 8]; 8]) -> [[f32; 8]; 8] {
     let mut dst = [[0.0f32; 8]; 8];
@@ -69,7 +75,10 @@ unsafe fn transpose_8x8_regs_avx2(
 }
 
 /// Portable fallback 8x8 byte transpose (used for packed LightMaskMode indices).
-#[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+#[cfg(not(any(
+    all(target_arch = "x86_64", target_feature = "sse2"),
+    target_arch = "aarch64"
+)))]
 #[inline(always)]
 fn transpose_8x8_u8(src: &[[u8; 8]; 8]) -> [[u8; 8]; 8] {
     let mut dst = [[0u8; 8]; 8];
@@ -79,6 +88,327 @@ fn transpose_8x8_u8(src: &[[u8; 8]; 8]) -> [[u8; 8]; 8] {
         }
     }
     dst
+}
+
+/// In-register ARM64 NEON 8x8 byte matrix transpose (12 vector zip ops for 64 bytes).
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn transpose_8x8_u8(src: &[[u8; 8]; 8]) -> [[u8; 8]; 8] {
+    use core::arch::aarch64::*;
+    unsafe {
+        let r0 = vld1_u8(src[0].as_ptr());
+        let r1 = vld1_u8(src[1].as_ptr());
+        let r2 = vld1_u8(src[2].as_ptr());
+        let r3 = vld1_u8(src[3].as_ptr());
+        let r4 = vld1_u8(src[4].as_ptr());
+        let r5 = vld1_u8(src[5].as_ptr());
+        let r6 = vld1_u8(src[6].as_ptr());
+        let r7 = vld1_u8(src[7].as_ptr());
+
+        let a01_lo = vreinterpret_u16_u8(vzip1_u8(r0, r1));
+        let a01_hi = vreinterpret_u16_u8(vzip2_u8(r0, r1));
+        let a23_lo = vreinterpret_u16_u8(vzip1_u8(r2, r3));
+        let a23_hi = vreinterpret_u16_u8(vzip2_u8(r2, r3));
+        let a45_lo = vreinterpret_u16_u8(vzip1_u8(r4, r5));
+        let a45_hi = vreinterpret_u16_u8(vzip2_u8(r4, r5));
+        let a67_lo = vreinterpret_u16_u8(vzip1_u8(r6, r7));
+        let a67_hi = vreinterpret_u16_u8(vzip2_u8(r6, r7));
+
+        let b01 = vreinterpret_u32_u16(vzip1_u16(a01_lo, a23_lo));
+        let b23 = vreinterpret_u32_u16(vzip2_u16(a01_lo, a23_lo));
+        let b45 = vreinterpret_u32_u16(vzip1_u16(a01_hi, a23_hi));
+        let b67 = vreinterpret_u32_u16(vzip2_u16(a01_hi, a23_hi));
+
+        let c01 = vreinterpret_u32_u16(vzip1_u16(a45_lo, a67_lo));
+        let c23 = vreinterpret_u32_u16(vzip2_u16(a45_lo, a67_lo));
+        let c45 = vreinterpret_u32_u16(vzip1_u16(a45_hi, a67_hi));
+        let c67 = vreinterpret_u32_u16(vzip2_u16(a45_hi, a67_hi));
+
+        let mut dst = [[0u8; 8]; 8];
+        vst1_u8(dst[0].as_mut_ptr(), vreinterpret_u8_u32(vzip1_u32(b01, c01)));
+        vst1_u8(dst[1].as_mut_ptr(), vreinterpret_u8_u32(vzip2_u32(b01, c01)));
+        vst1_u8(dst[2].as_mut_ptr(), vreinterpret_u8_u32(vzip1_u32(b23, c23)));
+        vst1_u8(dst[3].as_mut_ptr(), vreinterpret_u8_u32(vzip2_u32(b23, c23)));
+        vst1_u8(dst[4].as_mut_ptr(), vreinterpret_u8_u32(vzip1_u32(b45, c45)));
+        vst1_u8(dst[5].as_mut_ptr(), vreinterpret_u8_u32(vzip2_u32(b45, c45)));
+        vst1_u8(dst[6].as_mut_ptr(), vreinterpret_u8_u32(vzip1_u32(b67, c67)));
+        vst1_u8(dst[7].as_mut_ptr(), vreinterpret_u8_u32(vzip2_u32(b67, c67)));
+        dst
+    }
+}
+
+/// In-register ARM64 NEON 4x4 f32 matrix transpose (8 vector ops).
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[inline(always)]
+unsafe fn transpose_4x4_neon(
+    r0: core::arch::aarch64::float32x4_t,
+    r1: core::arch::aarch64::float32x4_t,
+    r2: core::arch::aarch64::float32x4_t,
+    r3: core::arch::aarch64::float32x4_t,
+) -> [core::arch::aarch64::float32x4_t; 4] {
+    use core::arch::aarch64::*;
+    let t0 = vtrn1q_f32(r0, r1);
+    let t1 = vtrn2q_f32(r0, r1);
+    let t2 = vtrn1q_f32(r2, r3);
+    let t3 = vtrn2q_f32(r2, r3);
+    [
+        vcombine_f32(vget_low_f32(t0), vget_low_f32(t2)),
+        vcombine_f32(vget_low_f32(t1), vget_low_f32(t3)),
+        vcombine_f32(vget_high_f32(t0), vget_high_f32(t2)),
+        vcombine_f32(vget_high_f32(t1), vget_high_f32(t3)),
+    ]
+}
+
+/// Pointer-direct ARM64 NEON V->H strip transpose (zero stack block copies).
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+unsafe fn transpose_v_to_h_strip_f32_neon(
+    v: &[f32],
+    dst_strip: &mut [f32],
+    w: usize,
+    h: usize,
+    v_strip: usize,
+    sy: usize,
+) {
+    use core::arch::aarch64::*;
+
+    let y_base = sy * 8;
+    if w == 0 || h == 0 || y_base >= h {
+        return;
+    }
+    let y_lanes = (h - y_base).min(8);
+    let strips_x = w.div_ceil(8);
+    let v_req = (strips_x - 1)
+        .checked_mul(v_strip)
+        .and_then(|o| o.checked_add((y_base + y_lanes).checked_mul(8)?))
+        .expect("v transpose index overflow");
+    let h_req = w.checked_mul(8).expect("h transpose index overflow");
+    assert!(v.len() >= v_req && dst_strip.len() >= h_req);
+
+    let vp = v.as_ptr();
+    let dp = dst_strip.as_mut_ptr();
+
+    if y_lanes == 8 {
+        let full_sx = w / 8;
+        for sx in 0..full_sx {
+            let vb = vp.add(sx * v_strip + y_base * 8);
+            let tl = transpose_4x4_neon(
+                vld1q_f32(vb),
+                vld1q_f32(vb.add(8)),
+                vld1q_f32(vb.add(16)),
+                vld1q_f32(vb.add(24)),
+            );
+            let bl = transpose_4x4_neon(
+                vld1q_f32(vb.add(32)),
+                vld1q_f32(vb.add(40)),
+                vld1q_f32(vb.add(48)),
+                vld1q_f32(vb.add(56)),
+            );
+            let tr = transpose_4x4_neon(
+                vld1q_f32(vb.add(4)),
+                vld1q_f32(vb.add(12)),
+                vld1q_f32(vb.add(20)),
+                vld1q_f32(vb.add(28)),
+            );
+            let br = transpose_4x4_neon(
+                vld1q_f32(vb.add(36)),
+                vld1q_f32(vb.add(44)),
+                vld1q_f32(vb.add(52)),
+                vld1q_f32(vb.add(60)),
+            );
+            let db = dp.add(sx * 64);
+            for c in 0..4 {
+                vst1q_f32(db.add(c * 8), tl[c]);
+                vst1q_f32(db.add(c * 8 + 4), bl[c]);
+                vst1q_f32(db.add((c + 4) * 8), tr[c]);
+                vst1q_f32(db.add((c + 4) * 8 + 4), br[c]);
+            }
+        }
+        if full_sx < strips_x {
+            let sx = full_sx;
+            let vb = vp.add(sx * v_strip + y_base * 8);
+            let tl = transpose_4x4_neon(
+                vld1q_f32(vb),
+                vld1q_f32(vb.add(8)),
+                vld1q_f32(vb.add(16)),
+                vld1q_f32(vb.add(24)),
+            );
+            let bl = transpose_4x4_neon(
+                vld1q_f32(vb.add(32)),
+                vld1q_f32(vb.add(40)),
+                vld1q_f32(vb.add(48)),
+                vld1q_f32(vb.add(56)),
+            );
+            let tr = transpose_4x4_neon(
+                vld1q_f32(vb.add(4)),
+                vld1q_f32(vb.add(12)),
+                vld1q_f32(vb.add(20)),
+                vld1q_f32(vb.add(28)),
+            );
+            let br = transpose_4x4_neon(
+                vld1q_f32(vb.add(36)),
+                vld1q_f32(vb.add(44)),
+                vld1q_f32(vb.add(52)),
+                vld1q_f32(vb.add(60)),
+            );
+            let db = dp.add(sx * 64);
+            let x_lanes = w - sx * 8;
+            for c in 0..x_lanes.min(4) {
+                vst1q_f32(db.add(c * 8), tl[c]);
+                vst1q_f32(db.add(c * 8 + 4), bl[c]);
+            }
+            for c in 4..x_lanes {
+                vst1q_f32(db.add(c * 8), tr[c - 4]);
+                vst1q_f32(db.add(c * 8 + 4), br[c - 4]);
+            }
+        }
+    } else {
+        let zero = vdupq_n_f32(0.0);
+        for sx in 0..strips_x {
+            let vb = vp.add(sx * v_strip + y_base * 8);
+            let load_lo = |r: usize| if r < y_lanes { vld1q_f32(vb.add(r * 8)) } else { zero };
+            let load_hi = |r: usize| if r < y_lanes { vld1q_f32(vb.add(r * 8 + 4)) } else { zero };
+            let tl = transpose_4x4_neon(load_lo(0), load_lo(1), load_lo(2), load_lo(3));
+            let bl = transpose_4x4_neon(load_lo(4), load_lo(5), load_lo(6), load_lo(7));
+            let tr = transpose_4x4_neon(load_hi(0), load_hi(1), load_hi(2), load_hi(3));
+            let br = transpose_4x4_neon(load_hi(4), load_hi(5), load_hi(6), load_hi(7));
+            let db = dp.add(sx * 64);
+            let x_lanes = (w - sx * 8).min(8);
+            for c in 0..x_lanes.min(4) {
+                vst1q_f32(db.add(c * 8), tl[c]);
+                vst1q_f32(db.add(c * 8 + 4), bl[c]);
+            }
+            for c in 4..x_lanes {
+                vst1q_f32(db.add(c * 8), tr[c - 4]);
+                vst1q_f32(db.add(c * 8 + 4), br[c - 4]);
+            }
+        }
+    }
+}
+
+/// Pointer-direct ARM64 NEON H->V strip transpose (zero stack block copies).
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+unsafe fn transpose_h_to_v_strip_f32_neon(
+    h_buf: &[f32],
+    dst_strip: &mut [f32],
+    w: usize,
+    h: usize,
+    h_strip: usize,
+    sx: usize,
+) {
+    use core::arch::aarch64::*;
+
+    let x_base = sx * 8;
+    if w == 0 || h == 0 || x_base >= w {
+        return;
+    }
+    let x_lanes = (w - x_base).min(8);
+    let strips_y = h.div_ceil(8);
+    let h_req = (strips_y - 1)
+        .checked_mul(h_strip)
+        .and_then(|o| o.checked_add((x_base + x_lanes).checked_mul(8)?))
+        .expect("h transpose index overflow");
+    let v_req = h.checked_mul(8).expect("v transpose index overflow");
+    assert!(h_buf.len() >= h_req && dst_strip.len() >= v_req);
+
+    let hp = h_buf.as_ptr();
+    let dp = dst_strip.as_mut_ptr();
+
+    if x_lanes == 8 {
+        let full_sy = h / 8;
+        for sy in 0..full_sy {
+            let hb = hp.add(sy * h_strip + x_base * 8);
+            let tl = transpose_4x4_neon(
+                vld1q_f32(hb),
+                vld1q_f32(hb.add(8)),
+                vld1q_f32(hb.add(16)),
+                vld1q_f32(hb.add(24)),
+            );
+            let bl = transpose_4x4_neon(
+                vld1q_f32(hb.add(32)),
+                vld1q_f32(hb.add(40)),
+                vld1q_f32(hb.add(48)),
+                vld1q_f32(hb.add(56)),
+            );
+            let tr = transpose_4x4_neon(
+                vld1q_f32(hb.add(4)),
+                vld1q_f32(hb.add(12)),
+                vld1q_f32(hb.add(20)),
+                vld1q_f32(hb.add(28)),
+            );
+            let br = transpose_4x4_neon(
+                vld1q_f32(hb.add(36)),
+                vld1q_f32(hb.add(44)),
+                vld1q_f32(hb.add(52)),
+                vld1q_f32(hb.add(60)),
+            );
+            let db = dp.add(sy * 64);
+            for c in 0..4 {
+                vst1q_f32(db.add(c * 8), tl[c]);
+                vst1q_f32(db.add(c * 8 + 4), bl[c]);
+                vst1q_f32(db.add((c + 4) * 8), tr[c]);
+                vst1q_f32(db.add((c + 4) * 8 + 4), br[c]);
+            }
+        }
+        if full_sy < strips_y {
+            let sy = full_sy;
+            let hb = hp.add(sy * h_strip + x_base * 8);
+            let tl = transpose_4x4_neon(
+                vld1q_f32(hb),
+                vld1q_f32(hb.add(8)),
+                vld1q_f32(hb.add(16)),
+                vld1q_f32(hb.add(24)),
+            );
+            let bl = transpose_4x4_neon(
+                vld1q_f32(hb.add(32)),
+                vld1q_f32(hb.add(40)),
+                vld1q_f32(hb.add(48)),
+                vld1q_f32(hb.add(56)),
+            );
+            let tr = transpose_4x4_neon(
+                vld1q_f32(hb.add(4)),
+                vld1q_f32(hb.add(12)),
+                vld1q_f32(hb.add(20)),
+                vld1q_f32(hb.add(28)),
+            );
+            let br = transpose_4x4_neon(
+                vld1q_f32(hb.add(36)),
+                vld1q_f32(hb.add(44)),
+                vld1q_f32(hb.add(52)),
+                vld1q_f32(hb.add(60)),
+            );
+            let db = dp.add(sy * 64);
+            let y_lanes = h - sy * 8;
+            for c in 0..y_lanes.min(4) {
+                vst1q_f32(db.add(c * 8), tl[c]);
+                vst1q_f32(db.add(c * 8 + 4), bl[c]);
+            }
+            for c in 4..y_lanes {
+                vst1q_f32(db.add(c * 8), tr[c - 4]);
+                vst1q_f32(db.add(c * 8 + 4), br[c - 4]);
+            }
+        }
+    } else {
+        let zero = vdupq_n_f32(0.0);
+        for sy in 0..strips_y {
+            let hb = hp.add(sy * h_strip + x_base * 8);
+            let load_lo = |r: usize| if r < x_lanes { vld1q_f32(hb.add(r * 8)) } else { zero };
+            let load_hi = |r: usize| if r < x_lanes { vld1q_f32(hb.add(r * 8 + 4)) } else { zero };
+            let tl = transpose_4x4_neon(load_lo(0), load_lo(1), load_lo(2), load_lo(3));
+            let bl = transpose_4x4_neon(load_lo(4), load_lo(5), load_lo(6), load_lo(7));
+            let tr = transpose_4x4_neon(load_hi(0), load_hi(1), load_hi(2), load_hi(3));
+            let br = transpose_4x4_neon(load_hi(4), load_hi(5), load_hi(6), load_hi(7));
+            let db = dp.add(sy * 64);
+            let y_lanes = (h - sy * 8).min(8);
+            for c in 0..y_lanes.min(4) {
+                vst1q_f32(db.add(c * 8), tl[c]);
+                vst1q_f32(db.add(c * 8 + 4), bl[c]);
+            }
+            for c in 4..y_lanes {
+                vst1q_f32(db.add(c * 8), tr[c - 4]);
+                vst1q_f32(db.add(c * 8 + 4), br[c - 4]);
+            }
+        }
+    }
 }
 
 /// In-register SSE2 8x8 byte matrix transpose (12 vector unpack ops for 64 bytes).
@@ -126,7 +456,10 @@ fn transpose_8x8_u8(src: &[[u8; 8]; 8]) -> [[u8; 8]; 8] {
 
 /// Copies an 8-row strip from vertical AoSoA (`v`) into horizontal AoSoA (`dst_strip`)
 /// using contiguous 8x8 block reads and writes (L1-friendly, no strided writes).
-#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+#[cfg(not(any(
+    all(target_arch = "x86_64", target_feature = "avx2"),
+    all(target_arch = "aarch64", target_endian = "little")
+)))]
 #[inline(always)]
 fn transpose_v_to_h_strip_f32_with<F: Fn(&[[f32; 8]; 8]) -> [[f32; 8]; 8]>(
     v: &[f32],
@@ -309,7 +642,15 @@ fn transpose_v_to_h_strip_f32(
         unsafe { transpose_v_to_h_strip_f32_avx2(v, dst_strip, w, h, v_strip, sy) };
         return;
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        let _ = use_avx2;
+        unsafe { transpose_v_to_h_strip_f32_neon(v, dst_strip, w, h, v_strip, sy) };
+    }
+    #[cfg(not(any(
+        all(target_arch = "x86_64", target_feature = "avx2"),
+        all(target_arch = "aarch64", target_endian = "little")
+    )))]
     {
         let _ = use_avx2;
         transpose_v_to_h_strip_f32_with(v, dst_strip, w, h, v_strip, sy, transpose_8x8_f32);
@@ -317,7 +658,10 @@ fn transpose_v_to_h_strip_f32(
 }
 
 /// Copies an 8-column strip from horizontal AoSoA (`h_buf`) into vertical AoSoA (`dst_strip`).
-#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+#[cfg(not(any(
+    all(target_arch = "x86_64", target_feature = "avx2"),
+    all(target_arch = "aarch64", target_endian = "little")
+)))]
 #[inline(always)]
 fn transpose_h_to_v_strip_f32_with<F: Fn(&[[f32; 8]; 8]) -> [[f32; 8]; 8]>(
     h_buf: &[f32],
@@ -500,7 +844,15 @@ fn transpose_h_to_v_strip_f32(
         unsafe { transpose_h_to_v_strip_f32_avx2(h_buf, dst_strip, w, h, h_strip, sx) };
         return;
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        let _ = use_avx2;
+        unsafe { transpose_h_to_v_strip_f32_neon(h_buf, dst_strip, w, h, h_strip, sx) };
+    }
+    #[cfg(not(any(
+        all(target_arch = "x86_64", target_feature = "avx2"),
+        all(target_arch = "aarch64", target_endian = "little")
+    )))]
     {
         let _ = use_avx2;
         transpose_h_to_v_strip_f32_with(h_buf, dst_strip, w, h, h_strip, sx, transpose_8x8_f32);
@@ -784,8 +1136,269 @@ unsafe fn blur_strip_achromatic_avx2<const USE_CUTOFF: bool>(
     }
 }
 
-/// Portable SIMD fallback for non-AVX2 targets.
-#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+/// Fused RGB forward + backward propagation on a single 8-lane AoSoA strip (ARM64 NEON).
+/// Uses IEEE-754 `vmaxnmq_f32` for bit-exact parity with `f32::max` and in-register `vqtbl2q_u8`
+/// table lookup (3x ILP across R/G/B, zero memory gathers).
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+unsafe fn blur_strip_rgb_neon<const USE_CUTOFF: bool>(
+    sr: &mut [f32],
+    sg: &mut [f32],
+    sb: &mut [f32],
+    sm: &[u8],
+    steps: usize,
+    lut: DecayLut,
+    cutoff: f32,
+) {
+    use core::arch::aarch64::*;
+    let n = steps.checked_mul(8).expect("strip size overflow");
+    assert!(sr.len() >= n && sg.len() >= n && sb.len() >= n && sm.len() >= n);
+
+    let load_tbl = |arr: &[f32; 8]| -> uint8x16x2_t {
+        let p = arr.as_ptr() as *const u8;
+        uint8x16x2_t(vld1q_u8(p), vld1q_u8(p.add(16)))
+    };
+    let lut_r = load_tbl(&lut.r);
+    let lut_g = load_tbl(&lut.g);
+    let lut_b = load_tbl(&lut.b);
+    let rep_byte = vdupq_n_u32(0x0101_0101);
+    let lane_ramp = vdupq_n_u32(0x0302_0100);
+    let cutoff_v = vdupq_n_f32(cutoff);
+    let zero_v = vdupq_n_f32(0.0);
+
+    let pr = sr.as_mut_ptr();
+    let pg = sg.as_mut_ptr();
+    let pb = sb.as_mut_ptr();
+    let pm = sm.as_ptr();
+
+    // Forward sweep: 0 .. steps
+    let (mut cr0, mut cr1) = (zero_v, zero_v);
+    let (mut cg0, mut cg1) = (zero_v, zero_v);
+    let (mut cb0, mut cb1) = (zero_v, zero_v);
+    let mut off = 0usize;
+    while off < n {
+        let m16 = vmovl_u8(vld1_u8(pm.add(off)));
+        let idx0 = vreinterpretq_u8_u32(vaddq_u32(
+            vmulq_u32(vshlq_n_u32::<2>(vmovl_u16(vget_low_u16(m16))), rep_byte),
+            lane_ramp,
+        ));
+        let idx1 = vreinterpretq_u8_u32(vaddq_u32(
+            vmulq_u32(vshlq_n_u32::<2>(vmovl_u16(vget_high_u16(m16))), rep_byte),
+            lane_ramp,
+        ));
+
+        let dr0 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_r, idx0));
+        let dr1 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_r, idx1));
+        let dg0 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_g, idx0));
+        let dg1 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_g, idx1));
+        let db0 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_b, idx0));
+        let db1 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_b, idx1));
+
+        let mut br0 = vmaxnmq_f32(vld1q_f32(pr.add(off)), cr0);
+        let mut br1 = vmaxnmq_f32(vld1q_f32(pr.add(off + 4)), cr1);
+        let mut bg0 = vmaxnmq_f32(vld1q_f32(pg.add(off)), cg0);
+        let mut bg1 = vmaxnmq_f32(vld1q_f32(pg.add(off + 4)), cg1);
+        let mut bb0 = vmaxnmq_f32(vld1q_f32(pb.add(off)), cb0);
+        let mut bb1 = vmaxnmq_f32(vld1q_f32(pb.add(off + 4)), cb1);
+
+        if USE_CUTOFF {
+            br0 = vbslq_f32(vcltq_f32(br0, cutoff_v), zero_v, br0);
+            br1 = vbslq_f32(vcltq_f32(br1, cutoff_v), zero_v, br1);
+            bg0 = vbslq_f32(vcltq_f32(bg0, cutoff_v), zero_v, bg0);
+            bg1 = vbslq_f32(vcltq_f32(bg1, cutoff_v), zero_v, bg1);
+            bb0 = vbslq_f32(vcltq_f32(bb0, cutoff_v), zero_v, bb0);
+            bb1 = vbslq_f32(vcltq_f32(bb1, cutoff_v), zero_v, bb1);
+        }
+
+        vst1q_f32(pr.add(off), br0);
+        vst1q_f32(pr.add(off + 4), br1);
+        vst1q_f32(pg.add(off), bg0);
+        vst1q_f32(pg.add(off + 4), bg1);
+        vst1q_f32(pb.add(off), bb0);
+        vst1q_f32(pb.add(off + 4), bb1);
+
+        cr0 = vmulq_f32(br0, dr0);
+        cr1 = vmulq_f32(br1, dr1);
+        cg0 = vmulq_f32(bg0, dg0);
+        cg1 = vmulq_f32(bg1, dg1);
+        cb0 = vmulq_f32(bb0, db0);
+        cb1 = vmulq_f32(bb1, db1);
+        off += 8;
+    }
+
+    // Backward sweep: steps - 1 ..= 0
+    (cr0, cr1) = (zero_v, zero_v);
+    (cg0, cg1) = (zero_v, zero_v);
+    (cb0, cb1) = (zero_v, zero_v);
+    let mut s = steps;
+    while s > 0 {
+        s -= 1;
+        let off = s * 8;
+        let m16 = vmovl_u8(vld1_u8(pm.add(off)));
+        let idx0 = vreinterpretq_u8_u32(vaddq_u32(
+            vmulq_u32(vshlq_n_u32::<2>(vmovl_u16(vget_low_u16(m16))), rep_byte),
+            lane_ramp,
+        ));
+        let idx1 = vreinterpretq_u8_u32(vaddq_u32(
+            vmulq_u32(vshlq_n_u32::<2>(vmovl_u16(vget_high_u16(m16))), rep_byte),
+            lane_ramp,
+        ));
+
+        let dr0 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_r, idx0));
+        let dr1 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_r, idx1));
+        let dg0 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_g, idx0));
+        let dg1 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_g, idx1));
+        let db0 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_b, idx0));
+        let db1 = vreinterpretq_f32_u8(vqtbl2q_u8(lut_b, idx1));
+
+        let mut br0 = vmaxnmq_f32(vld1q_f32(pr.add(off)), cr0);
+        let mut br1 = vmaxnmq_f32(vld1q_f32(pr.add(off + 4)), cr1);
+        let mut bg0 = vmaxnmq_f32(vld1q_f32(pg.add(off)), cg0);
+        let mut bg1 = vmaxnmq_f32(vld1q_f32(pg.add(off + 4)), cg1);
+        let mut bb0 = vmaxnmq_f32(vld1q_f32(pb.add(off)), cb0);
+        let mut bb1 = vmaxnmq_f32(vld1q_f32(pb.add(off + 4)), cb1);
+
+        if USE_CUTOFF {
+            br0 = vbslq_f32(vcltq_f32(br0, cutoff_v), zero_v, br0);
+            br1 = vbslq_f32(vcltq_f32(br1, cutoff_v), zero_v, br1);
+            bg0 = vbslq_f32(vcltq_f32(bg0, cutoff_v), zero_v, bg0);
+            bg1 = vbslq_f32(vcltq_f32(bg1, cutoff_v), zero_v, bg1);
+            bb0 = vbslq_f32(vcltq_f32(bb0, cutoff_v), zero_v, bb0);
+            bb1 = vbslq_f32(vcltq_f32(bb1, cutoff_v), zero_v, bb1);
+        }
+
+        vst1q_f32(pr.add(off), br0);
+        vst1q_f32(pr.add(off + 4), br1);
+        vst1q_f32(pg.add(off), bg0);
+        vst1q_f32(pg.add(off + 4), bg1);
+        vst1q_f32(pb.add(off), bb0);
+        vst1q_f32(pb.add(off + 4), bb1);
+
+        cr0 = vmulq_f32(br0, dr0);
+        cr1 = vmulq_f32(br1, dr1);
+        cg0 = vmulq_f32(bg0, dg0);
+        cg1 = vmulq_f32(bg1, dg1);
+        cb0 = vmulq_f32(bb0, db0);
+        cb1 = vmulq_f32(bb1, db1);
+    }
+}
+
+/// Fast-path RGB forward + backward propagation for achromatic strips (only Air=0 and Solid=1, ARM64 NEON).
+/// Branchless single-decay `vtstq_u32` + `vbslq_f32` select across 8 lanes (bit-exact with scalar).
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+unsafe fn blur_strip_achromatic_neon<const USE_CUTOFF: bool>(
+    sr: &mut [f32],
+    sg: &mut [f32],
+    sb: &mut [f32],
+    sm: &[u8],
+    steps: usize,
+    air_decay: f32,
+    solid_decay: f32,
+    cutoff: f32,
+) {
+    use core::arch::aarch64::*;
+    let n = steps.checked_mul(8).expect("strip len overflow");
+    assert!(sr.len() >= n && sg.len() >= n && sb.len() >= n && sm.len() >= n);
+
+    let air_v = vdupq_n_f32(air_decay);
+    let solid_v = vdupq_n_f32(solid_decay);
+    let one_u32 = vdupq_n_u32(1);
+    let cutoff_v = vdupq_n_f32(cutoff);
+    let zero_v = vdupq_n_f32(0.0);
+
+    let pr = sr.as_mut_ptr();
+    let pg = sg.as_mut_ptr();
+    let pb = sb.as_mut_ptr();
+    let pm = sm.as_ptr();
+
+    let (mut cr0, mut cr1) = (zero_v, zero_v);
+    let (mut cg0, mut cg1) = (zero_v, zero_v);
+    let (mut cb0, mut cb1) = (zero_v, zero_v);
+    let mut off = 0usize;
+    while off < n {
+        let m16 = vmovl_u8(vld1_u8(pm.add(off)));
+        let d0 = vbslq_f32(vtstq_u32(vmovl_u16(vget_low_u16(m16)), one_u32), solid_v, air_v);
+        let d1 = vbslq_f32(vtstq_u32(vmovl_u16(vget_high_u16(m16)), one_u32), solid_v, air_v);
+
+        let mut br0 = vmaxnmq_f32(vld1q_f32(pr.add(off)), cr0);
+        let mut br1 = vmaxnmq_f32(vld1q_f32(pr.add(off + 4)), cr1);
+        let mut bg0 = vmaxnmq_f32(vld1q_f32(pg.add(off)), cg0);
+        let mut bg1 = vmaxnmq_f32(vld1q_f32(pg.add(off + 4)), cg1);
+        let mut bb0 = vmaxnmq_f32(vld1q_f32(pb.add(off)), cb0);
+        let mut bb1 = vmaxnmq_f32(vld1q_f32(pb.add(off + 4)), cb1);
+
+        if USE_CUTOFF {
+            br0 = vbslq_f32(vcltq_f32(br0, cutoff_v), zero_v, br0);
+            br1 = vbslq_f32(vcltq_f32(br1, cutoff_v), zero_v, br1);
+            bg0 = vbslq_f32(vcltq_f32(bg0, cutoff_v), zero_v, bg0);
+            bg1 = vbslq_f32(vcltq_f32(bg1, cutoff_v), zero_v, bg1);
+            bb0 = vbslq_f32(vcltq_f32(bb0, cutoff_v), zero_v, bb0);
+            bb1 = vbslq_f32(vcltq_f32(bb1, cutoff_v), zero_v, bb1);
+        }
+
+        vst1q_f32(pr.add(off), br0);
+        vst1q_f32(pr.add(off + 4), br1);
+        vst1q_f32(pg.add(off), bg0);
+        vst1q_f32(pg.add(off + 4), bg1);
+        vst1q_f32(pb.add(off), bb0);
+        vst1q_f32(pb.add(off + 4), bb1);
+
+        cr0 = vmulq_f32(br0, d0);
+        cr1 = vmulq_f32(br1, d1);
+        cg0 = vmulq_f32(bg0, d0);
+        cg1 = vmulq_f32(bg1, d1);
+        cb0 = vmulq_f32(bb0, d0);
+        cb1 = vmulq_f32(bb1, d1);
+        off += 8;
+    }
+
+    (cr0, cr1) = (zero_v, zero_v);
+    (cg0, cg1) = (zero_v, zero_v);
+    (cb0, cb1) = (zero_v, zero_v);
+    let mut s = steps;
+    while s > 0 {
+        s -= 1;
+        let off = s * 8;
+        let m16 = vmovl_u8(vld1_u8(pm.add(off)));
+        let d0 = vbslq_f32(vtstq_u32(vmovl_u16(vget_low_u16(m16)), one_u32), solid_v, air_v);
+        let d1 = vbslq_f32(vtstq_u32(vmovl_u16(vget_high_u16(m16)), one_u32), solid_v, air_v);
+
+        let mut br0 = vmaxnmq_f32(vld1q_f32(pr.add(off)), cr0);
+        let mut br1 = vmaxnmq_f32(vld1q_f32(pr.add(off + 4)), cr1);
+        let mut bg0 = vmaxnmq_f32(vld1q_f32(pg.add(off)), cg0);
+        let mut bg1 = vmaxnmq_f32(vld1q_f32(pg.add(off + 4)), cg1);
+        let mut bb0 = vmaxnmq_f32(vld1q_f32(pb.add(off)), cb0);
+        let mut bb1 = vmaxnmq_f32(vld1q_f32(pb.add(off + 4)), cb1);
+
+        if USE_CUTOFF {
+            br0 = vbslq_f32(vcltq_f32(br0, cutoff_v), zero_v, br0);
+            br1 = vbslq_f32(vcltq_f32(br1, cutoff_v), zero_v, br1);
+            bg0 = vbslq_f32(vcltq_f32(bg0, cutoff_v), zero_v, bg0);
+            bg1 = vbslq_f32(vcltq_f32(bg1, cutoff_v), zero_v, bg1);
+            bb0 = vbslq_f32(vcltq_f32(bb0, cutoff_v), zero_v, bb0);
+            bb1 = vbslq_f32(vcltq_f32(bb1, cutoff_v), zero_v, bb1);
+        }
+
+        vst1q_f32(pr.add(off), br0);
+        vst1q_f32(pr.add(off + 4), br1);
+        vst1q_f32(pg.add(off), bg0);
+        vst1q_f32(pg.add(off + 4), bg1);
+        vst1q_f32(pb.add(off), bb0);
+        vst1q_f32(pb.add(off + 4), bb1);
+
+        cr0 = vmulq_f32(br0, d0);
+        cr1 = vmulq_f32(br1, d1);
+        cg0 = vmulq_f32(bg0, d0);
+        cg1 = vmulq_f32(bg1, d1);
+        cb0 = vmulq_f32(bb0, d0);
+        cb1 = vmulq_f32(bb1, d1);
+    }
+}
+
+/// Portable SIMD fallback for non-AVX2/non-NEON targets.
+#[cfg(not(any(
+    all(target_arch = "x86_64", target_feature = "avx2"),
+    all(target_arch = "aarch64", target_endian = "little")
+)))]
 #[inline(always)]
 fn blur_strip_rgb_in_place<const USE_CUTOFF: bool>(
     sr: &mut [f32],
@@ -897,7 +1510,26 @@ fn dispatch_blur_strip(
         }
         return;
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        let _ = use_avx2;
+        unsafe {
+            match (use_achromatic, use_cutoff) {
+                (true, true) => blur_strip_achromatic_neon::<true>(
+                    sr, sg, sb, sm, steps, lut.r[0], lut.r[1], cutoff,
+                ),
+                (true, false) => blur_strip_achromatic_neon::<false>(
+                    sr, sg, sb, sm, steps, lut.r[0], lut.r[1], cutoff,
+                ),
+                (false, true) => blur_strip_rgb_neon::<true>(sr, sg, sb, sm, steps, lut, cutoff),
+                (false, false) => blur_strip_rgb_neon::<false>(sr, sg, sb, sm, steps, lut, cutoff),
+            }
+        }
+    }
+    #[cfg(not(any(
+        all(target_arch = "x86_64", target_feature = "avx2"),
+        all(target_arch = "aarch64", target_endian = "little")
+    )))]
     {
         let _ = (use_avx2, use_achromatic);
         if use_cutoff {
@@ -1134,7 +1766,105 @@ unsafe fn unpack_h_to_col_strip_avx2(
     }
 }
 
-#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+/// Direct ARM64 NEON AoS3 unpack using hardware `vst3q_f32` (interleaves 3 channels
+/// into 4 contiguous Vec3s per instruction, zero shuffle ops and zero stack copies).
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+unsafe fn unpack_h_to_col_strip_neon(
+    sx: usize,
+    out_cols: &mut [Vec3],
+    h_r: &[f32],
+    h_g: &[f32],
+    h_b: &[f32],
+    w: usize,
+    h: usize,
+    h_strip: usize,
+) {
+    use core::arch::aarch64::*;
+    const _: () = assert!(core::mem::size_of::<Vec3>() == 12);
+
+    let x_base = sx * 8;
+    if w == 0 || h == 0 || x_base >= w {
+        return;
+    }
+    let x_lanes = (w - x_base).min(8);
+    let strips_y = h.div_ceil(8);
+    let h_req = (strips_y - 1)
+        .checked_mul(h_strip)
+        .and_then(|o| o.checked_add((x_base + x_lanes).checked_mul(8)?))
+        .expect("unpack h index overflow");
+    let out_req = x_lanes.checked_mul(h).expect("unpack out index overflow");
+    assert!(
+        h_r.len() >= h_req && h_g.len() >= h_req && h_b.len() >= h_req && out_cols.len() >= out_req
+    );
+
+    let pr = h_r.as_ptr();
+    let pg = h_g.as_ptr();
+    let pb = h_b.as_ptr();
+    let pout = out_cols.as_mut_ptr();
+
+    if x_lanes == 8 {
+        let full_sy = h / 8;
+        for sy in 0..full_sy {
+            let h_block_base = sy * h_strip + x_base * 8;
+            let y_base = sy * 8;
+            for r in 0..8 {
+                let off = h_block_base + r * 8;
+                let dst = pout.add(r * h + y_base) as *mut f32;
+                let lo = float32x4x3_t(
+                    vld1q_f32(pr.add(off)),
+                    vld1q_f32(pg.add(off)),
+                    vld1q_f32(pb.add(off)),
+                );
+                let hi = float32x4x3_t(
+                    vld1q_f32(pr.add(off + 4)),
+                    vld1q_f32(pg.add(off + 4)),
+                    vld1q_f32(pb.add(off + 4)),
+                );
+                vst3q_f32(dst, lo);
+                vst3q_f32(dst.add(12), hi);
+            }
+        }
+        if full_sy < strips_y {
+            let sy = full_sy;
+            let y_base = sy * 8;
+            let y_lanes = h - y_base;
+            let h_block_base = sy * h_strip + x_base * 8;
+            for r in 0..8 {
+                let off = h_block_base + r * 8;
+                let col_off = r * h + y_base;
+                for c in 0..y_lanes {
+                    *pout.add(col_off + c) = Vec3 {
+                        x: *pr.add(off + c),
+                        y: *pg.add(off + c),
+                        z: *pb.add(off + c),
+                    };
+                }
+            }
+        }
+    } else {
+        for sy in 0..strips_y {
+            let y_base = sy * 8;
+            let y_lanes = (h - y_base).min(8);
+            let h_block_base = sy * h_strip + x_base * 8;
+            for r in 0..x_lanes {
+                let off = h_block_base + r * 8;
+                let col_off = r * h + y_base;
+                for c in 0..y_lanes {
+                    *pout.add(col_off + c) = Vec3 {
+                        x: *pr.add(off + c),
+                        y: *pg.add(off + c),
+                        z: *pb.add(off + c),
+                    };
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(any(
+    all(target_arch = "x86_64", target_feature = "avx2"),
+    all(target_arch = "aarch64", target_endian = "little")
+)))]
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn unpack_h_to_col_strip_scalar(
@@ -1231,7 +1961,15 @@ fn unpack_h_to_col_strip(
         unsafe { unpack_h_to_col_strip_avx2(sx, out_cols, h_r, h_g, h_b, w, h, h_strip) };
         return;
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        let _ = use_avx2;
+        unsafe { unpack_h_to_col_strip_neon(sx, out_cols, h_r, h_g, h_b, w, h, h_strip) };
+    }
+    #[cfg(not(any(
+        all(target_arch = "x86_64", target_feature = "avx2"),
+        all(target_arch = "aarch64", target_endian = "little")
+    )))]
     {
         let _ = use_avx2;
         unpack_h_to_col_strip_scalar(sx, out_cols, h_r, h_g, h_b, w, h, h_strip);

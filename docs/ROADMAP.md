@@ -284,7 +284,32 @@
   - `FastModCompatSystem`: zero-alloc `Fargowiltas.PotionBagSystem.ApplyCoolerBuffs`, zero-alloc `CoinLossRevengeSystem.CheckRespawns`, idle skip `Chest.UpdateChestFrames`, open-sky skip in `WorldGen.UpdateWorld_Inner`, cached `PrismaAlchemy.IntroMessageSystem` layer.
   - `mod/build.txt`: cleaned `displayName = Adamantine` (fixes duplicate title in tML's `Updated Mods:` popup).
 
-## Next High-Value Levers (Post-`v0.1.6` / Phase 4)
+### Phase 4 (`v2.0` Architecture) — Observability, ARM64 NEON Intrinsics, FNA Batching Hygiene & VSync-Free Dynamic Frame-Budget Governor ✅
+- **Pillar 0 — Structured Observability (`AdamantineDiagnosticsSystem.cs`):** `/adamantine diagnose [frames|now]` exports `schemaVersion=2` JSON (`<SavePath>/adamantine-diagnose.json`) with frametime percentiles (`P50/P95/P99/max/spikes`), GC/alloc rate, kernel/FNA/Governor counters, mod census, and 9 automated health/conflict advisories; extended `/adamantine profile` & `AutoTestHarnessSystem` CSV/JSON (`adm_fna_skip`, `adm_tile_vb0`, `adm_flame_skip`, `adm_gov_lvl`).
+- **Pillar 1 — Native ARM64 NEON Intrinsics (`native/src/light.rs`):** Hand-tuned `aarch64` NEON backend (`transpose_8x8_u8`, pointer-direct `transpose_4x4_neon`, branchless `blur_strip_achromatic_neon`, `vqtbl2q_u8` + IEEE-754 `vmaxnmq_f32` `blur_strip_rgb_neon`, and hardware `vst3q_f32` AoS3 unpack); verified bit-exact (`0.000E+000`) on real Apple Silicon (`macos-latest` CI `52853802742`) and bundled in Universal2 `libadamantine.dylib` alongside MSVC `+crt-static` `adamantine.dll` and portable `libadamantine.so`.
+- **Pillar 2 — FNA Batching & Idle Mod Renderers (`FastFnaBatchSystem.cs` + `FastModCompatSystem.cs`):**
+  - `SpriteBatch.FlushBatch` IL skip for empty `Main.spriteBatch` flushes (strictly excluding `TileBatch._spriteBatch` and custom effects) — eliminates **`~104–114` redundant `PrepRenderState()`/`FNA3D_ApplyEffect()` calls per frame** (`Effect.INTERNAL_applyEffect` dropped `5.8% → 2.93%` in post-v2 trace `200625`).
+  - Zero-alloc `TileBatch.DrawBatch`/`SortedDrawBatch` primary `VertexBuffer` read (eliminating per-flush `VertexBufferBinding[]` allocations).
+  - Zero-alloc tick-cached guard for `FargowiltasSouls.FlameFieldRenderer` (`PrepareTarget` + `DrawProjectiles`).
+- **Pillar 3 — VSync-Free Dynamic Frame-Budget Governor (`FrameBudgetGovernorSystem.cs`):** Zero-alloc 120-frame monitor + hysteresis `L0/L1/L2` governor driven by VSync-free `workMs = Update + Draw` (`Main.OnPreDraw` + `PostDrawInterface` + `Pre/PostUpdate`), staying strictly at Level 0 whenever smooth (`adm_gov_lvl = 0` across all 10 verified real-GPU scenarios).
+- **Verified Real-GPU A/B (`profiles/autotest-20261230-195127/report.csv`, 28 mods, `1920×1200`, `balanced`, `8/8 gc=0/0/0`):**
+  - `worm_boss_cluster`: `20.81 → 5.87 ms` (**`3.55×`**, `74.4 FPS`, alloc `272 → 35.8 KB/f`, `19,352` FNA skips, `gc=0/0/0`)
+  - `proj_barrage`: `13.57 → 4.32 ms` (**`3.14×`**, **`98.3 FPS`**, alloc `251 → 26.0 KB/f`, spikes `26 → 0`, `gc=0/0/0`)
+  - `cursed_coffin`: `9.46 → 2.97 ms` (**`3.19×`**, `108.5 FPS`, `13.5 KB/f`, `0` spikes) | `inventory_open`: `8.61 → 2.72 ms` (**`3.16×`**, `100.0 FPS`, `0` spikes) | `savanna`: `2.99 ms` (`102.2 FPS`) | `spirit_ocean`: `2.88 ms` (`100.5 FPS`) | `squirrel_workshop`: `2.89 ms` (`99.4 FPS`, `VisDiff 0.10%`) | `underworld`: `2.80 ms` (`102.9 FPS`)
+  - Real save `Unhurting_Salt` (`autotest-20261230-200456`): `custom_spot 20.80 → 6.90 ms (3.01×, gc=0/0/0)`, `cave_dark 17.36 → 8.13 ms (2.14×, gc=0/0/0)` (down from `12.68 ms`).
+- **Long 15s Continuous Traversal & Mobile Combat (`--journey`, `profiles/autotest-20261230-212139` & `212446`) + 4 Traversal Fixes:**
+  - Added `--journey` preset (`jungle_to_hell_descent`, `surface_flight_sweep`, `mobile_boss_arena`, `biome_grand_tour`; 900 measured frames / ~15s per pass + 90f warmup pre-sweep eliminating cold-start Pass-0 bias + sustained boss HP keep-alive) in `AutoTestHarnessSystem.cs` and `scripts/autotest-client.sh` (plus `ADAMANTINE_AUTOTEST_TMOD` override for isolated version-to-version benchmarks).
+  - Profiled `--journey` with `dotnet-trace` (`210433`) and implemented 4 verified fixes:
+    1. `FastModCompatSystem.TryPatchSpiritScarecrowDrawHat`: zoom-aware `±256px` off-screen frustum cull on `SpiritReforged.ScarecrowSlot.DrawHat` (`3.1%` Draw, `3,960` off-screen full-player renders eliminated).
+    2. `FastModCompatSystem.TryPatchDrawInfoAccsRequestCache` & `TryPatchSpiritTileMergerCache`: 0-instr-delta in-place `Dictionary<string, Asset<Texture2D>>` cache (`26,235` `ModContent.Request<Texture2D>` lookups cached).
+    3. `FastLiquidSystem.TryFastDryPrepareDraw`: fused single-pass bit-exact dry-area fast-path skipping Terraria's 5-pass `LiquidRenderer.InternalPrepareDraw` (`255/255` skipped in `mobile_boss_arena`, `439` total across `--journey`).
+  - **3-way apples-to-apples (`Vanilla` vs `v0.1.3` vs `v2.0`, 900f/15s each):**
+    - `jungle_to_hell_descent`: `10.16 ms (56.8 FPS)` → `v0.1.3 5.78 ms (68.0 FPS)` → **`v2.0 4.11 ms (92.1 FPS, 2.47× vs Van / 1.41× vs 0.1.3, spikes 89→56→2, alloc 170→64.7→16.8 KB/f)`**
+    - `surface_flight_sweep`: `8.37 ms (61.5 FPS)` → `v0.1.3 4.42 ms (74.4 FPS)` → **`v2.0 3.18 ms (97.6 FPS, 2.63× vs Van / 1.39× vs 0.1.3, spikes 12→33→0, alloc 282→95.5→17.6 KB/f)`**
+    - `mobile_boss_arena`: `13.30 ms (48.3 FPS)` → `v0.1.3 8.17 ms (57.0 FPS)` → **`v2.0 5.55 ms (72.2 FPS, 2.39× vs Van / 1.47× vs 0.1.3, spikes 211→120→9, alloc 281→98.3→51.5 KB/f)`**
+    - `biome_grand_tour`: `11.50 ms (58.1 FPS)` → `v0.1.3 7.05 ms (64.2 FPS)` → **`v2.0 4.86 ms (87.6 FPS, 2.37× vs Van / 1.45× vs 0.1.3, spikes 48→65→3, alloc 176→82.5→21.0 KB/f)`**
+
+## Next High-Value Levers (Post-`v2.0` / Future)
 
 1. **Live Co-op & Reload Stress Check**:
    - Run a real multiplayer Host & Play session to validate `SteamPresenceSystem` lobby join visibility and `SpatialGridSystem` `netOffset` hitboxes with remote players, plus 3× consecutive *Reload Mods* with zero warnings or ALC leaks.

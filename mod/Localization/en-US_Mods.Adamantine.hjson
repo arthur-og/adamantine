@@ -79,6 +79,21 @@ Configs: {
 			Tooltip: Hoists rain textures and culls far off-screen or pitch-black raindrops before Lighting.GetColor, SolidCollision, and splash Dust.NewDust.
 		}
 
+		EnableFastFnaBatch: {
+			Label: Fast FNA Batching (Empty Flush Skip & Zero-Alloc TileBatch)
+			Tooltip: Skips redundant PrepRenderState/Effect.Apply calls on empty Main.spriteBatch flushes and eliminates per-flush VertexBufferBinding[] allocations in TileBatch.
+		}
+
+		EnableFrameBudgetGovernor: {
+			Label: Dynamic Frame-Budget Governor
+			Tooltip: Monitors live frametimes with zero overhead when smooth. Under sustained pressure above TargetFrameBudgetMs, smoothly sheds non-gameplay work (MiniMap, Metrics, Liquid, cosmetic dust, rain) with hysteresis and restores immediately when load drops.
+		}
+
+		TargetFrameBudgetMs: {
+			Label: Target Frame Budget (ms)
+			Tooltip: Frametime target in milliseconds for the Dynamic Frame-Budget Governor (15.0 ms targets locked 60+ FPS; lower values engage earlier).
+		}
+
 		MaxOnScreenCosmeticDust: {
 			Label: Max On-Screen Cosmetic Dust
 			Tooltip: Soft cap for purely cosmetic on-screen dust during extreme spawns (0 = disabled, default = 2400). Never touches customData boss telegraphs.
@@ -110,8 +125,8 @@ Configs: {
 		}
 
 		EnableMainThreadPCorePin: {
-			Label: Hybrid CPU P/E-Core Isolation (Linux & Windows)
-			Tooltip: Pins the Main Thread to P-cores on hybrid CPUs (Linux & Windows), and on Linux isolates worker/GL threads onto fast E-cores (excluding slow LP-E cores).
+			Label: Hybrid CPU P/E-Core Isolation (Linux, Windows & macOS)
+			Tooltip: Pins the Main Thread to P-cores on hybrid CPUs (Linux 3-tier, Windows EfficiencyClass, macOS XNU USER_INTERACTIVE QoS), and on Linux isolates worker/GL threads onto fast E-cores (excluding slow LP-E cores).
 		}
 
 		SingleThreadLightScan: {

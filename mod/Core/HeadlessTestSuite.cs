@@ -2394,13 +2394,123 @@ internal static unsafe class HeadlessTestSuite
                 Console.WriteLine($"  FAIL: Round 15 checks failed (buffMask={buffMaskOk}, wmRing={wmRingOk}, wgOverSwapped={wgOverSwapped})");
                 return false;
             }
+
+            // 25. v2.0 checks: FNA empty-batch flush IL + TileBatch zero-alloc VB IL + CanSkipEmptyFlush guards,
+            //     FrameBudgetGovernor hysteresis L0->L1->L2->L1->L0, and AdamantineDiagnosticsSystem JSON/advisories.
+            bool fnaGuardOk =
+                FastFnaBatchSystem.CanSkipEmptyFlush(true, true, 0, false) &&
+                !FastFnaBatchSystem.CanSkipEmptyFlush(false, true, 0, false) &&
+                !FastFnaBatchSystem.CanSkipEmptyFlush(true, false, 0, false) && // Protects TileBatch._spriteBatch!
+                !FastFnaBatchSystem.CanSkipEmptyFlush(true, true, 1, false) &&
+                !FastFnaBatchSystem.CanSkipEmptyFlush(true, true, 0, true);
+
+            bool fnaFlushIlOk = false;
+            bool tileVbDrawIlOk = false;
+            bool tileVbSortIlOk = false;
+            var flushM = typeof(Microsoft.Xna.Framework.Graphics.SpriteBatch).GetMethod("FlushBatch", BindingFlags.Instance | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            if (flushM is not null)
+            {
+                using var fh = new MonoMod.RuntimeDetour.ILHook(flushM, il => fnaFlushIlOk = FastFnaBatchSystem.PatchFlushBatchIl(il));
+            }
+            var tbDrawM = typeof(Terraria.Graphics.TileBatch).GetMethod("DrawBatch", BindingFlags.Instance | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            if (tbDrawM is not null)
+            {
+                using var tbh1 = new MonoMod.RuntimeDetour.ILHook(tbDrawM, il => tileVbDrawIlOk = FastFnaBatchSystem.PatchTileBatchVertexBufferIl(il));
+            }
+            var tbSortM = typeof(Terraria.Graphics.TileBatch).GetMethod("SortedDrawBatch", BindingFlags.Instance | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            if (tbSortM is not null)
+            {
+                using var tbh2 = new MonoMod.RuntimeDetour.ILHook(tbSortM, il => tileVbSortIlOk = FastFnaBatchSystem.PatchTileBatchVertexBufferIl(il));
+            }
+
+            int govLvl = 0, govAbove = 0, govBelow = 0;
+            double govEma = 0.0;
+            for (int f = 0; f < FrameBudgetGovernorSystem.EscalateFramesRequired; f++)
+                govLvl = FrameBudgetGovernorSystem.ComputeNextState(govLvl, 17.5, 15.0, ref govEma, ref govAbove, ref govBelow);
+            bool govReachedL1 = govLvl == 1;
+            for (int f = 0; f < FrameBudgetGovernorSystem.EscalateFramesRequired + 10; f++)
+                govLvl = FrameBudgetGovernorSystem.ComputeNextState(govLvl, 22.0, 15.0, ref govEma, ref govAbove, ref govBelow);
+            bool govReachedL2 = govLvl == 2;
+            int nanStay = FrameBudgetGovernorSystem.ComputeNextState(govLvl, double.NaN, 15.0, ref govEma, ref govAbove, ref govBelow);
+            for (int f = 0; f < FrameBudgetGovernorSystem.DeescalateFramesRequired + 15; f++)
+                govLvl = FrameBudgetGovernorSystem.ComputeNextState(govLvl, 8.0, 15.0, ref govEma, ref govAbove, ref govBelow);
+            bool govBackToL1 = govLvl == 1;
+            for (int f = 0; f < FrameBudgetGovernorSystem.DeescalateFramesRequired + 5; f++)
+                govLvl = FrameBudgetGovernorSystem.ComputeNextState(govLvl, 8.0, 15.0, ref govEma, ref govAbove, ref govBelow);
+            bool govOk = govReachedL1 && govReachedL2 && nanStay == 2 && govBackToL1 && govLvl == 0;
+
+            var advClean = AdamantineDiagnosticsSystem.EvaluateHealthAdvisories(true, true, false, false, false, false, 0, 11.2, 18.0);
+            var advWarn = AdamantineDiagnosticsSystem.EvaluateHealthAdvisories(false, false, true, true, true, true, 2, 30.0, 200.0);
+            string diagJson = AdamantineDiagnosticsSystem.FormatDiagnosticJson(
+                "2.0.0", "Linux", "X64", "instant", 120, 8.5, 8.2, 10.1, 11.4, 13.0, 0,
+                0, 0, 0, 16.5, 950.0, true, true, "Loaded", "Main=P[0-3]", 0, 8.4,
+                420, 1200, 300, 50000, 90000, 2, 200, 5000, 360, 420.0, 2,
+                new[] { "Adamantine@2.0.0", "Test\"Mod\\1" }, advClean);
+            bool diagOk =
+                advClean.Count == 0 &&
+                advWarn.Count == 9 &&
+                diagJson.Contains("\"schemaVersion\": 2", StringComparison.Ordinal) &&
+                diagJson.Contains("\"fnaEmptyBatchSkips\": 420", StringComparison.Ordinal) &&
+                diagJson.Contains("Test\\\"Mod\\\\1", StringComparison.Ordinal);
+
+            // Traversal v2.0 checks: DrawInfoAccs in-place request cache ILHook + scarecrow frustum bounds + dry wave color parity
+            int infoAccsSwaps = 0;
+            MethodInfo? drawInfoAccsMi = typeof(Main).GetMethod(
+                "DrawInfoAccs",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                null, Type.EmptyTypes, null);
+            if (drawInfoAccsMi is not null)
+            {
+                using var infoAccsIl = new MonoMod.RuntimeDetour.ILHook(drawInfoAccsMi, il => infoAccsSwaps = FastModCompatSystem.PatchModContentRequestTextureCalls(il));
+            }
+            bool scarecrowBoundsOk =
+                !FastModCompatSystem.IsWorldPointOffscreen(500f, 500f, 0f, 0f, 1920f, 1200f, 1f, 1f, 256f) &&
+                !FastModCompatSystem.IsWorldPointOffscreen(2100f, 600f, 0f, 0f, 1920f, 1200f, 1f, 1f, 256f) && // inside +256px margin
+                FastModCompatSystem.IsWorldPointOffscreen(2500f, 600f, 0f, 0f, 1920f, 1200f, 1f, 1f, 256f) &&  // far off-screen
+                !FastModCompatSystem.IsWorldPointOffscreen(2500f, 600f, 0f, 0f, 1920f, 1200f, 0.5f, 0.5f, 256f); // visible when zoomed out 0.5x
+            Color drySolid = FastLiquidSystem.ComputeDryWaveColor(255, 0);
+            Color dryAir = FastLiquidSystem.ComputeDryWaveColor(0, 255);
+            bool dryWaveOk =
+                drySolid.R == 127 && drySolid.G == 127 && drySolid.B == 0 && drySolid.A == 255 &&
+                dryAir.R == 0 && dryAir.G == 0 && dryAir.B == 255 && dryAir.A == 0;
+            bool travOk = infoAccsSwaps == 2 && scarecrowBoundsOk && dryWaveOk;
+
+            // Round 16-17 checks: TriggersSet.Reset zero-alloc, TimeLogger DetailedDraw IL, WindGrid ScanPlayer IL, GetTileDrawData IL
+            var ts = new Terraria.GameInput.TriggersSet();
+            ts.KeyStatus["Up"] = true;
+            ts.KeyStatus["Jump"] = true;
+            ts.KeyStatus["MouseLeft"] = true;
+            FastModCompatSystem.ResetTriggersSetZeroAlloc(ts); // warm buffer
+            ts.KeyStatus["Up"] = true;
+            ts.KeyStatus["Jump"] = true;
+            long trigAllocBefore = GC.GetAllocatedBytesForCurrentThread();
+            FastModCompatSystem.ResetTriggersSetZeroAlloc(ts);
+            long trigAllocAfter = GC.GetAllocatedBytesForCurrentThread();
+            bool trigResetOk = !ts.KeyStatus["Up"] && !ts.KeyStatus["Jump"] && !ts.KeyStatus["MouseLeft"] && (trigAllocAfter - trigAllocBefore) == 0;
+
+            bool windIlOk = false, tileDrawDataIlOk = false;
+            MethodInfo? windScanMi = typeof(Terraria.GameContent.Drawing.WindGrid).GetMethod("ScanPlayer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(int) }, null);
+            MethodInfo? getTddMi = typeof(Terraria.GameContent.Drawing.TileDrawing).GetMethod("GetTileDrawData", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (windScanMi is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(windScanMi, il => windIlOk = FastModCompatSystem.PatchWindGridScanPlayerIl(il)); }
+            if (getTddMi is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(getTddMi, il => tileDrawDataIlOk = FastModCompatSystem.PatchTileDrawDataInlineIl(il)); }
+            bool r16Ok = trigResetOk && windIlOk && tileDrawDataIlOk;
+
+            if (!fnaGuardOk || !fnaFlushIlOk || !tileVbDrawIlOk || !tileVbSortIlOk || !govOk || !diagOk || !travOk || !r16Ok)
+            {
+                Console.WriteLine(
+                    $"  FAIL: v2.0 checks failed (fnaGuard={fnaGuardOk}, fnaFlushIL={fnaFlushIlOk}, " +
+                    $"tbDrawIL={tileVbDrawIlOk}, tbSortIL={tileVbSortIlOk}, gov={govOk}, diag={diagOk}, " +
+                    $"trav={travOk}[infoAccs={infoAccsSwaps},scarecrow={scarecrowBoundsOk},dryWave={dryWaveOk}], " +
+                    $"r16={r16Ok}[trig={trigResetOk},wind={windIlOk},tdd={tileDrawDataIlOk}])");
+                return false;
+            }
         }
 
         Console.WriteLine(
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + GlobalTileWhitelist 14/14 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + ChatSnippetsIL+Split 8/8 + SlopeReuse OK + WallOutline 5/5 + WaterScan 8/8 + " +
             "HerosWallWL 7/7 + NearbyDispatch 14/14 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + " +
-            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct/nd)+Pylon OK + ProjDmgIL(tzcnt) OK + Round3(ek/npc/sav)+R7(rv/dwtIL)+R14(kb/id/sq)+R15(bm/wm3/wg) OK exact.");
+            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct/nd)+Pylon OK + ProjDmgIL(tzcnt) OK + Round3(ek/npc/sav)+R7(rv/dwtIL)+R14(kb/id/sq)+R15(bm/wm3/wg)+V2(fna/gov/diag/trav/r16) OK exact.");
         return true;
     }
 

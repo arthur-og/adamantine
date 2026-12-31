@@ -44,7 +44,11 @@ ilspycmd -t Terraria.Graphics.Light.LightMap \
   --scenarios savanna,spirit_ocean,cursed_coffin,squirrel_workshop,inventory_open,worm_boss_cluster,proj_barrage,underworld \
   --frames 150 --warmup 30
 
+# Long continuous traversal & mobile combat (4 scenarios × 15s / 900f, warmup pre-sweep eliminates cold-start bias)
+./scripts/autotest-client.sh --modpack --journey
+
 # CPU sampling trace (IMPORTANT: omit --trace-profile; "cpu-sampling" is NOT a valid dotnet-trace profile!)
+./scripts/autotest-client.sh --modpack --journey --pass-mode adm --trace
 ./scripts/autotest-client.sh --modpack --scenarios worm_boss_cluster --frames 240 --warmup 180 --pass-mode adm --trace
 
 # GC allocation trace (valid profile: gc-verbose)
@@ -87,6 +91,32 @@ Targeted fixes driven by real-GPU Speedscope profiling of `Unhurting_Salt` + `ar
 - **`Unhurting_Salt` `custom_spot` (`132630`, `180f`):** Vanilla `24.05 ms` (`39.3 FPS`, `75` spikes, `327.9 KB/f`) → Pre-R15 Adamantine `7.70 ms` (`62.6 FPS`, `7` spikes, `186.8 KB/f`, `solid_cull=0`) → **Post-R15 Adamantine `6.78 ms` (`116.1 FPS`, `3.55×`, `0` spikes, `29.9 KB/f` `-91%`, `solid_cull=243,310`)**.
 - **`Unhurting_Salt` `cave_dark` (`132630`, `180f`, Spelunker+NightOwl+Dangersense+Inferno):** Vanilla `23.14 ms` (`40.9 FPS`, `79` spikes, `331.0 KB/f`) → **Post-R15 Adamantine `12.68 ms` (`67.9 FPS`, `1.83×`, `44.1 KB/f`, `solid_cull=65,367`)**.
 - **28-Modpack 8-Scenario Gate (`132832`, `120f`, `8/8 gc=0/0/0`, `411 → 0` spikes):** `savanna` `103.8 FPS (3.32×)`, `spirit_ocean` **`109.7 FPS (2.82×)`** (up from `1.96×` via 3-slot `_viscosityMaskChain` ring-buffer cache + zero-SyncProxy inlined `WaterAlpha`), `cursed_coffin` `108.6 FPS (3.33×)`, `squirrel_workshop` `118.0 FPS (3.34×)`, `inventory_open` `114.3 FPS (3.01×)`, `worm_boss_cluster` `61.3 FPS (3.20×, 119→0 spikes)`, `proj_barrage` `72.9 FPS (3.03×, 108→0 spikes)`, `underworld` `118.0 FPS (3.42×)`.
+
+### 3.2c Long 15s Continuous Traversal & Mobile Combat (`--journey`): Vanilla vs `v0.1.3` vs `v2.0` (`profiles/autotest-20261230-212139` & `212446`)
+
+Static 150-frame benchmarks keep the camera stationary (15 Hz `renderCount` cycle + ~100% cache hit on `FastScanSystem` and `FastLiquidSystem`). The `--journey` suite runs **4 continuous 15-second (`900`-frame) real-movement scenarios** on the isolated disposable 28-modpack world (`AdamantineBench`, `6400×1800` Medium, `1920×1200`, `balanced`), with two methodological safeguards:
+1. **Warmup pre-sweep (`0 → 1 → 0` over 90f):** pre-frames unvisited world sections (`WorldGen.SectionTileFrame`) and lazy `.xnb` textures before frame 0 of `Measure`, eliminating cold-start bias between Pass 0 (Vanilla), Pass 1 (`v2.0`), and standalone `--pass-mode adm` (`v0.1.3`, `986287c`).
+2. **Sustained multi-boss combat (`mobile_boss_arena`):** tops up active boss HP every 20 ticks so bosses stay actively fighting throughout all 900 frames while kiting in 4 wide figure-8 arena orbits with 400+ projectiles and rain.
+
+| `--journey` Scenario (`900f` / ~15s) | Vanilla (`Work / FPS / P99 / Spikes / Alloc`) | **`v0.1.3`** (`986287c`) | **Current `v2.0`** | **v2.0 vs Vanilla** | **v2.0 vs `v0.1.3`** |
+| --- | --- | --- | --- | --- | --- |
+| `jungle_to_hell_descent` *(Jungle → Caverns → Hell)* | `10.16 ms` / `56.8 FPS` / `34.6 ms` / `89` spk / `170 KB/f` | `5.78 ms` / `68.0 FPS` / `26.2 ms` / `56` spk / `64.7 KB/f` | **`4.11 ms` / `92.1 FPS` / `18.7 ms` / `2` spk / `16.8 KB/f`** (`gc 0/0/0`) | **`2.47×`**, `+62% FPS`, `-90% alloc`, `89→2` spk | **`1.41×`**, `+35% FPS`, `-74% alloc`, `56→2` spk |
+| `surface_flight_sweep` *(2600-tile multi-biome flight)* | `8.37 ms` / `61.5 FPS` / `25.2 ms` / `12` spk / `282 KB/f` | `4.42 ms` / `74.4 FPS` / `25.3 ms` / `33` spk / `95.5 KB/f` | **`3.18 ms` / `97.6 FPS` / `18.4 ms` / `0` spk / `17.6 KB/f`** (`gc 0/0/0`) | **`2.63×`**, `+59% FPS`, `-94% alloc`, `12→0` spk | **`1.39×`**, `+31% FPS`, `-82% alloc`, `33→0` spk |
+| `mobile_boss_arena` *(kiting 4–7 bosses + 410 proj + rain)* | `13.30 ms` / `48.3 FPS` / `32.1 ms` / `211` spk / `281 KB/f` | `8.17 ms` / `57.0 FPS` / `34.6 ms` / `120` spk / `98.3 KB/f` | **`5.55 ms` / `72.2 FPS` / `25.0 ms` / `9` spk / `51.5 KB/f`** (`gc 1/1/0`) | **`2.39×`**, `+50% FPS`, `-82% alloc`, `211→9` spk | **`1.47×`**, `+27% FPS`, `-48% alloc`, `120→9` spk |
+| `biome_grand_tour` *(6-biome uninterrupted glide)* | `11.50 ms` / `58.1 FPS` / `38.2 ms` / `48` spk / `176 KB/f` | `7.05 ms` / `64.2 FPS` / `26.4 ms` / `65` spk / `82.5 KB/f` | **`4.86 ms` / `87.6 FPS` / `19.4 ms` / `3` spk / `21.0 KB/f`** (`gc 0/0/0`) | **`2.37×`**, `+51% FPS`, `-88% alloc`, `48→3` spk | **`1.45×`**, `+36% FPS`, `-75% alloc`, `65→3` spk |
+| **Total (3,600 measured frames / ~60s)** | **`360` spikes**, `15/15/0` GCs | **`274` spikes**, `5/2/0` GCs | **`14` spikes**, `1/1/0` GCs | **`-96.1%` spikes** | **`-94.9%` spikes** |
+
+**Traversal bottlenecks caught by `--journey` `dotnet-trace` (`profiles/autotest-20261230-210433/modpack-trace.speedscope.json`):**
+- **Fixed in `v2.0`:**
+  1. `SpiritReforged.ScarecrowSlot.DrawHat` (`645.9 ms` / `3.1%` Draw — ran `ResetEffects` + `PlayerFrame` + `DrawPlayerInternal` on every hatted scarecrow in the entire world every frame with zero frustum check) → zoom-aware `±256px` off-screen cull (`3,960` full-player renders eliminated across 4 scenarios).
+  2. `LiquidRenderer.InternalPrepareDraw` (`923.2 ms` / `4.4%` Draw — ran full 5-pass 1.3 MB `LiquidCache[]` rebuild on dry frames while scrolling) → fused single-pass bit-exact dry-area fast-path (`255/255` skipped in `mobile_boss_arena`, `439` total skipped across `--journey`).
+  3. `Main.DrawInfoAccs` (`116.1 ms`) & `SpiritReforged.TileMerger.DrawMerge` (`61.7 ms`) per-frame/per-tile `ModContent.Request<Texture2D>` → 0-instruction-delta in-place `Dictionary<string, Asset<Texture2D>>` cache (`26,235` cache hits across `--journey`).
+- **Remaining post-`v2.0` bottlenecks (future work):**
+  1. `TileDrawing.Draw` (`26.1%` Draw incl.) + `SpriteBatch.FlushBatch` / `UpdateVertexBuffer` (`13.1%` Draw incl.) during continuous off-screen-margin tile target rebuilds (`Pillar 4` candidate).
+  2. `Projectile.Update` (`33.7%` Update) — mainly `ProjectileLoader.ProjectileAI` (`13.4%`) + `Projectile.HandleMovement` (`9.4%`) during 400+ active projectiles.
+  3. `Player.Update` (`20.9%` Update) & `WorldGen.UpdateWorld_Inner` (`16.3%` Update) + `Main.DrawInterface` (`11.7%` Draw: `DrawPlayerChat`, `DrawMap`, `DrawInfoAccs` font rendering).
+  4. `SpiritReforged` per-tick/per-frame mod hooks: `RagePlayer.UpdateEquips` (`107.5 ms` `List.RemoveAt(0)` `Array.Copy`), `SingleSlotEntity.Update` (`91.8 ms`), `FrameHeightSet.ModifyHeight` (`55.4 ms` self on `GetTileDrawData`).
+  5. `FargowiltasSouls` always-attached detours (`ShadowMimic.UpdateNPC`, `BetsyRework.VanillaAI_Detour` on `On_Projectile.Kill`, `BounshroomTile.PostDraw` `AssetRepository.Request`).
 
 ### 3.3 Full 42-Scenario `power-saver` A/B & GC Progression
 
@@ -213,3 +243,15 @@ Recorded with `powerprofilesctl = power-saver` (`P[0-3] ~1.1–1.3 GHz`, `E[4-11
 | `10:24:52` | **`0fa5698` · `power-saver` · Underworld / Brimstone Crag + Yharon + Eidolon Wyrm (`PID 599411`, 1800f)** | `22.941 ms` (`43.59 FPS`) | `19.94 / 43.76 / 55.24 / 262.53` | `344` (19.1%) | `1,766 / 677 MB` | `GC=(12,4,0)`, live `43 (19394) (23%)`; `Total Render=11.55 ms` (`Solid=8.49`, `Walls=1.16`, `Black=0.62`, `Water=0.60`, `Misc=0.58`, `Bg=0.10`), `Total Lighting=5.69 ms` (`P3=5.05`, `P4=0.64`, `P1=0.00`, `P2=0.00`), `Render #0-#3=16.50/12.47/8.43/7.08 ms`, `Update=7.82/33.20 ms`; **still pre-`0902f61`** (`HEROsMod` blocked zero-skip + no modded wall/solid culls) and external swap `6.0 GiB` (`677 MB` on tML, `2.2 GiB` available RAM) drove `P95/P99/max`; inspired IL-verified Underworld open-air `ApplyHellLight` fast-path (`HellAir 9/9`) |
 
 **Mushroom biome finding:** On lit open caverns (`RGB != 0` on almost all visible tiles + `MushroomGrass` light-emitting), `Solid Tiles` rose from `4.97 ms` (dark Ice) to **`13.19 ms`** (`2.65×`). `FastBlackSolidCullSystem` now checks `Lighting.GetColor(x, y)` **before** reading the 4 cardinal neighbors so lit Mud/Stone blocks skip 4 extra `Tilemap` lookups per tile. Re-test after restarting tModLoader into the latest build (`>= d75be39` + portable AVX2).
+
+## 8. Verified v2.0 Real-GPU A/B Suite (`autotest-20261230-195127` & `200456`, `1920×1200`, `balanced`, 28 Mods)
+
+- **`profiles/autotest-20261230-195127/report.csv` (8 scenarios, `150f` measure / `30f` warmup, **`8/8 gc=0/0/0`**):**
+  - `worm_boss_cluster` (`105` NPCs, `406` projs): `20.81 → 5.87 ms` (**`3.55×`**, `40.1 → 74.4 FPS`, alloc `272.0 → 35.8 KB/f`, `19,352` empty FNA flushes skipped, `294` zero-alloc VB reads, `360` FlameField skips, `Gov=L0`)
+  - `proj_barrage` (`408` projs): `13.57 → 4.32 ms` (**`3.14×`**, `50.8 → 98.3 FPS`, spikes `26 → 0`, alloc `251.0 → 26.0 KB/f`, `19,359` FNA skips)
+  - `cursed_coffin`: `9.46 → 2.97 ms` (**`3.19×`**, `108.5 FPS`, `13.5 KB/f`, `0` spikes) | `inventory_open`: `8.61 → 2.72 ms` (**`3.16×`**, `100.0 FPS`, `0` spikes)
+  - `savanna`: `8.80 → 2.99 ms` (**`2.94×`**, `102.2 FPS`) | `spirit_ocean`: `6.82 → 2.88 ms` (**`2.37×`**, `100.5 FPS`) | `squirrel_workshop`: `8.16 → 2.89 ms` (**`2.82×`**, `99.4 FPS`, `VisDiff 0.10%`) | `underworld`: `7.71 → 2.80 ms` (**`2.76×`**, `102.9 FPS`)
+- **`profiles/autotest-20261230-200456/report.csv` (Real user save `Unhurting_Salt`/`arthur2`, `180f` measure / `60f` warmup, `gc=0/0/0`):**
+  - `custom_spot`: `20.80 → 6.90 ms` (**`3.01×`**, alloc `325.4 → 42.9 KB/f`, `26,562` FNA skips, `750` VB reads, `480` FlameField skips)
+  - `cave_dark`: `17.36 → 8.13 ms` (**`2.14×`**, down from `12.68 ms` pre-v2, alloc `317.4 → 44.2 KB/f`, `27,062` FNA skips, `636` VB reads)
+- **Post-v2 CPU Speedscope (`profiles/autotest-20261230-200625/cave-v2.speedscope.json`):** `Effect.INTERNAL_applyEffect` dropped from `5.5–5.8%` → **`2.93%`**, `Texture2D.SetData` (`4.38%`) and `FlameFieldRenderer` eliminated from top hotspots; top remaining modded hot call in `cave_dark` is `FargowiltasSouls.BounshroomTile.PostDraw` (`AssetRepository.Request`, `1.48%`).

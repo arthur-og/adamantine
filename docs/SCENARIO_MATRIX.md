@@ -19,7 +19,7 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 
 ---
 
-## Master Scenario Matrix (`v0.1.5`, Phase 3.21 — 8/8 28-Modpack `>= 60 FPS` & `8/8 gc=0/0/0`, 42/42 `power-saver` `0` Spikes)
+## Master Scenario Matrix (`v2.0-dev` — Registry Verified vs Pure No-Adamantine & `v0.1.0`..`v0.1.6` across `normal` + `journey`)
 
 | ID | Scenario / Biome / Effect | Level | Verified Evidence | Primary Files / Hooks | Mod Conflict Surface |
 | --- | --- | --- | --- | --- | --- |
@@ -46,6 +46,7 @@ Single source of truth for **every Terraria / tModLoader scenario**, its current
 | **S21** | **Non-Standard Lighting (`Retro` / `Trippy` / Third-Party)** | **L4** | Automated `lighting_modes` scenario passed (`2.92×`, `127 → 17 KB/f (-86.8%)`, `0` spikes); clean `LightMapAccess` fallback | All `LightMapAccess` callers | Verified in headless GPU autotest |
 | **S22** | **28-Modpack Biomes & Third-Party Hotspots (Fargo's `2.0.0.17+`, SpiritReforged, CalValEX, HEROsMod, SummonersAssociation, PrismaAlchemy, Daybreak)** | **L5** | **28-mod `175605` (Phase 3.21, `balanced`, `8/8 gc=0/0/0`):** `savanna` **`91.0 FPS` (`2.83×`)**, `spirit_ocean` **`97.3 FPS` (`1.96×`)**, `cursed_coffin` **`109.8 FPS` (`3.05×`)**, `squirrel_workshop` **`113.9 FPS` (`2.59×`)**, `inventory_open` **`90.4 FPS` (`2.77×`)**, `underworld` **`100.1 FPS` (`2.56×`)**, `proj_barrage` **`77.9 FPS` (`2.72×`)**, `worm_boss_cluster` **`71.9 FPS` (`3.13×`)** (and `214308` `power-saver` `8/8 >= 60 FPS`, `0` spikes) | `mod/Core/FastModCompatSystem.cs` (48 `TryPatch*` methods), `FastBlackSolidCullSystem`, `FastChatTextSystem` | Full table & reload teardown contract in [`docs/COMPATIBILITY.md`](COMPATIBILITY.md) |
 | **S23** | **GC / Allocation, UI Text, Tile Paint & Audio Hygiene** | **L5** | 42-scenario `power-saver` `115317`: **`96.4 → 16.0 KB/f (-83.4%)`**, `GCs 19 → 1`; 28-mod `175605` (Phase 3.21): **`-74%` to `-89%` alloc** (`14.4–38.5 KB/f`), **`8/8 gc=0/0/0`** (`0` GCs across 1,200 measured frames); eliminated `TilePaint` (`28.7%`), `Regex.Split` (`15.17%`), `ResetVisibility` (`9.55%`), `EquipLoader` (`8.11%`), `VanillaMergeTile` (`7.35%`), `InfoDisplayLoader`+`DisplayName` (`3.70%`), `ModKeybind.FullName` (`3.04%`), `SquarePrimitive` (`2.5%`), `BlendingSmoke` (`1.82%`), `FancySwings` (`1.79%`), `FargoSoulsGlobalNPC.PreAI` (`1.77%`), `ChainObject` (`1.32%`), `BuffBox` (`0.91%`) | `FastTilePaintSystem`, `FastChatTextSystem`, `FastSoundSystem`, `FastAllocHooksSystem`, `FastModCompatSystem` | All comparers, `[ThreadStatic]` slots & hooks restored on `Unload()` |
+| **S24** | **Long 15s Continuous Traversal & Mobile Combat (`--journey`) + Historical Version Registry (`ZBenchHarness`)** | **L5** | **Versioned Registry (`benchmarks/history.json`, `docs/BENCHMARK_HISTORY.md`, 28 mods, `balanced`):** **`normal` (10 scenarios):** Pure No-Adamantine `9.88 ms / 59.9 FPS / 313.3 KB/f / 183 spk` → **`v2.0-dev` `4.08 ms (2.42×) / 98.5 FPS / 21.5 KB/f (-93.1%) / 1 spk / 0/0/0 GC`** (`D:renderTiles 1.169→0.480 ms`, `D:drawUi 0.806→0.457 ms`, `D:liquidPrep 0.178→0.079 ms`). **`journey` (4×15s = 3,600f):** Pure No-Adamantine `10.00 ms / 58.8 FPS / 364.5 KB/f / 375 spk` → **`v2.0-dev` `4.39 ms (2.27×) / 94.7 FPS / 34.8 KB/f (-90.5%) / 13 spk`** (beats every version `v0.1.0`..`v0.1.6` across every subsystem) | `tools/bench-harness/` (`ZBenchHarness`), `scripts/bench-registry.sh`, `FastFnaBatchSystem`, `FrameBudgetGovernorSystem`, `FastLiquidSystem` (single-pass dry fast-path), `FastModCompatSystem` (63 patches incl. zero-SyncProxy `GetTileDrawData` inline, `TriggersSet.Reset`, `WindGrid`, `ScarecrowSlot`, `BestiaryResprite`, `TileMerger` cache+hoist, `RadiantPlayer`, `TeamSpectate`) | Full restore on `/adamantine off` & `Unload()`; zero-overhead standalone microscope harness |
 
 ---
 
@@ -74,10 +75,12 @@ RUSTFLAGS="-C target-cpu=x86-64" ./scripts/verify.sh
 # 2. Build + atomic install (safe while tModLoader is running)
 RUSTFLAGS="-C target-cpu=x86-64" ./scripts/build-mod.sh
 
-# 3. Real-GPU headless A/B suite (28-modpack 8-scenario target benchmark)
+# 3. Real-GPU headless A/B suites (isolated disposable world — never touches user saves)
+./scripts/autotest-client.sh --modpack --journey                                                              # 4×15s continuous traversal & mobile combat
 ./scripts/autotest-client.sh --modpack --scenarios savanna,spirit_ocean,cursed_coffin,squirrel_workshop,inventory_open,worm_boss_cluster,proj_barrage,underworld --frames 150 --warmup 30
 
 # 4. CPU / GC Speedscope trace inside real-GPU autotest (NOTE: do NOT pass --trace-profile cpu-sampling!)
+./scripts/autotest-client.sh --modpack --journey --pass-mode adm --trace
 ./scripts/autotest-client.sh --modpack --scenarios worm_boss_cluster --frames 240 --warmup 180 --pass-mode adm --trace
 ./scripts/autotest-client.sh --modpack --fargo-spirit --frames 120 --warmup 30 --pass-mode adm --trace --trace-profile gc-verbose
 
