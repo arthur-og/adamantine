@@ -113,7 +113,12 @@ Static 150-frame benchmarks keep the camera stationary (15 Hz `renderCount` cycl
   1. `SpiritReforged.ScarecrowSlot.DrawHat` (`645.9 ms` / `3.1%` Draw — ran `ResetEffects` + `PlayerFrame` + `DrawPlayerInternal` on every hatted scarecrow in the entire world every frame with zero frustum check) → zoom-aware `±256px` off-screen cull (`3,960` full-player renders eliminated across 4 scenarios).
   2. `LiquidRenderer.InternalPrepareDraw` (`923.2 ms` / `4.4%` Draw — ran full 5-pass 1.3 MB `LiquidCache[]` rebuild on dry frames while scrolling) → fused single-pass bit-exact dry-area fast-path (`255/255` skipped in `mobile_boss_arena`, `439` total skipped across `--journey`).
   3. `Main.DrawInfoAccs` (`116.1 ms`) & `SpiritReforged.TileMerger.DrawMerge` (`61.7 ms`) per-frame/per-tile `ModContent.Request<Texture2D>` → 0-instruction-delta in-place `Dictionary<string, Asset<Texture2D>>` cache (`26,235` cache hits across `--journey`).
-- **Remaining post-`v2.0` bottlenecks (future work):**
+- **Fixed in `v0.2.1` (Round 18, driven by `profiles/autotest-20261231-134945` CPU + `135220` `gc-verbose`):**
+  1. `TileDrawing.CacheSpecialDraws_Part2` (`306.6 ms` Draw: `235 ms` `SyncProxy` + `71.6 ms` `SpiritReforged.CustomContainerLoader.PreventContainerAnimation`) → detached & inlined via 3-instruction `bool[]` guard in `TileDrawing.DrawSingleTile` (`D:renderTiles2 -14.2%`, `D:renderTiles -2.4%`).
+  2. `SpiritReforged.ExtraDrawOnPlayer.DrawPlayers()` (`7.77%` GC: 3× `new List<>()` + `Main.player.Where` LINQ/frame) → Expression-compiled empty-dict early exit (`0 B/frame`, `D:other -8.7%`).
+  3. `SyncLastVisualizedItem` (`153.9 ms` Update + `3.10%` GC on modded held items) → idle modded-item clone skip with 30-tick safety refresh (`U:players -7.7%`).
+  4. `ChatManager.ParseMessage` (`2.36%` GC), `Main.SortStardustDragonProjectiles` (`2.60%` GC), `ResourceOverlayLoader.Pre/PostDrawResource` (`2.39%` GC), `Main.CheckBossIndexes` (`2.05%` GC), `BossChecklist.RecordModPlayer.RecordsForWorld` (`1.06%` GC) → all zero-alloc / zero-Regex (`journey` alloc `36.9 → 29.6 KB/f -19.8%`, `normal` `21.3 → 19.8 KB/f -7.0%`, GC `6/6/0 → 1/0/0`).
+- **Remaining post-`v0.2.1` bottlenecks (future work):**
   1. `TileDrawing.Draw` (`26.1%` Draw incl.) + `SpriteBatch.FlushBatch` / `UpdateVertexBuffer` (`13.1%` Draw incl.) during continuous off-screen-margin tile target rebuilds (`Pillar 4` candidate).
   2. `Projectile.Update` (`33.7%` Update) — mainly `ProjectileLoader.ProjectileAI` (`13.4%`) + `Projectile.HandleMovement` (`9.4%`) during 400+ active projectiles.
   3. `Player.Update` (`20.9%` Update) & `WorldGen.UpdateWorld_Inner` (`16.3%` Update) + `Main.DrawInterface` (`11.7%` Draw: `DrawPlayerChat`, `DrawMap`, `DrawInfoAccs` font rendering).

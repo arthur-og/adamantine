@@ -318,7 +318,22 @@
     - **28-Modpack:** **`2.87× / 114.3 FPS`** (`normal`) & **`2.82× / 106.4 FPS`** (`journey`) vs best rival `1.16–1.18× / 69–70 FPS`.
     - **Vanilla:** **`2.02× / 119.8 FPS`** (`normal`) & **`1.89× / 119.3 FPS`** (`journey`, `worm_boss_cluster 3.34× / 118.4 FPS`) vs best rival `1.08–1.10×`.
 
-## Next High-Value Levers (Post-`v0.2.0` / Future)
+### Phase 4.2 (`v0.2.1` — Round 18: Profiler-Driven CPU & GC Sweep) ✅
+- Driven by fresh `v0.2.0` `dotnet-trace` CPU (`profiles/autotest-20261231-134945`) and `gc-verbose` (`profiles/autotest-20261231-135220`) captures on the 28-modpack (`FastModCompatSystem.cs` → **69 `TryPatch*` methods**: `21` in `Load()` + `48` in `PostSetupContent()` + `FastChatTextSystem` `5/5` hooks):
+  1. **`SpiritReforged.CustomContainerLoader.PreventContainerAnimation` zero-`SyncProxy` inline (`306.6 ms` Draw):** detached `On_TileDrawing.CacheSpecialDraws_Part2` detour (restored cleanly on `/adamantine off` and `Unload()`) and emitted a 3-instruction `bool[] _isSpiritCustomContainer` guard right before `CacheSpecialDraws_Part2` inside `TileDrawing.DrawSingleTile`.
+  2. **`SpiritReforged.ExtraDrawOnPlayer.DrawPlayers()` empty-dict guard (`7.77%` GC: `3.87%` + `3.90%` `SZArrayHelper`):** Expression-compiled `Player.GetModPlayer<ExtraDrawOnPlayer>().DrawDict.Count` check skips 3 `new List<>()` + `Main.player.Where(...)` LINQ allocations on every frame when no extra player draw is queued (`0 B/frame`).
+  3. **`SyncLastVisualizedItem` modded-item idle skip (`153.9 ms` Update + `3.10%` GC):** extended `FastModCompatSystem.SyncLastVisualizedItem` to skip redundant `Item.Clone()`/`GlobalType.Clone()` for idle unchanged modded held items (30-tick safety refresh; instant on click/swing/swap).
+  4. **`ChatManager.ParseMessage` zero-Regex fast-path (`2.36%` GC):** hand-written zero-Regex parser in `FastChatTextSystem` handling both plain strings and well-formed `[tag(/options)?:text]` chat tags via cached `ChatManager._handlers` (clean fallback for escapes/nested brackets; verified bit-exact vs vanilla Regex in `HeadlessTestSuite`).
+  5. **`Main.SortStardustDragonProjectiles` (`2.60%` GC):** entry-guard `ILHook` skipping `new List<List<int>>()` when no projectile has `type == 628`.
+  6. **`ResourceOverlayLoader.Pre/PostDrawResource` (`2.39%` GC):** zero-trampoline `ILHook`s passing `in ResourceOverlayDrawContext` (`ldarga`) over concrete `List<ModResourceOverlay>` (eliminates ~1,800 boxed `IEnumerator`s/sec + 72 B struct copies).
+  7. **`Main.CheckBossIndexes` (`2.05%` GC):** zero-alloc active-boss index check reusing `IsNpcActiveOfType` (eliminates 5× `new int[1]`/tick).
+  8. **`BossChecklist.RecordModPlayer.get_RecordsForWorld()` (`1.06%` GC):** 0-delta in-place `ILHook` replacing per-tick `Guid.ToString()` with `GetCachedGuidString(ref Guid)` (`0 B/tick`).
+- **Verified Back-to-Back `v0.2.0` vs `v0.2.1` (`ZBenchHarness`, 28 mods, `1920×1200`, same session):**
+  - **`journey` (`3,600f`):** alloc **`36.9 → 29.6 KB/f (-19.8%)`**, GC **`6/6/0 → 1/0/0`**, spikes `>25/>33ms` **`76/48 → 35/20 (-54%/-58%)`**, 1% Low FPS **`23.0 → 34.5 (+50%)`**, work **`-3.8%`** (`D:other -8.7%`, `D:renderTiles2 -14.2%`, `U:players -7.7%`).
+  - **`normal` (`10` scenarios):** alloc **`21.3 → 19.8 KB/f (-7.0%)`**, GC **`2/2/0 → 1/0/0`**, spikes `>25/>33ms` **`6/6 → 2/1 (-67%/-83%)`**, P99 **`-6.5%`**, 1% Low FPS **`+9.8%`**.
+  - **Live A/B parity (`autotest-20261231-141534`, 4 scenarios):** `surface_forest 3.68× (15 KB/f)`, `savanna 3.20× (10 KB/f)`, `squirrel_workshop 1.89×`, `inventory_open 3.94× (14 KB/f)` — **4/4 `gc=0/0/0`**, **4/4 `0` spikes**, clean live `OFF ↔ ON` detour restore.
+
+## Next High-Value Levers (Post-`v0.2.1` / Future)
 
 1. **Calamity + Infernum / Wrath of the Gods Benchmark & Profile Pack**:
    - Add a `calamity` pack preset to `scripts/bench-competitors.sh` (exercising `tOptimization`'s Calamity/Infernum/Noxus integrations head-to-head against Adamantine) and profile Calamity-specific hot loops for `v0.2.1`.

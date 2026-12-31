@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Adamantine.Config;
@@ -143,10 +145,16 @@ public sealed class FastChatTextSystem : ModSystem
         float maxWidth,
         float spread);
 
+    private delegate List<TextSnippet> OrigParseMessage(string text, Color baseColor);
+
+    private delegate List<TextSnippet> HookParseMessage(OrigParseMessage orig, string text, Color baseColor);
+
     private static Hook? _drawHook;
     private static Hook? _drawWithShadowHook;
     private static Hook? _drawShadowHook;
     private static Hook? _drawShadowSnippetsHook;
+    private static Hook? _parseMessageHook;
+    private static ConcurrentDictionary<string, ITagHandler>? _chatHandlers;
     private static bool _drawSnippetsEventHooked;
 
     internal static int HookedCount { get; private set; }
@@ -154,6 +162,7 @@ public sealed class FastChatTextSystem : ModSystem
     internal static int SnippetPatchesApplied { get; private set; }
     internal static long FastPathDraws { get; private set; }
     internal static long FastSnippetSplits { get; private set; }
+    internal static long FastParseMessages { get; private set; }
 
     public override void Load()
     {
@@ -164,6 +173,7 @@ public sealed class FastChatTextSystem : ModSystem
         SnippetIlPatched = false;
         FastPathDraws = 0;
         FastSnippetSplits = 0;
+        FastParseMessages = 0;
 
         Type cm = typeof(ChatManager);
         const BindingFlags flags = BindingFlags.Static | BindingFlags.Public;
@@ -232,16 +242,27 @@ public sealed class FastChatTextSystem : ModSystem
             out _drawShadowSnippetsHook,
             "ChatManager.DrawColorCodedStringShadow(TextSnippet[])");
 
+        TryHook(
+            cm.GetMethod(
+                nameof(ChatManager.ParseMessage),
+                flags,
+                null,
+                new[] { typeof(string), typeof(Color) },
+                null),
+            (HookParseMessage)OnParseMessage,
+            out _parseMessageHook,
+            "ChatManager.ParseMessage");
+
         TryPatchDrawSnippetsRegex();
 
         if (HookedCount > 0 || SnippetIlPatched)
-            Mod.Logger.Info($"[Adamantine] FastChatText: zero-alloc plain-text fast-path active ({HookedCount}/4 ChatManager hooks, snippetsIL={SnippetIlPatched}, patches={SnippetPatchesApplied}).");
+            Mod.Logger.Info($"[Adamantine] FastChatText: zero-alloc plain-text fast-path active ({HookedCount}/5 ChatManager hooks, snippetsIL={SnippetIlPatched}, patches={SnippetPatchesApplied}).");
     }
 
     public override void OnWorldUnload()
     {
-        if (!Main.dedServ && (FastSnippetSplits > 0 || FastPathDraws > 0))
-            Mod.Logger.Info($"[Adamantine] FastChatText stats: fastDraws={FastPathDraws}, fastSnippetSplits={FastSnippetSplits}.");
+        if (!Main.dedServ && (FastSnippetSplits > 0 || FastPathDraws > 0 || FastParseMessages > 0))
+            Mod.Logger.Info($"[Adamantine] FastChatText stats: fastDraws={FastPathDraws}, fastSnippetSplits={FastSnippetSplits}, fastParse={FastParseMessages}.");
     }
 
     public override void PostSetupContent()
@@ -267,6 +288,9 @@ public sealed class FastChatTextSystem : ModSystem
         _drawShadowHook = null;
         _drawShadowSnippetsHook?.Dispose();
         _drawShadowSnippetsHook = null;
+        _parseMessageHook?.Dispose();
+        _parseMessageHook = null;
+        _chatHandlers = null;
         if (_drawSnippetsEventHooked)
         {
             IL_ChatManager.DrawColorCodedString_SpriteBatch_DynamicSpriteFont_TextSnippetArray_Vector2_Color_float_Vector2_Vector2_refInt32_float_bool -= OnIlDrawSnippetsRegex;
@@ -277,6 +301,7 @@ public sealed class FastChatTextSystem : ModSystem
         SnippetPatchesApplied = 0;
         FastPathDraws = 0;
         FastSnippetSplits = 0;
+        FastParseMessages = 0;
         _singleNewlineArr = null;
         _singleSpaceArr = null;
         _spaceCache = null;
@@ -297,6 +322,203 @@ public sealed class FastChatTextSystem : ModSystem
     {
         FastPathDraws = 0;
         FastSnippetSplits = 0;
+        FastParseMessages = 0;
+    }
+
+    private static List<TextSnippet> OnParseMessage(OrigParseMessage orig, string text, Color baseColor)
+    {
+        if (!AdamantineConfig.MasterEnabled || text is null)
+            return orig(text!, baseColor);
+
+        if (TryParseMessageFast(text, baseColor, out List<TextSnippet>? fastResult))
+        {
+            FastParseMessages++;
+            return fastResult;
+        }
+
+        return orig(text, baseColor);
+    }
+
+    /// <summary>
+    /// Zero-Regex fast-path for <see cref="ChatManager.ParseMessage"/> covering both plain strings
+    /// and standard <c>[tag(/options)?:text]</c> chat tags (eliminates Regex MatchCollection /
+    /// GroupCollection / Capture.get_Value allocations). Falls back to vanilla Regex for any
+    /// escaped (<c>\</c>), nested, malformed, or multiline-option bracket sequences.
+    /// </summary>
+    internal static bool TryParseMessageFast(string text, Color baseColor, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out List<TextSnippet>? result)
+    {
+        result = null;
+        int len = text.Length;
+        if (len == 0)
+        {
+            result = new List<TextSnippet>(0);
+            return true;
+        }
+
+        int firstBracket = text.IndexOf('[');
+        if (firstBracket < 0)
+        {
+            string clean = text.IndexOf('\r') >= 0 ? text.Replace("\r", "") : text;
+            if (clean.Length == 0)
+            {
+                result = new List<TextSnippet>(0);
+                return true;
+            }
+            result = new List<TextSnippet>(1) { new TextSnippet(clean, baseColor, 1f) };
+            return true;
+        }
+
+        // Bail cleanly to vanilla Regex if escapes or CR are present.
+        if (text.IndexOf('\\') >= 0 || text.IndexOf('\r') >= 0)
+            return false;
+
+        // Zero-alloc pre-validation pass: ensure every '[' opens a well-formed non-nested [tag(/opts)?:text].
+        int scan = firstBracket;
+        int tagCount = 0;
+        while (scan >= 0)
+        {
+            int p = scan + 1;
+            int tagStart = p;
+            while (p < len && IsAsciiLetter(text[p]))
+                p++;
+            int tagLen = p - tagStart;
+            if (tagLen == 0 || tagLen > 10 || p >= len)
+                return false;
+
+            if (text[p] == '/')
+            {
+                int optStart = ++p;
+                while (p < len && text[p] != ':')
+                {
+                    char oc = text[p];
+                    if (oc == '\n' || oc == '[' || oc == ']')
+                        return false;
+                    p++;
+                }
+                if (p == optStart || p >= len)
+                    return false;
+            }
+            else if (text[p] != ':')
+            {
+                return false;
+            }
+
+            p++; // skip ':'
+            int valStart = p;
+            while (p < len && text[p] != ']')
+            {
+                char vc = text[p];
+                if (vc == '\n' || vc == '[')
+                    return false;
+                p++;
+            }
+            if (p == valStart || p >= len)
+                return false;
+
+            tagCount++;
+            scan = (p + 1) < len ? text.IndexOf('[', p + 1) : -1;
+        }
+
+        // Parse validated tokens directly without Regex allocations.
+        var list = new List<TextSnippet>(tagCount + 2);
+        int cursor = 0;
+        int bracket = firstBracket;
+        while (bracket >= 0)
+        {
+            if (bracket > cursor)
+                list.Add(new TextSnippet(text.Substring(cursor, bracket - cursor), baseColor, 1f));
+
+            int p = bracket + 1;
+            int tagStart = p;
+            while (IsAsciiLetter(text[p]))
+                p++;
+            string tag = InternCommonTag(text, tagStart, p - tagStart);
+
+            string options = string.Empty;
+            if (text[p] == '/')
+            {
+                int optStart = ++p;
+                while (text[p] != ':')
+                    p++;
+                options = text.Substring(optStart, p - optStart);
+            }
+
+            p++; // skip ':'
+            int valStart = p;
+            while (text[p] != ']')
+                p++;
+
+            string innerText = text.Substring(valStart, p - valStart);
+            ITagHandler? handler = ResolveTagHandler(tag);
+            if (handler is not null)
+            {
+                TextSnippet parsed = handler.Parse(innerText, baseColor, options);
+                parsed.TextOriginal = (bracket == 0 && p + 1 == len)
+                    ? text
+                    : text.Substring(bracket, p - bracket + 1);
+                list.Add(parsed);
+            }
+            else
+            {
+                list.Add(new TextSnippet(innerText, baseColor, 1f));
+            }
+
+            cursor = p + 1;
+            bracket = cursor < len ? text.IndexOf('[', cursor) : -1;
+        }
+
+        if (cursor < len)
+            list.Add(new TextSnippet(text.Substring(cursor, len - cursor), baseColor, 1f));
+
+        result = list;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ITagHandler? ResolveTagHandler(string tag)
+    {
+        ConcurrentDictionary<string, ITagHandler>? handlers = _chatHandlers;
+        if (handlers is null)
+        {
+            handlers = typeof(ChatManager)
+                .GetField("_handlers", BindingFlags.Static | BindingFlags.NonPublic)
+                ?.GetValue(null) as ConcurrentDictionary<string, ITagHandler>;
+            _chatHandlers = handlers;
+        }
+        if (handlers is null)
+            return null;
+
+        // Avoid ToLower() allocation when tag is already lowercase (e.g. interned "c","i","n","g","a").
+        for (int i = 0; i < tag.Length; i++)
+        {
+            if ((uint)(tag[i] - 'A') <= ('Z' - 'A'))
+            {
+                tag = tag.ToLowerInvariant();
+                break;
+            }
+        }
+        return handlers.TryGetValue(tag, out ITagHandler? handler) ? handler : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsAsciiLetter(char c) => (uint)((c | 0x20) - 'a') <= ('z' - 'a');
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string InternCommonTag(string text, int start, int len)
+    {
+        if (len == 1)
+        {
+            return text[start] switch
+            {
+                'c' or 'C' => "c",
+                'i' or 'I' => "i",
+                'n' or 'N' => "n",
+                'g' or 'G' => "g",
+                'a' or 'A' => "a",
+                _ => text.Substring(start, 1),
+            };
+        }
+        return text.Substring(start, len);
     }
 
     private static void OnIlDrawSnippetsRegex(ILContext il)

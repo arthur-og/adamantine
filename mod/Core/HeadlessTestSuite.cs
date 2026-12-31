@@ -2495,13 +2495,83 @@ internal static unsafe class HeadlessTestSuite
             if (getTddMi is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(getTddMi, il => tileDrawDataIlOk = FastModCompatSystem.PatchTileDrawDataInlineIl(il)); }
             bool r16Ok = trigResetOk && windIlOk && tileDrawDataIlOk;
 
-            if (!fnaGuardOk || !fnaFlushIlOk || !tileVbDrawIlOk || !tileVbSortIlOk || !govOk || !diagOk || !travOk || !r16Ok)
+            // Round 18 (v0.2.1) IL & zero-alloc verification on real tModLoader.dll
+            bool stardustIlOk = false, resPreIlOk = false, resPostIlOk = false, drawSinglePart2IlOk = false;
+            MethodInfo? mStardust = typeof(Main).GetMethod(
+                "SortStardustDragonProjectiles",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+                null, new[] { typeof(System.Collections.Generic.List<int>) }, null);
+            if (mStardust is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(mStardust, il => stardustIlOk = FastModCompatSystem.PatchSortStardustDragonIl(il)); }
+            MethodInfo? mResPre = typeof(ResourceOverlayLoader).GetMethod(
+                "PreDrawResource",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                null, new[] { typeof(ResourceOverlayDrawContext) }, null);
+            if (mResPre is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(mResPre, il => resPreIlOk = FastModCompatSystem.PatchResourceOverlayPreIl(il)); }
+            MethodInfo? mResPost = typeof(ResourceOverlayLoader).GetMethod(
+                "PostDrawResource",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                null, new[] { typeof(ResourceOverlayDrawContext) }, null);
+            if (mResPost is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(mResPost, il => resPostIlOk = FastModCompatSystem.PatchResourceOverlayPostIl(il)); }
+            MethodInfo? mDrawSingle = typeof(Terraria.GameContent.Drawing.TileDrawing).GetMethod(
+                "DrawSingleTile",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (mDrawSingle is not null) { using var h = new MonoMod.RuntimeDetour.ILHook(mDrawSingle, il => drawSinglePart2IlOk = FastModCompatSystem.PatchDrawSingleTilePart2GuardIl(il)); }
+            Guid gTest = Guid.NewGuid();
+            string gs1 = FastModCompatSystem.GetCachedGuidString(ref gTest);
+            string gs2 = FastModCompatSystem.GetCachedGuidString(ref gTest);
+            bool guidCacheOk = ReferenceEquals(gs1, gs2) && gs1 == gTest.ToString();
+
+            // ChatManager.ParseMessage zero-Regex fast-path parity vs vanilla Regex
+            bool parseMsgOk = true;
+            string[] parseSamples =
+            {
+                "",
+                "Plain HUD label 123",
+                "Line1\nLine2",
+                "Line1\r\nLine2",
+                "[c/FF8800:Orange Text]",
+                "Prefix [c/00FF00:Green] middle [c/0000FF:Blue] suffix",
+                "[unknownTag:fallback text]",
+                "[c/FF0000:a][c/00FF00:b]",
+            };
+            Color baseCol = new Color(200, 210, 220, 255);
+            foreach (string sample in parseSamples)
+            {
+                var van = Terraria.UI.Chat.ChatManager.ParseMessage(sample, baseCol);
+                if (!FastChatTextSystem.TryParseMessageFast(sample, baseCol, out var fast) || fast.Count != van.Count)
+                {
+                    parseMsgOk = false;
+                    break;
+                }
+                for (int si = 0; si < van.Count; si++)
+                {
+                    if (fast[si].Text != van[si].Text ||
+                        fast[si].TextOriginal != van[si].TextOriginal ||
+                        fast[si].Color != van[si].Color ||
+                        fast[si].Scale != van[si].Scale)
+                    {
+                        parseMsgOk = false;
+                        break;
+                    }
+                }
+                if (!parseMsgOk) break;
+            }
+            // Escaped / malformed / nested brackets must cleanly fall back (return false)
+            parseMsgOk &= !FastChatTextSystem.TryParseMessageFast(@"\[c/FF0000:escaped]", baseCol, out _);
+            parseMsgOk &= !FastChatTextSystem.TryParseMessageFast("[unclosed", baseCol, out _);
+            parseMsgOk &= !FastChatTextSystem.TryParseMessageFast("[Boss] plain", baseCol, out _);
+            parseMsgOk &= !FastChatTextSystem.TryParseMessageFast("[c/FF0000:nested [x]]", baseCol, out _);
+
+            bool r18Ok = stardustIlOk && resPreIlOk && resPostIlOk && drawSinglePart2IlOk && guidCacheOk && parseMsgOk;
+
+            if (!fnaGuardOk || !fnaFlushIlOk || !tileVbDrawIlOk || !tileVbSortIlOk || !govOk || !diagOk || !travOk || !r16Ok || !r18Ok)
             {
                 Console.WriteLine(
                     $"  FAIL: v2.0 checks failed (fnaGuard={fnaGuardOk}, fnaFlushIL={fnaFlushIlOk}, " +
                     $"tbDrawIL={tileVbDrawIlOk}, tbSortIL={tileVbSortIlOk}, gov={govOk}, diag={diagOk}, " +
                     $"trav={travOk}[infoAccs={infoAccsSwaps},scarecrow={scarecrowBoundsOk},dryWave={dryWaveOk}], " +
-                    $"r16={r16Ok}[trig={trigResetOk},wind={windIlOk},tdd={tileDrawDataIlOk}])");
+                    $"r16={r16Ok}[trig={trigResetOk},wind={windIlOk},tdd={tileDrawDataIlOk}], " +
+                    $"r18={r18Ok}[sd={stardustIlOk},rp={resPreIlOk}/{resPostIlOk},p2={drawSinglePart2IlOk},guid={guidCacheOk},pm={parseMsgOk}])");
                 return false;
             }
         }
@@ -2510,7 +2580,7 @@ internal static unsafe class HeadlessTestSuite
             "  PASS: SlicedColor 1000/1000 bit-exact + PixelCoalesce 4000x256 exact + GlobalTileWhitelist 14/14 + " +
             "DirtBgCull 6/6 + FullTileFrame 14/14 + LiquidIL(c=1,lp=1) + PrepDedup 8/8 + ChatSnippetsIL+Split 8/8 + SlopeReuse OK + WallOutline 5/5 + WaterScan 8/8 + " +
             "HerosWallWL 7/7 + NearbyDispatch 14/14 + ModWallCull 6/6 + ModSolidCull 4/4 + MasterToggle 14/14 + UiClamp 4/4 + " +
-            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct/nd)+Pylon OK + ProjDmgIL(tzcnt) OK + Round3(ek/npc/sav)+R7(rv/dwtIL)+R14(kb/id/sq)+R15(bm/wm3/wg)+V2(fna/gov/diag/trav/r16) OK exact.");
+            "AuditReg 3/3 + WinPCore 4/4 + BossBoost 4/4 + EntityDrawIL(d/g/ct/nd)+Pylon OK + ProjDmgIL(tzcnt) OK + Round3(ek/npc/sav)+R7(rv/dwtIL)+R14(kb/id/sq)+R15(bm/wm3/wg)+V2(fna/gov/diag/trav/r16/r18) OK exact.");
         return true;
     }
 

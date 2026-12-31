@@ -469,6 +469,24 @@ public sealed class FastModCompatSystem : ModSystem
     internal static bool TileDrawDataInlineActive => _tileDrawDataInlined;
     internal static int SpiritMergeIdHoistedCount => SpiritMergeIdHoistHooks.Count;
 
+    // Round 18 (v0.2.1) hooks & caches
+    private static Hook? _checkBossIndexesHook;
+    private static ILHook? _sortStardustDragonIlHook;
+    private static ILHook? _resourceOverlayPreIlHook;
+    private static ILHook? _resourceOverlayPostIlHook;
+    private static IList<ModResourceOverlay>? _resourceOverlaysList;
+    private static List<ModResourceOverlay>? _resourceOverlaysConcrete;
+    private static Item? _lastVisHeldRef;
+    private static ILHook? _spiritCustomContainerDrawSingleTileIlHook;
+    private static On_TileDrawing.hook_CacheSpecialDraws_Part2? _spiritCustomContainerPart2Delegate;
+    private static bool _spiritCustomContainerDetached;
+    private static bool[]? _isSpiritCustomContainer;
+    private static ILHook? _spiritExtraDrawPlayersIlHook;
+    private static Func<Player, int>? _getSpiritExtraDrawCount;
+    private static ILHook? _bossChecklistWorldIdIlHook;
+    private static Guid _cachedWorldGuid;
+    private static string? _cachedWorldGuidStr;
+
     internal static long FargoFlameFieldSkips { get; private set; }
     internal static bool FargoFlameFieldFastActive => _fargoFlamePrepareIlHook is not null || _fargoFlameDrawIlHook is not null;
     internal static long SpiritScarecrowOffscreenSkips { get; private set; }
@@ -544,6 +562,9 @@ public sealed class FastModCompatSystem : ModSystem
         TryPatchChestUpdateFrames();
         TryPatchTriggersSetReset();
         TryPatchWindGridScanPlayer();
+        TryPatchMainCheckBossIndexes();
+        TryPatchMainSortStardustDragon();
+        TryPatchResourceOverlayLoader();
     }
 
     public override void PostSetupContent()
@@ -617,6 +638,9 @@ public sealed class FastModCompatSystem : ModSystem
         TryPatchSpiritTileMergerMergeIdsHoist();
         TryPatchSpiritRadiantPlayerPreUpdate();
         TryPatchTeamSpectateUiLayers();
+        TryPatchSpiritCustomContainerPart2Inline();
+        TryPatchSpiritExtraDrawPlayersGuard();
+        TryPatchBossChecklistWorldIdCache();
         _equipCacheReady = true;
     }
 
@@ -647,6 +671,9 @@ public sealed class FastModCompatSystem : ModSystem
         _cachedTriggerCount = -1;
         CachedTriggerKeys.Clear();
         _lastVisItemCloneTick = 0;
+        _lastVisHeldRef = null;
+        _cachedWorldGuid = default;
+        _cachedWorldGuidStr = null;
         _sinisterIconTick = 0;
         _sinisterIconAnyAlive = false;
         PrismaBuffBoxLayerCache.Clear();
@@ -760,6 +787,9 @@ public sealed class FastModCompatSystem : ModSystem
         _tileIsSwitchTrigger = null;
         _switchTilesFastReady = false;
         _lastVisItemCloneTick = 0;
+        _lastVisHeldRef = null;
+        _cachedWorldGuid = default;
+        _cachedWorldGuidStr = null;
         _triggersCompareDiffsIlHook?.Dispose();
         _triggersCompareDiffsIlHook = null;
         _spiritExtraDrawResetIlHook?.Dispose();
@@ -876,6 +906,29 @@ public sealed class FastModCompatSystem : ModSystem
         _teamSpectateLayersHook = null;
         _teamSpectateDrawMethod = null;
         TeamSpectateLayerCache.Clear();
+        _checkBossIndexesHook?.Dispose();
+        _checkBossIndexesHook = null;
+        _sortStardustDragonIlHook?.Dispose();
+        _sortStardustDragonIlHook = null;
+        _resourceOverlayPreIlHook?.Dispose();
+        _resourceOverlayPreIlHook = null;
+        _resourceOverlayPostIlHook?.Dispose();
+        _resourceOverlayPostIlHook = null;
+        _resourceOverlaysList = null;
+        _resourceOverlaysConcrete = null;
+        _lastVisHeldRef = null;
+        RestoreSpiritCustomContainerDetour();
+        _spiritCustomContainerDrawSingleTileIlHook?.Dispose();
+        _spiritCustomContainerDrawSingleTileIlHook = null;
+        _spiritCustomContainerPart2Delegate = null;
+        _isSpiritCustomContainer = null;
+        _spiritExtraDrawPlayersIlHook?.Dispose();
+        _spiritExtraDrawPlayersIlHook = null;
+        _getSpiritExtraDrawCount = null;
+        _bossChecklistWorldIdIlHook?.Dispose();
+        _bossChecklistWorldIdIlHook = null;
+        _cachedWorldGuid = default;
+        _cachedWorldGuidStr = null;
         _abomDeathrayType = -1;
         _abomDeathrayTick = uint.MaxValue;
         _abomDeathrayActive = false;
@@ -3029,15 +3082,30 @@ public sealed class FastModCompatSystem : ModSystem
                 held.buffType == last.buffType &&
                 held.buffTime == last.buffTime &&
                 held.material == last.material &&
-                held.ModItem is null &&
-                last.ModItem is null &&
-                tick >= _lastVisItemCloneTick &&
-                (tick - _lastVisItemCloneTick) < 120)
+                tick >= _lastVisItemCloneTick)
             {
-                return;
+                bool isVanilla = held.ModItem is null && last.ModItem is null;
+                if (isVanilla && (tick - _lastVisItemCloneTick) < 120)
+                    return;
+
+                // For modded held items, skip redundant Item.Clone() + GlobalItem.Clone() while idle
+                // (instant refresh on any click/swing/use/swap or field change; 2 Hz safety refresh).
+                if (!isVanilla &&
+                    ReferenceEquals(held, _lastVisHeldRef) &&
+                    player.itemAnimation == 0 &&
+                    player.itemTime == 0 &&
+                    !Main.mouseLeft &&
+                    !Main.mouseRight &&
+                    (tick - _lastVisItemCloneTick) < 30)
+                {
+                    return;
+                }
             }
             if (player.whoAmI == Main.myPlayer)
+            {
                 _lastVisItemCloneTick = tick;
+                _lastVisHeldRef = held;
+            }
         }
         player.lastVisualizedSelectedItem = held!.Clone();
     }
@@ -4291,6 +4359,7 @@ public sealed class FastModCompatSystem : ModSystem
             RestoreFargoVanillaAiAndDustDetours();
             RestoreSummonersProjectileAiHook();
             RestoreTileDrawDataDetours();
+            RestoreSpiritCustomContainerDetour();
             _lastBestiaryRespriteState = -1;
             return;
         }
@@ -4313,6 +4382,7 @@ public sealed class FastModCompatSystem : ModSystem
         SyncFargoBossDetours(false, false);
         SyncSummonersProjectileAiHook(false);
         AttachTileDrawDataInlineDetours();
+        AttachSpiritCustomContainerInlineDetour();
     }
 
     private static void RestoreFargoVanillaAiAndDustDetours()
@@ -8093,6 +8163,590 @@ public sealed class FastModCompatSystem : ModSystem
             _teamSpectateLayersHook = null;
             _teamSpectateDrawMethod = null;
             Adamantine.Instance?.Logger.Debug($"[Adamantine] TeamSpectate UISystem patch skipped: {ex.Message}");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Round 18 (v0.2.1): Profiler-verified CPU + GC hotspots
+    // 1. Main.CheckBossIndexes zero-alloc (5x new int[1]/tick -> 0 B/tick)
+    // 2. Main.SortStardustDragonProjectiles fast-skip (new List<List<int>>()/f -> 0 B/f)
+    // 3. ResourceOverlayLoader Pre/PostDrawResource indexed loops (0 boxed IEnumerator)
+    // 4. SpiritReforged CustomContainerLoader.PreventContainerAnimation zero-SyncProxy inline
+    // 5. SpiritReforged ExtraDrawOnPlayer.DrawPlayers empty-dict early exit (0 B/frame)
+    // 6. BossChecklist RecordModPlayer.get_RecordsForWorld cached Guid.ToString() (0 B/tick)
+    // -----------------------------------------------------------------------
+
+    internal static void CheckBossIndexesFast()
+    {
+        if (!IsNpcActiveOfType(Main.wofNPCIndex, NPCID.WallofFlesh))
+            Main.wofNPCIndex = -1;
+        if (!IsNpcActiveOfType(NPC.golemBoss, NPCID.Golem))
+            NPC.golemBoss = -1;
+        if (!IsNpcActiveOfType(NPC.deerclopsBoss, NPCID.Deerclops))
+            NPC.deerclopsBoss = -1;
+        if (!IsNpcActiveOfType(NPC.plantBoss, NPCID.Plantera))
+            NPC.plantBoss = -1;
+        if (!IsNpcActiveOfType(NPC.crimsonBoss, NPCID.BrainofCthulhu))
+            NPC.crimsonBoss = -1;
+    }
+
+    private static void OnCheckBossIndexes(Action orig)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+        {
+            orig();
+            return;
+        }
+        CheckBossIndexesFast();
+    }
+
+    private static void TryPatchMainCheckBossIndexes()
+    {
+        try
+        {
+            MethodInfo? mi = typeof(Main).GetMethod(
+                "CheckBossIndexes",
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public,
+                null,
+                Type.EmptyTypes,
+                null);
+            if (mi is null)
+                return;
+
+            _checkBossIndexesHook = new Hook(mi, (Action<Action>)OnCheckBossIndexes);
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: Main.CheckBossIndexes zero-alloc hook active (0 B/tick).");
+        }
+        catch (Exception ex)
+        {
+            _checkBossIndexesHook?.Dispose();
+            _checkBossIndexesHook = null;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] Main.CheckBossIndexes patch skipped: {ex.Message}");
+        }
+    }
+
+    public static bool ShouldRunSortStardustDragon(List<int>? list)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+            return true;
+        if (list is null || list.Count == 0)
+            return false;
+
+        Projectile[]? projs = Main.projectile;
+        if (projs is null)
+            return true;
+
+        int n = list.Count;
+        for (int i = 0; i < n; i++)
+        {
+            int idx = list[i];
+            if ((uint)idx < (uint)projs.Length && projs[idx]?.type == 628)
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool PatchSortStardustDragonIl(ILContext il)
+    {
+        MethodInfo? guard = typeof(FastModCompatSystem).GetMethod(
+            nameof(ShouldRunSortStardustDragon),
+            BindingFlags.Static | BindingFlags.Public);
+        if (guard is null || il.Instrs.Count == 0)
+            return false;
+
+        int baseIdx = il.Body.Method.HasThis ? 0 : 1;
+        if (il.Body.Method.Parameters.Count <= baseIdx)
+            return false;
+
+        var c = new ILCursor(il);
+        Instruction first = il.Instrs[0];
+        c.Goto(first, MoveType.Before);
+        c.Emit(OpCodes.Ldarg, baseIdx);
+        c.Emit(OpCodes.Call, il.Import(guard));
+        c.Emit(OpCodes.Brtrue_S, first);
+        c.Emit(OpCodes.Ret);
+        return true;
+    }
+
+    private static void TryPatchMainSortStardustDragon()
+    {
+        try
+        {
+            MethodInfo? mi = typeof(Main).GetMethod(
+                "SortStardustDragonProjectiles",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+                null,
+                new[] { typeof(List<int>) },
+                null);
+            if (mi is null)
+                return;
+
+            bool ok = false;
+            _sortStardustDragonIlHook = new ILHook(mi, il => ok = PatchSortStardustDragonIl(il));
+            if (!ok)
+            {
+                _sortStardustDragonIlHook.Dispose();
+                _sortStardustDragonIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] FastModCompat: Main.SortStardustDragonProjectiles zero-alloc fast-skip active.");
+        }
+        catch (Exception ex)
+        {
+            _sortStardustDragonIlHook?.Dispose();
+            _sortStardustDragonIlHook = null;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SortStardustDragonProjectiles patch skipped: {ex.Message}");
+        }
+    }
+
+    public static int TryFastPreDrawResource(in ResourceOverlayDrawContext context)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+            return -1;
+        List<ModResourceOverlay>? concrete = _resourceOverlaysConcrete;
+        if (concrete is not null)
+        {
+            int n = concrete.Count;
+            if (n == 0)
+                return 1;
+            bool result = true;
+            for (int i = 0; i < n; i++)
+                result &= concrete[i].PreDrawResource(context);
+            return result ? 1 : 0;
+        }
+        IList<ModResourceOverlay>? list = _resourceOverlaysList;
+        if (list is null)
+            return -1;
+        int len = list.Count;
+        if (len == 0)
+            return 1;
+        bool res = true;
+        for (int i = 0; i < len; i++)
+            res &= list[i].PreDrawResource(context);
+        return res ? 1 : 0;
+    }
+
+    public static bool TryFastPostDrawResource(in ResourceOverlayDrawContext context)
+    {
+        if (!AdamantineConfig.MasterEnabled)
+            return false;
+        List<ModResourceOverlay>? concrete = _resourceOverlaysConcrete;
+        if (concrete is not null)
+        {
+            int n = concrete.Count;
+            for (int i = 0; i < n; i++)
+                concrete[i].PostDrawResource(context);
+            return true;
+        }
+        IList<ModResourceOverlay>? list = _resourceOverlaysList;
+        if (list is null)
+            return false;
+        int len = list.Count;
+        for (int i = 0; i < len; i++)
+            list[i].PostDrawResource(context);
+        return true;
+    }
+
+    internal static bool PatchResourceOverlayPreIl(ILContext il)
+    {
+        MethodInfo? fast = typeof(FastModCompatSystem).GetMethod(
+            nameof(TryFastPreDrawResource),
+            BindingFlags.Static | BindingFlags.Public);
+        if (fast is null || il.Instrs.Count == 0)
+            return false;
+
+        var c = new ILCursor(il);
+        Instruction first = il.Instrs[0];
+        ILLabel fallback = c.DefineLabel();
+        c.Goto(first, MoveType.Before);
+        c.Emit(OpCodes.Ldarga, 0);
+        c.Emit(OpCodes.Call, il.Import(fast));
+        c.Emit(OpCodes.Dup);
+        c.Emit(OpCodes.Ldc_I4_0);
+        c.Emit(OpCodes.Blt_S, fallback);
+        c.Emit(OpCodes.Ret);
+        c.MarkLabel(fallback);
+        c.Emit(OpCodes.Pop);
+        return true;
+    }
+
+    internal static bool PatchResourceOverlayPostIl(ILContext il)
+    {
+        MethodInfo? fast = typeof(FastModCompatSystem).GetMethod(
+            nameof(TryFastPostDrawResource),
+            BindingFlags.Static | BindingFlags.Public);
+        if (fast is null || il.Instrs.Count == 0)
+            return false;
+
+        var c = new ILCursor(il);
+        Instruction first = il.Instrs[0];
+        c.Goto(first, MoveType.Before);
+        c.Emit(OpCodes.Ldarga, 0);
+        c.Emit(OpCodes.Call, il.Import(fast));
+        c.Emit(OpCodes.Brfalse_S, first);
+        c.Emit(OpCodes.Ret);
+        return true;
+    }
+
+    private static void TryPatchResourceOverlayLoader()
+    {
+        try
+        {
+            FieldInfo? fOverlays = typeof(ResourceOverlayLoader).GetField(
+                "overlays",
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            if (fOverlays?.GetValue(null) is not IList<ModResourceOverlay> list)
+                return;
+            _resourceOverlaysList = list;
+            _resourceOverlaysConcrete = list as List<ModResourceOverlay>;
+
+            MethodInfo? mPre = typeof(ResourceOverlayLoader).GetMethod(
+                "PreDrawResource",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(ResourceOverlayDrawContext) },
+                null);
+            MethodInfo? mPost = typeof(ResourceOverlayLoader).GetMethod(
+                "PostDrawResource",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                null,
+                new[] { typeof(ResourceOverlayDrawContext) },
+                null);
+
+            if (mPre is not null)
+            {
+                bool ok = false;
+                _resourceOverlayPreIlHook = new ILHook(mPre, il => ok = PatchResourceOverlayPreIl(il));
+                if (!ok)
+                {
+                    _resourceOverlayPreIlHook.Dispose();
+                    _resourceOverlayPreIlHook = null;
+                }
+            }
+            if (mPost is not null)
+            {
+                bool ok = false;
+                _resourceOverlayPostIlHook = new ILHook(mPost, il => ok = PatchResourceOverlayPostIl(il));
+                if (!ok)
+                {
+                    _resourceOverlayPostIlHook.Dispose();
+                    _resourceOverlayPostIlHook = null;
+                }
+            }
+
+            if (_resourceOverlayPreIlHook is not null || _resourceOverlayPostIlHook is not null)
+            {
+                Adamantine.Instance?.Logger.Info(
+                    $"[Adamantine] FastModCompat: ResourceOverlayLoader zero-alloc indexed loops active (pre={_resourceOverlayPreIlHook is not null}, post={_resourceOverlayPostIlHook is not null}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            _resourceOverlayPreIlHook?.Dispose();
+            _resourceOverlayPreIlHook = null;
+            _resourceOverlayPostIlHook?.Dispose();
+            _resourceOverlayPostIlHook = null;
+            _resourceOverlaysList = null;
+        _resourceOverlaysConcrete = null;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] ResourceOverlayLoader patch skipped: {ex.Message}");
+        }
+    }
+
+    public static bool ShouldSkipSpiritContainerPart2(Terraria.DataStructures.TileDrawInfo? drawData)
+    {
+        if (!AdamantineConfig.MasterEnabled || !_spiritCustomContainerDetached || drawData is null)
+            return false;
+        bool[]? mask = _isSpiritCustomContainer;
+        ushort t = drawData.typeCache;
+        return mask is not null && (uint)t < (uint)mask.Length && mask[t];
+    }
+
+    internal static bool PatchDrawSingleTilePart2GuardIl(ILContext il)
+    {
+        MethodInfo? guard = typeof(FastModCompatSystem).GetMethod(
+            nameof(ShouldSkipSpiritContainerPart2),
+            BindingFlags.Static | BindingFlags.Public);
+        if (guard is null)
+            return false;
+
+        int baseIdx = il.Body.Method.HasThis ? 0 : 1;
+        var ins = il.Instrs;
+        for (int i = 7; i + 1 < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Call &&
+                ins[i].Operand is MethodReference mr &&
+                mr.Name == "CacheSpecialDraws_Part2" &&
+                mr.DeclaringType?.FullName == "Terraria.GameContent.Drawing.TileDrawing")
+            {
+                // Walk back to the `ldarg.0` that starts the CacheSpecialDraws_Part2 argument sequence
+                int startIdx = i - 7;
+                if (ins[startIdx].OpCode != OpCodes.Ldarg_0)
+                    return false;
+
+                Instruction startIns = ins[startIdx];
+                Instruction afterIns = ins[i + 1];
+                var c = new ILCursor(il);
+                c.Goto(startIns, MoveType.AfterLabel);
+                c.Emit(OpCodes.Ldarg, baseIdx); // TileDrawInfo drawData
+                c.Emit(OpCodes.Call, il.Import(guard));
+                c.Emit(OpCodes.Brtrue_S, afterIns);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void AttachSpiritCustomContainerInlineDetour()
+    {
+        if (_spiritCustomContainerDrawSingleTileIlHook is null ||
+            _spiritCustomContainerPart2Delegate is null ||
+            _spiritCustomContainerDetached)
+            return;
+
+        On_TileDrawing.CacheSpecialDraws_Part2 -= _spiritCustomContainerPart2Delegate;
+        _spiritCustomContainerDetached = true;
+    }
+
+    private static void RestoreSpiritCustomContainerDetour()
+    {
+        if (_spiritCustomContainerDetached && _spiritCustomContainerPart2Delegate is not null)
+        {
+            On_TileDrawing.CacheSpecialDraws_Part2 += _spiritCustomContainerPart2Delegate;
+            _spiritCustomContainerDetached = false;
+        }
+    }
+
+    private static void TryPatchSpiritCustomContainerPart2Inline()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            Type? iCustom = spirit.Code.GetType("SpiritReforged.Common.TileCommon.ICustomContainer", throwOnError: false);
+            Type? loader = iCustom?.GetNestedType("CustomContainerLoader", BindingFlags.Public | BindingFlags.NonPublic);
+            Type? oType = loader?.GetNestedType("<>O", BindingFlags.Public | BindingFlags.NonPublic);
+            if (iCustom is null || oType is null)
+                return;
+
+            On_TileDrawing.hook_CacheSpecialDraws_Part2? del = null;
+            foreach (FieldInfo f in oType.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (typeof(On_TileDrawing.hook_CacheSpecialDraws_Part2).IsAssignableFrom(f.FieldType) &&
+                    f.Name.EndsWith("__PreventContainerAnimation", StringComparison.Ordinal))
+                {
+                    del = f.GetValue(null) as On_TileDrawing.hook_CacheSpecialDraws_Part2;
+                    break;
+                }
+            }
+            if (del is null)
+                return;
+
+            int tileCount = TileLoader.TileCount;
+            var mask = new bool[tileCount];
+            int containerTiles = 0;
+            for (int t = TileID.Count; t < tileCount; t++)
+            {
+                ModTile? mt = TileLoader.GetTile(t);
+                if (mt is not null && iCustom.IsInstanceOfType(mt))
+                {
+                    mask[t] = true;
+                    containerTiles++;
+                }
+            }
+
+            MethodInfo? drawSingle = typeof(Terraria.GameContent.Drawing.TileDrawing).GetMethod(
+                "DrawSingleTile",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (drawSingle is null)
+                return;
+
+            bool ok = false;
+            _spiritCustomContainerDrawSingleTileIlHook = new ILHook(drawSingle, il => ok = PatchDrawSingleTilePart2GuardIl(il));
+            if (!ok)
+            {
+                _spiritCustomContainerDrawSingleTileIlHook.Dispose();
+                _spiritCustomContainerDrawSingleTileIlHook = null;
+                return;
+            }
+
+            _isSpiritCustomContainer = mask;
+            _spiritCustomContainerPart2Delegate = del;
+            if (AdamantineConfig.MasterEnabled)
+                AttachSpiritCustomContainerInlineDetour();
+
+            Adamantine.Instance?.Logger.Info(
+                $"[Adamantine] Compat: inlined SpiritReforged CustomContainerLoader.PreventContainerAnimation in DrawSingleTile (containers={containerTiles}, zero SyncProxy on CacheSpecialDraws_Part2).");
+        }
+        catch (Exception ex)
+        {
+            RestoreSpiritCustomContainerDetour();
+            _spiritCustomContainerDrawSingleTileIlHook?.Dispose();
+            _spiritCustomContainerDrawSingleTileIlHook = null;
+            _spiritCustomContainerPart2Delegate = null;
+            _isSpiritCustomContainer = null;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged CustomContainerLoader inline skipped: {ex.Message}");
+        }
+    }
+
+    public static bool HasAnySpiritExtraPlayerDraw()
+    {
+        if (!AdamantineConfig.MasterEnabled || _getSpiritExtraDrawCount is null)
+            return true;
+
+        Player[]? players = Main.player;
+        if (players is null)
+            return false;
+
+        int len = Math.Min(players.Length, Main.maxPlayers);
+        for (int i = 0; i < len; i++)
+        {
+            Player? p = players[i];
+            if (p is not null && p.active && _getSpiritExtraDrawCount(p) > 0)
+                return true;
+        }
+        return false;
+    }
+
+    private static void TryPatchSpiritExtraDrawPlayersGuard()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("SpiritReforged", out Mod? spirit) || spirit.Code is null)
+                return;
+
+            Type? edpType = spirit.Code.GetType("SpiritReforged.Common.PlayerCommon.ExtraDrawOnPlayer", throwOnError: false);
+            FieldInfo? drawDictField = edpType?.GetField("DrawDict", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo? drawPlayers = edpType?.GetMethod("DrawPlayers", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            MethodInfo? getModPlayerGeneric = typeof(Player).GetMethod("GetModPlayer", 1, BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null);
+            MethodInfo? countGetter = drawDictField?.FieldType.GetProperty("Count", BindingFlags.Instance | BindingFlags.Public)?.GetMethod;
+            if (countGetter is null && drawDictField is not null)
+            {
+                foreach (Type iface in drawDictField.FieldType.GetInterfaces())
+                {
+                    PropertyInfo? pi = iface.GetProperty("Count", BindingFlags.Instance | BindingFlags.Public);
+                    if (pi?.GetMethod is not null)
+                    {
+                        countGetter = pi.GetMethod;
+                        break;
+                    }
+                }
+            }
+            MethodInfo? hasAnyMi = typeof(FastModCompatSystem).GetMethod(nameof(HasAnySpiritExtraPlayerDraw), BindingFlags.Static | BindingFlags.Public);
+            if (edpType is null || drawDictField is null || drawPlayers is null ||
+                getModPlayerGeneric is null || countGetter is null || hasAnyMi is null)
+                return;
+
+            // Compile zero-alloc: (Player p) => { var mp = p.GetModPlayer<ExtraDrawOnPlayer>(); return mp != null && mp.DrawDict != null ? mp.DrawDict.Count : 0; }
+            ParameterExpression pParam = Expression.Parameter(typeof(Player), "p");
+            MethodInfo closedGetMp = getModPlayerGeneric.MakeGenericMethod(edpType);
+            ParameterExpression mpVar = Expression.Variable(edpType, "mp");
+            ParameterExpression dictVar = Expression.Variable(drawDictField.FieldType, "d");
+            Expression countTarget = countGetter.DeclaringType is not null && countGetter.DeclaringType != drawDictField.FieldType
+                ? Expression.Convert(dictVar, countGetter.DeclaringType)
+                : (Expression)dictVar;
+            Expression body = Expression.Block(
+                new[] { mpVar, dictVar },
+                Expression.Assign(mpVar, Expression.Call(pParam, closedGetMp)),
+                Expression.Condition(
+                    Expression.ReferenceEqual(mpVar, Expression.Constant(null, edpType)),
+                    Expression.Constant(0),
+                    Expression.Block(
+                        Expression.Assign(dictVar, Expression.Field(mpVar, drawDictField)),
+                        Expression.Condition(
+                            Expression.ReferenceEqual(dictVar, Expression.Constant(null, drawDictField.FieldType)),
+                            Expression.Constant(0),
+                            Expression.Call(countTarget, countGetter)))));
+            _getSpiritExtraDrawCount = Expression.Lambda<Func<Player, int>>(body, pParam).Compile();
+
+            _spiritExtraDrawPlayersIlHook = new ILHook(drawPlayers, il =>
+            {
+                if (il.Instrs.Count == 0)
+                    return;
+                Instruction first = il.Instrs[0];
+                var c = new ILCursor(il);
+                c.Goto(first, MoveType.Before);
+                c.Emit(OpCodes.Call, il.Import(hasAnyMi));
+                c.Emit(OpCodes.Brtrue_S, first);
+                c.Emit(OpCodes.Ret);
+            });
+
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] Compat: SpiritReforged ExtraDrawOnPlayer.DrawPlayers empty-dict early exit active (0 B/frame).");
+        }
+        catch (Exception ex)
+        {
+            _spiritExtraDrawPlayersIlHook?.Dispose();
+            _spiritExtraDrawPlayersIlHook = null;
+            _getSpiritExtraDrawCount = null;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] SpiritReforged ExtraDrawOnPlayer.DrawPlayers guard skipped: {ex.Message}");
+        }
+    }
+
+    public static string GetCachedGuidString(ref Guid guid)
+    {
+        if (AdamantineConfig.MasterEnabled && _cachedWorldGuidStr is not null && guid == _cachedWorldGuid)
+            return _cachedWorldGuidStr;
+
+        string s = guid.ToString();
+        if (AdamantineConfig.MasterEnabled)
+        {
+            _cachedWorldGuid = guid;
+            _cachedWorldGuidStr = s;
+        }
+        return s;
+    }
+
+    private static void TryPatchBossChecklistWorldIdCache()
+    {
+        try
+        {
+            if (!ModLoader.TryGetMod("BossChecklist", out Mod? bc) || bc.Code is null)
+                return;
+
+            Type? recType = bc.Code.GetType("BossChecklist.Systems.RecordModPlayer", throwOnError: false);
+            MethodInfo? getRecs = recType?.GetMethod("get_RecordsForWorld", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            MethodInfo? cachedGuidMi = typeof(FastModCompatSystem).GetMethod(nameof(GetCachedGuidString), BindingFlags.Static | BindingFlags.Public);
+            if (getRecs is null || cachedGuidMi is null)
+                return;
+
+            bool ok = false;
+            _bossChecklistWorldIdIlHook = new ILHook(getRecs, il =>
+            {
+                var ins = il.Instrs;
+                for (int i = 0; i + 1 < ins.Count; i++)
+                {
+                    if (ins[i].OpCode == OpCodes.Constrained &&
+                        ins[i].Operand is TypeReference tr &&
+                        tr.FullName == "System.Guid" &&
+                        ins[i + 1].OpCode == OpCodes.Callvirt &&
+                        ins[i + 1].Operand is MethodReference mr &&
+                        mr.Name == "ToString")
+                    {
+                        ins[i].OpCode = OpCodes.Nop;
+                        ins[i].Operand = null;
+                        ins[i + 1].OpCode = OpCodes.Call;
+                        ins[i + 1].Operand = il.Import(cachedGuidMi);
+                        ok = true;
+                        return;
+                    }
+                }
+            });
+            if (!ok)
+            {
+                _bossChecklistWorldIdIlHook.Dispose();
+                _bossChecklistWorldIdIlHook = null;
+                return;
+            }
+            Adamantine.Instance?.Logger.Info(
+                "[Adamantine] Compat: BossChecklist RecordModPlayer.RecordsForWorld cached Guid.ToString() active (0 B/tick).");
+        }
+        catch (Exception ex)
+        {
+            _bossChecklistWorldIdIlHook?.Dispose();
+            _bossChecklistWorldIdIlHook = null;
+            Adamantine.Instance?.Logger.Debug($"[Adamantine] BossChecklist WorldId cache skipped: {ex.Message}");
         }
     }
 }
