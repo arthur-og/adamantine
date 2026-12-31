@@ -50,14 +50,15 @@ declare -a ALL_TARGETS=(
     "v0.1.5:93d2f76:5"
     "v0.1.6:b7b6e53:6"
     "v0.2.0:ff81499:7"
-    "v0.2.1:WORKTREE:99"
+    "v0.2.1:420188e:8"
+    "v0.2.2:WORKTREE:99"
 )
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --all) TARGETS="all"; shift ;;
         --baseline-only) TARGETS="no-adamantine"; shift ;;
-        --current-only) TARGETS="v0.2.1"; shift ;;
+        --current-only) TARGETS="v0.2.2"; shift ;;
         --targets) TARGETS="$2"; shift 2 ;;
         --suites) SUITES="$2"; shift 2 ;;
         --modpack) USE_MODPACK=1; shift ;;
