@@ -1,7 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODE="${1:-run}"
+MODE="run"
+WITH_STEAM=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --check|check) MODE="check"; shift ;;
+        run) MODE="run"; shift ;;
+        --with-steam) WITH_STEAM=1; shift ;;
+        -h|--help)
+            echo "Usage: $0 [run|--check] [--with-steam]"
+            echo "  run           Run OpenGL + Vulkan menu benchmarks (uses -nosteam by default)"
+            echo "  --check       Print Vulkan/FNA3D readiness and existing benchmark CSV"
+            echo "  --with-steam  Enable Steam API via steam-headless (or silent Steam fallback)"
+            exit 0
+            ;;
+        *)
+            echo "[adamantine] ERROR: Unknown option: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
 TML_DIR="${TML_DIR:-$HOME/.local/share/Steam/steamapps/common/tModLoader}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -28,7 +49,7 @@ print_check() {
     fi
 }
 
-if [[ "$MODE" == "--check" || "$MODE" == "check" ]]; then
+if [[ "$MODE" == "check" ]]; then
     print_check
     exit 0
 fi
@@ -47,7 +68,12 @@ run_profile() {
     echo ">>> Running menu benchmark: $label <<<" | tee -a "$OUT_LOG"
     (
         cd "$TML_DIR"
-        env "$@" ADAMANTINE_BENCH_CLIENT=1 "$TML_DIR/dotnet/dotnet" tModLoader.dll
+        if [[ "$WITH_STEAM" -eq 1 ]]; then
+            "$SCRIPT_DIR/with-headless-steam.sh" -- \
+                env "$@" ADAMANTINE_BENCH_CLIENT=1 "$TML_DIR/dotnet/dotnet" tModLoader.dll
+        else
+            env "$@" ADAMANTINE_BENCH_CLIENT=1 "$TML_DIR/dotnet/dotnet" tModLoader.dll -nosteam
+        fi
     ) 2>&1 | grep -E 'ADAMANTINE|\[SPIKE\]|Avg:|GC delta:|Memory:|ERROR|Exception|Fatal' | tee -a "$OUT_LOG" || true
 }
 

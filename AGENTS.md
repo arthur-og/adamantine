@@ -130,6 +130,9 @@ It replaces only verified CPU, GC, and system hot paths while preserving 100% vi
 15. **Live log location on Linux Steam**:
     - Always inspect `~/.local/share/Steam/steamapps/common/tModLoader/tModLoader-Logs/client.log` (NOT `~/.local/share/Terraria/tModLoader/Logs/`).
     - Always verify the running tModLoader PID start time against the latest build timestamp before attributing screenshots/CSV rows to a change.
+16. **Headless Steam Policy (No Desktop Steam Windows)**:
+    - Automated scripts MUST isolate from the Steam GUI by passing `-nosteam` (client runs) or `-server` (builds / headless server).
+    - Whenever an operation genuinely requires the Steam API or Workshop, wrap it with `steam-headless --exec -- <cmd>` (or `./scripts/with-headless-steam.sh -- <cmd>`, which uses `steam-headless` when on `PATH` and falls back to temporary `steam -silent -nochatui -nofriendsui -cef-disable-gpu`) — never open the full Steam GUI.
 
 ---
 
